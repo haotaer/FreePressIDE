@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Type="http://schemas.microsoft.com/packaging/2010/07/manifest" Target="/HandyControl.nuspec" Id="R21BA88C4D0D102BC" />
-  <Relationship Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="/package/services/metadata/core-properties/05b202e5e9b24f599c39c55198f02c01.psmdcp" Id="R0628C171CA403AE5" />
-</Relationships>

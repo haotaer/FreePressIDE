@@ -431,6 +431,319 @@ namespace FreePressIde.Editing
 "</ResourceDictionary>\n"
             });
 
+            // ---------- C++ (ObjectARX) ----------
+            list.Add(new FileTemplate
+            {
+                Category = "C++ (ObjectARX)",
+                Name = "ObjectARX C++ 命令入口 (acrxEntryPoint)",
+                Extension = ".cpp",
+                CodeLanguage = "C++",
+                Body =
+@"// {name}.cpp —— ObjectARX 命令入口（创建于 {date}）
+// 编译：同一份源码可用 build-multi.ps1 循环编译到各 AutoCAD 版本
+#include ""arxHeaders.h""
+
+// 命令实现：在 AutoCAD 命令行输入 {symbol} 触发
+static void ForgeCommand()
+{
+    AcGePoint3d pt;
+    if (acedGetPoint(NULL, _T(""\n指定插入点: ""), asDblArray(pt)) != RTNORM)
+    {
+        return;
+    }
+    acutPrintf(_T(""\n插入点: %.2f, %.2f""), pt.x, pt.y);
+}
+
+// ARX 模块入口：加载/卸载时注册命令
+extern ""C"" ACXPORT int acrxEntryPoint(AcRx::AppMsgCode msg, void* pkt)
+{
+    switch (msg)
+    {
+    case AcRx::kInitAppMsg:
+        acrxDynamicLinker->unlockApplication(pkt);
+        acrxRegisterAppMDIAware(pkt);
+        acedRegCmds->addCommand(_T(""FREEPRESS""), _T(""{symbol}""), _T(""{symbol}""),
+            ACRX_CMD_MODAL, ForgeCommand);
+        break;
+
+    case AcRx::kUnloadAppMsg:
+        acedRegCmds->removeGroup(_T(""FREEPRESS""));
+        break;
+
+    default:
+        break;
+    }
+    return AcRx::kRetOK;
+}
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "C++ (ObjectARX)",
+                Name = "ObjectARX 导出定义 (.def)",
+                Extension = ".def",
+                CodeLanguage = "Text",
+                Body =
+@"; {name}.def —— ARX 模块导出（没有它 AutoCAD 找不到 acrxEntryPoint）
+LIBRARY {symbol}
+EXPORTS
+    acrxEntryPoint
+    acrxGetApiVersion
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "C++ (ObjectARX)",
+                Name = "CAD 多版本构建脚本 (build-multi.ps1)",
+                Extension = ".ps1",
+                CodeLanguage = "Text",
+                Body =
+@"# {name} —— 一次编译多个 AutoCAD 版本（{date}）
+# 用法：powershell -File build-multi.ps1 [-NoPause]
+param([switch]$NoPause)
+$ErrorActionPreference = 'Stop'
+$Proj = Join-Path $PSScriptRoot '{name}.vcxproj'
+$Versions = @('2018', '2020', '2022', '2024', '2025', '2026')
+$Failed = @()
+
+foreach ($v in $Versions) {
+    Write-Host ""==== 编译 AutoCAD $v ===="" -ForegroundColor Cyan
+    & msbuild $Proj /p:Configuration=Release /p:Platform=x64 /p:AcadVersion=$v /m /nologo
+    if ($LASTEXITCODE -ne 0) { $Failed += $v }
+}
+
+if ($Failed.Count -gt 0) {
+    Write-Host (""失败版本: "" + ($Failed -join ', ')) -ForegroundColor Red
+} else {
+    Write-Host '全部版本编译完成' -ForegroundColor Green
+}
+if (-not $NoPause -and -not [Console]::IsInputRedirected) { Read-Host '按 Enter 关闭窗口' }
+"
+            });
+
+            // ---------- UG / NX ----------
+            list.Add(new FileTemplate
+            {
+                Category = "UG / NX",
+                Name = "NXOpen C# 程序入口",
+                Extension = ".cs",
+                CodeLanguage = "C#",
+                Body =
+@"using System;
+using NXOpen;
+using NXOpen.UF;
+
+namespace {ns}
+{
+    /// <summary>{name}：NXOpen C# 入口（{date}）。</summary>
+    public class Program
+    {
+        private static Session _session;
+
+        public static void Main(string[] args)
+        {
+            _session = Session.GetSession();
+            try
+            {
+                UFSession uf = UFSession.GetUFSession();
+                Part workPart = _session.Parts.Work;
+                if (workPart == null)
+                {
+                    NXMessageBox.Show(""没有打开的部件。"", ""{name}"",
+                        NXMessageBox.DialogType.Error, NXMessageBox.ButtonType.Ok);
+                    return;
+                }
+
+                NXMessageBox.Show(""当前部件: "" + workPart.Name, ""{name}"",
+                    NXMessageBox.DialogType.Information, NXMessageBox.ButtonType.Ok);
+            }
+            catch (Exception ex)
+            {
+                NXMessageBox.Show(ex.Message, ""{name} 出错"",
+                    NXMessageBox.DialogType.Error, NXMessageBox.ButtonType.Ok);
+            }
+            finally
+            {
+                _session.Dispose();
+            }
+        }
+
+        public static int GetUnloadOption(string arg)
+        {
+            // 立即卸载：重新编译后再次运行即可，不必重启 NX
+            return (int)Session.LibraryUnloadOption.Immediately;
+        }
+    }
+}
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "UG / NX",
+                Name = "NXOpen C++ 入口 (ufusr)",
+                Extension = ".cpp",
+                CodeLanguage = "C++",
+                Body =
+@"// {name}.cpp —— NXOpen C++ (UFUNC) 入口（创建于 {date}）
+// 编译成 dll 后放到 NX 的 startup 目录，NX 启动时自动加载
+#include <uf.h>
+#include <uf_ui.h>
+#include <uf_part.h>
+
+extern ""C"" DllExport void ufusr(char* param, int* retCode, int paramLen)
+{
+    *retCode = 0;
+    UF_initialize();
+
+    tag_t workPart = UF_NULL;
+    UF_PART_ask_display_part(&workPart);
+    if (workPart == UF_NULL)
+    {
+        UF_UI_write_listing_window(""{name}: 当前没有打开的部件\n"");
+    }
+    else
+    {
+        char name[133] = """";
+        UF_PART_ask_part_name(workPart, name);
+        UF_UI_write_listing_window(""{name}: 当前部件 "");
+        UF_UI_write_listing_window(name);
+        UF_UI_write_listing_window(""\n"");
+    }
+
+    UF_terminate();
+}
+
+extern ""C"" DllExport int ufusr_ask_unload(void)
+{
+    // 退出 NX 时卸载
+    return (int)UF_UNLOAD_UG_TERMINATE;
+}
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "UG / NX",
+                Name = "GRIP 程序 (.grip)",
+                Extension = ".grip",
+                CodeLanguage = "Text",
+                Body =
+@"$$ {name}.grip —— GRIP 源文件（创建于 {date}）
+$$ 编译：gripnc.exe {name}.grip 生成 {name}.grx，放到 NX 的 application 目录
+NUMBER/NUM,1
+MESSG/'{name}: GRIP 已运行'
+DO/0,NUM,1
+   MESSG/'计数器 = ',^NUM
+ENDDO
+HALT
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "UG / NX",
+                Name = "BlockStyler 对话框 (.dlx)",
+                Extension = ".dlx",
+                CodeLanguage = "XAML",
+                Body =
+@"<?xml version=""1.0"" encoding=""utf-8""?>
+<dlx>
+  <dialog name=""{name}"" title=""{name}"" width=""420"" height=""320"" resizable=""true"">
+    <block id=""group1"" type=""Group"" label=""参数"" x=""12"" y=""12"" w=""390"" h=""150"">
+      <block id=""label1"" type=""Label"" label=""名称："" x=""10"" y=""10"" w=""100"" h=""24""/>
+      <block id=""text1"" type=""TextBox"" value="""" x=""120"" y=""10"" w=""250"" h=""24""/>
+      <block id=""check1"" type=""CheckBox"" label=""启用"" checked=""true"" x=""10"" y=""48"" w=""120"" h=""24""/>
+    </block>
+    <block id=""button1"" type=""Button"" label=""确定"" x=""220"" y=""250"" w=""88"" h=""28"">
+      <event name=""OnButtonPressed"" handler=""_button1""/>
+    </block>
+    <block id=""button2"" type=""Button"" label=""取消"" x=""316"" y=""250"" w=""88"" h=""28"">
+      <event name=""OnButtonPressed"" handler=""_button2""/>
+    </block>
+    <event name=""OnValueChanged"" handler=""_text1""/>
+  </dialog>
+</dlx>
+"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "UG / NX",
+                Name = "BlockStyler C# 回调",
+                Extension = ".cs",
+                CodeLanguage = "C#",
+                Body =
+@"using System;
+using NXOpen;
+using NXOpen.BlockStyler;
+
+namespace {ns}
+{
+    /// <summary>{name}：与同名 .dlx 配套的 BlockStyler 回调（创建于 {date}）。</summary>
+    public class {ns}Dialog
+    {
+        private BlockDialog _dialog;
+        private BlockControl _text1;
+        private BlockControl _button1;
+        private BlockControl _button2;
+
+        public {ns}Dialog()
+        {
+            _dialog = Session.GetSession().UI.CreateDialog(""{name}.dlx"");
+            _text1 = _dialog.GetBlock(""text1"");
+            _button1 = _dialog.GetBlock(""button1"");
+            _button2 = _dialog.GetBlock(""button2"");
+        }
+
+        public int Show()
+        {
+            _dialog.Show();
+            return _dialog.DialogResponse;
+        }
+
+        public void OnValueChanged(BlockControl block)
+        {
+            if (block == _text1)
+            {
+                // 文本变化时联动其它控件
+            }
+        }
+
+        public void OnButtonPressed(BlockControl block)
+        {
+            if (block == _button1) _dialog.Close(0);
+            else if (block == _button2) _dialog.Close(1);
+        }
+    }
+}
+"
+            });
+
+            // ---------- DCL ----------
+            list.Add(new FileTemplate
+            {
+                Category = "DCL",
+                Name = "DCL 对话框",
+                Extension = ".dcl",
+                CodeLanguage = "DCL",
+                Body =
+";; {name}.dcl —— DCL 对话框（创建于 {date}）\n" +
+"{name}_dialog : dialog {\n" +
+"  label = \"{name}\";\n" +
+"  : column {\n" +
+"    : text { label = \"请输入参数：\"; }\n" +
+"    : edit_box { key = \"txtValue\"; edit_width = 24; }\n" +
+"    : row {\n" +
+"      : button { key = \"btnOk\"; label = \"确定\"; is_default = true; }\n" +
+"      : button { key = \"btnCancel\"; label = \"取消\"; is_cancel = true; }\n" +
+"    }\n" +
+"  }\n" +
+"}\n"
+            });
+
             // ---------- 其他 ----------
             list.Add(new FileTemplate
             {

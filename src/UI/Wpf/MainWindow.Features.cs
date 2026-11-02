@@ -187,6 +187,7 @@ namespace FreePressIde
             miDclPreview.Click += (s, e) => OpenDclPreviewForCurrent();
             miDclExtract.Click += (s, e) => ExtractEmbeddedDcl();
             miFdclDesigner.Click += (s, e) => OpenFdclDesignerForCurrent();
+            miNewFromTemplate.Click += (s, e) => OpenDevTemplatePicker();
             btnDclPreview.Click += (s, e) => OpenDclPreviewForCurrent();
 
             miAiChat.Click += (s, e) => OpenAiAssistant();
@@ -586,6 +587,7 @@ namespace FreePressIde
                 Cmd("project.openFolder", "打开文件夹", "工程", null, OpenFolderDialog),
                 Cmd("project.newCSharp", "新建 C# 工程", "工程", null, NewProjectDialog),
                 Cmd("project.newLisp", "新建 LISP 工程", "工程", null, NewLispProjectDialog),
+                Cmd("project.newFromTemplate", "从 CAD / UG 模板新建工程", "工程", null, OpenDevTemplatePicker),
                 Cmd("project.props", "工程属性", "工程", null, ShowProjectProperties),
                 Cmd("project.refresh", "刷新工程树", "工程", null, RefreshProjectTree),
                 Cmd("project.close", "关闭工程", "工程", null, CloseProject),
@@ -3401,6 +3403,40 @@ namespace FreePressIde
             catch (Exception ex)
             {
                 MessageBox.Show("打开设计器失败: " + ex.Message, "DCL 设计器", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 从 CAD / UG 模板新建工程
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 打开模板选择窗口：CAD C#/C++(ARX 多版本)/LISP，UG NXOpen C#/C++/GRIP/BlockStyler。
+        /// 模板直接生成可编译的工程骨架与构建脚本。
+        /// </summary>
+        private void OpenDevTemplatePicker()
+        {
+            string folder = _project != null && !string.IsNullOrEmpty(_project.RootDirectory) && Directory.Exists(_project.RootDirectory)
+                ? _project.RootDirectory
+                : Environment.CurrentDirectory;
+            try
+            {
+                var dlg = new DevTemplatePickerWindow(folder) { Owner = this };
+                if (dlg.ShowDialog() != true || string.IsNullOrEmpty(dlg.CreatedDirectory))
+                {
+                    return;
+                }
+                SetStatus("已从模板创建工程：" + dlg.CreatedDirectory);
+                RefreshProjectTree();
+                if (dlg.CreatedFiles != null && dlg.CreatedFiles.Count > 0)
+                {
+                    OpenEditor(dlg.CreatedFiles[0]);
+                }
+                Log("从模板创建工程: " + dlg.CreatedDirectory);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("从模板新建工程失败: " + ex.Message, "新建工程", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 

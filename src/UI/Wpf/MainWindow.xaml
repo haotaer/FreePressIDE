@@ -75,6 +75,7 @@
                 <Separator/>
                 <MenuItem Header="新建 C# 工程..." x:Name="miNewProject"/>
                 <MenuItem Header="新建 LISP 工程..." x:Name="miNewLispProject"/>
+                <MenuItem Header="从 CAD / UG 模板新建工程..." x:Name="miNewFromTemplate"/>
                 <MenuItem Header="保存为 LISP 工程..." x:Name="miSaveLispProject"/>
                 <Separator/>
                 <MenuItem Header="工程属性" x:Name="miProjectProps"/>

@@ -619,6 +619,12 @@ namespace FreePressIde.Editing
                 SyntaxHighlighting = manager.GetDefinition("C#");
                 CodeLanguage = "C#";
             }
+            else if (ext == ".cpp" || ext == ".cxx" || ext == ".cc" || ext == ".h"
+                || ext == ".hpp" || ext == ".def" || ext == ".idl")
+            {
+                SyntaxHighlighting = manager.GetDefinition("C++");
+                CodeLanguage = "C++";
+            }
             else if (ext == ".xaml" || ext == ".xml" || ext == ".config" || ext == ".csproj" || ext == ".sln")
             {
                 SyntaxHighlighting = manager.GetDefinition("XML");
@@ -690,6 +696,11 @@ namespace FreePressIde.Editing
                 case "C#":
                     SyntaxHighlighting = manager.GetDefinition("C#");
                     CodeLanguage = "C#";
+                    break;
+                case "C++":
+                case "CPP":
+                    SyntaxHighlighting = manager.GetDefinition("C++");
+                    CodeLanguage = "C++";
                     break;
                 case "XAML":
                     SyntaxHighlighting = manager.GetDefinition("XML");

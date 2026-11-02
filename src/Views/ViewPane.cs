@@ -232,8 +232,76 @@ namespace FreePressIde.Views
         /// <summary>设置内容控件。</summary>
         protected void SetBody(FrameworkElement content)
         {
+            DetachFromCurrentParent(content);
             _bodyContent.Content = content;
         }
+
+        /// <summary>
+        /// 复用已有控件时先把它从原父容器摘下来。
+        /// 否则 ContentControl 在布局阶段会把已有 Visual 父级的元素再次挂到新父级，
+        /// 抛 "在指定子级连接到新的父 Visual 之前必须断开与当前父 Visual 的连接"。
+        /// </summary>
+        private static void DetachFromCurrentParent(FrameworkElement content)
+        {
+            if (content == null)
+            {
+                return;
+            }
+
+            DependencyObject parent = content.Parent;
+            if (parent == null)
+            {
+                parent = VisualTreeHelper.GetParent(content);
+            }
+            if (parent == null)
+            {
+                parent = LogicalTreeHelper.GetParent(content);
+            }
+
+            Panel panel = parent as Panel;
+            if (panel != null)
+            {
+                panel.Children.Remove(content);
+                return;
+            }
+
+            ContentControl contentControl = parent as ContentControl;
+            if (contentControl != null)
+            {
+                if (ReferenceEquals(contentControl.Content, content))
+                {
+                    contentControl.Content = null;
+                }
+                return;
+            }
+
+            ContentPresenter presenter = parent as ContentPresenter;
+            if (presenter != null)
+            {
+                if (ReferenceEquals(presenter.Content, content))
+                {
+                    presenter.Content = null;
+                }
+                return;
+            }
+
+            Decorator decorator = parent as Decorator;
+            if (decorator != null)
+            {
+                if (ReferenceEquals(decorator.Child, content))
+                {
+                    decorator.Child = null;
+                }
+                return;
+            }
+
+            ItemsControl itemsControl = parent as ItemsControl;
+            if (itemsControl != null)
+            {
+                itemsControl.Items.Remove(content);
+            }
+        }
+
 
         /// <summary>设置描述文字。</summary>
         public void SetTitleDescription(string description)
