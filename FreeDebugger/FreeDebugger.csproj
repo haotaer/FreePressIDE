@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreeLispDebugger</AssemblyName>
+    <RootNamespace>FreePress.LispDebugger</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+    <ObjectArxRoot Condition="'$(ObjectArxRoot)' == ''">D:\ObjectARX\ObjectARX 2015</ObjectArxRoot>
+  </PropertyGroup>
+
+  <!-- SDK 自动包含 src 下全部代码文件；bin/obj 由 SDK 默认排除 -->
+
+  <ItemGroup>
+    <EmbeddedResource Include="src\Core\Data\AutoLispFunctions.tsv">
+      <LogicalName>FreePress.LispDebugger.Core.Data.AutoLispFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="src\UI\Wpf\Resources\FreePress.ico">
+      <LogicalName>FreePress.LispDebugger.FreePress.ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="AcMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcDbMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcDbMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcCoreMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcCoreMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
+  </ItemGroup>
+
+</Project>
