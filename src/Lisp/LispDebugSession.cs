@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using FreePress.LispDebugger.Core;
+using FreePressIde.Debug;
+using FreePressIde.Editing;
 
 namespace FreePressIde.Lisp
 {
@@ -24,6 +26,8 @@ namespace FreePressIde.Lisp
         public int HitCount;
         public string Locals;
         public string Stack;
+        /// <summary>断点行 API 在当前 CAD 目标版本下的兼容性提示（可能为空）。</summary>
+        public string ApiVersionWarnings;
     }
 
     /// <summary>
@@ -305,6 +309,28 @@ namespace FreePressIde.Lisp
             catch
             {
                 pause.Stack = "（读取失败）";
+            }
+
+            // 暂停时顺带检查断点行 API 与当前 CAD 目标版本是否匹配。
+            try
+            {
+                List<string> warnings = CadDebugSupport.CheckPauseLine(args.FilePath, args.Line, CadApiProfile.Current);
+                if (warnings.Count > 0)
+                {
+                    pause.ApiVersionWarnings = string.Join(Environment.NewLine, warnings);
+                    Action<string> output = Output;
+                    if (output != null)
+                    {
+                        foreach (string warning in warnings)
+                        {
+                            try { output("[CAD 版本] " + warning); } catch { }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 版本检查失败不应影响调试
             }
 
             try { Paused?.Invoke(pause); } catch { }

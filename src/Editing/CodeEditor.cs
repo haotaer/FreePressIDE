@@ -182,7 +182,7 @@ namespace FreePressIde.Editing
 
             TextArea.TextEntered += (s, e) =>
             {
-                if (e.Text.Length == 1 && char.IsLetterOrDigit(e.Text[0]) && (IsCSharp() || IsXaml() || IsLisp()))
+                if (e.Text.Length == 1 && char.IsLetterOrDigit(e.Text[0]) && IsCadCompletionLanguage())
                 {
                     _completionTimer.Stop();
                     _completionTimer.Start();
@@ -320,6 +320,11 @@ namespace FreePressIde.Editing
                 RunLispDiagnostics();
                 return;
             }
+            if (IsCpp() || IsDcl() || IsOpenDcl() || IsGrip() || IsFdcl())
+            {
+                RunCadApiDiagnostics();
+                return;
+            }
             if (!IsCSharp())
             {
                 return;
@@ -397,6 +402,45 @@ namespace FreePressIde.Editing
                 marker.Tag = isError ? "error" : "warning";
                 marker.ToolTip = (string.IsNullOrEmpty(issue.Code) ? "LISP" : issue.Code) + ": " + issue.Message;
             }
+
+            // 在语法检查之后追加"当前目标版本是否存在该 API"的诊断。
+            ApplyCadApiDiagnostics(CadApiCatalog.Instance.Analyze(Text, CadApiLanguage.AutoLisp, CadApiProfile.Current));
+        }
+
+        private void RunCadApiDiagnostics()
+        {
+            if (_markerService == null || Document == null)
+            {
+                return;
+            }
+            string code = Text;
+            if (code.Length > 400000)
+            {
+                ClearDiagMarkers();
+                return;
+            }
+            ClearDiagMarkers();
+            ApplyCadApiDiagnostics(CadApiCatalog.Instance.Analyze(code, CadLanguageForEditor(), CadApiProfile.Current));
+        }
+
+        private void ApplyCadApiDiagnostics(List<CadApiDiagnostic> issues)
+        {
+            if (_markerService == null || Document == null || issues == null)
+            {
+                return;
+            }
+            foreach (CadApiDiagnostic issue in issues)
+            {
+                int off = GetOffset(issue.Line, issue.Column);
+                int len = Math.Max(1, issue.Length);
+                var marker = _markerService.Create(off, len);
+                bool isError = issue.Severity == CadApiDiagnosticSeverity.Error;
+                marker.MarkerColor = isError
+                    ? System.Windows.Media.Color.FromRgb(0xE5, 0x14, 0x00)
+                    : System.Windows.Media.Color.FromRgb(0xB7, 0x5C, 0x00);
+                marker.Tag = isError ? "error" : "warning";
+                marker.ToolTip = issue.Code + ": " + issue.Message;
+            }
         }
 
         private void ApplyDiagnostics(List<CompileIssue> issues)
@@ -411,6 +455,8 @@ namespace FreePressIde.Editing
                 marker.Tag = issue.Severity == DiagnosticSeverity.Error ? "error" : "warning";
                 marker.ToolTip = issue.Id + ": " + issue.Message;
             }
+
+            ApplyCadApiDiagnostics(CadApiCatalog.Instance.Analyze(Text, CadApiLanguage.CSharp, CadApiProfile.Current));
         }
 
         /// <summary>只清除诊断标记，保留断点/当前行标记。</summary>
@@ -450,13 +496,64 @@ namespace FreePressIde.Editing
 
         private bool IsXaml()
         {
-            IHighlightingDefinition def = SyntaxHighlighting;
-            return def != null && def.Name == "XML";
+            return string.Equals(CodeLanguage, "XAML", StringComparison.OrdinalIgnoreCase);
         }
 
         private bool IsDcl()
         {
             return string.Equals(CodeLanguage, "DCL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsCpp()
+        {
+            return string.Equals(CodeLanguage, "C++", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(CodeLanguage, "CPP", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsOpenDcl()
+        {
+            return string.Equals(CodeLanguage, "OpenDCL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsFdcl()
+        {
+            return string.Equals(CodeLanguage, "FDCL", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsGrip()
+        {
+            return string.Equals(CodeLanguage, "GRIP", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool IsCadCompletionLanguage()
+        {
+            return IsCSharp() || IsXaml() || IsLisp() || IsCpp() || IsDcl() ||
+                   IsOpenDcl() || IsFdcl() || IsGrip();
+        }
+
+        private CadApiLanguage CadLanguageForEditor()
+        {
+            if (IsCSharp()) return CadApiLanguage.CSharp;
+            if (IsCpp()) return CadApiLanguage.Cpp;
+            if (IsDcl()) return CadApiLanguage.Dcl;
+            if (IsOpenDcl()) return CadApiLanguage.OpenDcl;
+            if (IsFdcl()) return CadApiLanguage.Fdcl;
+            if (IsGrip()) return CadApiLanguage.Grip;
+            if (IsXaml()) return CadApiLanguage.Xaml;
+            return CadApiLanguage.AutoLisp;
+        }
+
+        private sealed class CompletionCandidate
+        {
+            public CompletionCandidate(string text, string detail)
+            {
+                Text = text;
+                Detail = detail;
+            }
+
+            public string Text { get; private set; }
+
+            public string Detail { get; private set; }
         }
 
         private void StartCompletion()
@@ -467,23 +564,66 @@ namespace FreePressIde.Editing
             }
             int offset = TextArea.Caret.Offset;
             string prefix = GetWordBefore(offset);
-            List<string> candidates;
+            string beforeCaret = offset > 0 ? Document.GetText(0, offset) : string.Empty;
+            var candidates = new List<CompletionCandidate>();
+
             if (IsCSharp())
             {
-                candidates = RoslynCompletion.GetCompletion(Document.Text, offset, prefix);
+                foreach (string item in RoslynCompletion.GetCompletion(Document.Text, offset, prefix))
+                {
+                    candidates.Add(new CompletionCandidate(item, "C# / Roslyn"));
+                }
+                AddCadCompletions(candidates, CadApiLanguage.CSharp, prefix, beforeCaret);
             }
             else if (IsXaml())
             {
-                candidates = HandyXamlCompletion.GetCompletion(Document.Text, offset, prefix, prefix);
+                foreach (string item in HandyXamlCompletion.GetCompletion(Document.Text, offset, prefix, prefix))
+                {
+                    candidates.Add(new CompletionCandidate(item, "XAML"));
+                }
             }
             else if (IsLisp())
             {
-                candidates = GetLispCompletion(prefix);
+                foreach (string item in GetLispCompletion(prefix))
+                {
+                    candidates.Add(new CompletionCandidate(item, LispCompletionDetail(item)));
+                }
+                // OpenDCL / Fdcl 兼容层都是 AutoLISP 调用形式，一并进入 .lsp 补全。
+                AddCadCompletions(candidates, CadApiLanguage.AutoLisp, prefix, beforeCaret);
+                AddCadCompletions(candidates, CadApiLanguage.OpenDcl, prefix, beforeCaret);
+                AddCadCompletions(candidates, CadApiLanguage.Fdcl, prefix, beforeCaret);
+            }
+            else if (IsCpp())
+            {
+                foreach (CppCompletionItem item in CppLanguageService.Instance.GetCompletions(Document.Text, prefix))
+                {
+                    candidates.Add(new CompletionCandidate(
+                        string.IsNullOrEmpty(item.InsertText) ? item.Label : item.InsertText,
+                        string.IsNullOrEmpty(item.Detail) ? item.Kind : item.Detail));
+                }
+                AddCadCompletions(candidates, CadApiLanguage.Cpp, prefix, beforeCaret);
+            }
+            else if (IsDcl())
+            {
+                AddCadCompletions(candidates, CadApiLanguage.Dcl, prefix, beforeCaret);
+            }
+            else if (IsOpenDcl())
+            {
+                AddCadCompletions(candidates, CadApiLanguage.OpenDcl, prefix, beforeCaret);
+            }
+            else if (IsFdcl())
+            {
+                AddCadCompletions(candidates, CadApiLanguage.Fdcl, prefix, beforeCaret);
+            }
+            else if (IsGrip())
+            {
+                AddCadCompletions(candidates, CadApiLanguage.Grip, prefix, beforeCaret);
             }
             else
             {
                 return;
             }
+
             if (candidates.Count == 0)
             {
                 return;
@@ -494,12 +634,41 @@ namespace FreePressIde.Editing
                 StartOffset = offset - prefix.Length,
                 EndOffset = offset
             };
-            foreach (string c in candidates)
+            var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (CompletionCandidate candidate in candidates)
             {
-                _completionWindow.CompletionList.CompletionData.Add(new CompletionData(c));
+                if (string.IsNullOrEmpty(candidate.Text) || !added.Add(candidate.Text))
+                {
+                    continue;
+                }
+                _completionWindow.CompletionList.CompletionData.Add(
+                    new CompletionData(candidate.Text, candidate.Detail));
+                if (added.Count >= 400)
+                {
+                    break;
+                }
             }
             _completionWindow.Show();
             _completionWindow.Closed += (s, e) => _completionWindow = null;
+        }
+
+        private void AddCadCompletions(List<CompletionCandidate> target, CadApiLanguage language,
+            string prefix, string beforeCaret)
+        {
+            CadApiProfile profile = CadApiProfile.Current;
+            foreach (CadApiDefinition definition in
+                CadApiCatalog.Instance.GetCompletions(language, prefix, profile, beforeCaret, 160))
+            {
+                target.Add(new CompletionCandidate(definition.Name, definition.BuildDetail(profile)));
+            }
+        }
+
+        private string LispCompletionDetail(string name)
+        {
+            CadApiDefinition definition = CadApiCatalog.Instance.Find(CadApiLanguage.AutoLisp, name) ??
+                                          CadApiCatalog.Instance.Find(CadApiLanguage.OpenDcl, name) ??
+                                          CadApiCatalog.Instance.Find(CadApiLanguage.Fdcl, name);
+            return definition == null ? "AutoLISP" : definition.BuildDetail(CadApiProfile.Current);
         }
 
         /// <summary>
@@ -563,11 +732,52 @@ namespace FreePressIde.Editing
                 return string.Empty;
             }
             int start = offset;
-            while (start > 0 && char.IsLetterOrDigit(Document.GetCharAt(start - 1)))
+            while (start > 0 && IsCompletionWordChar(Document.GetCharAt(start - 1)))
             {
                 start--;
             }
             return Document.GetText(start, offset - start);
+        }
+
+        private bool IsCompletionWordChar(char c)
+        {
+            if (char.IsLetterOrDigit(c) || c == '_')
+            {
+                return true;
+            }
+            if (IsLisp() || IsOpenDcl() || IsFdcl())
+            {
+                // AutoLISP 符号允许 - : * + / ? ! < > = 等字符。
+                return c == '-' || c == ':' || c == '*' || c == '+' || c == '/' ||
+                       c == '?' || c == '!' || c == '<' || c == '>' || c == '=';
+            }
+            return false;
+        }
+
+        private string SymbolAtOffset(int offset)
+        {
+            if (Document == null || Document.TextLength == 0)
+            {
+                return string.Empty;
+            }
+            offset = Math.Max(0, Math.Min(offset, Document.TextLength));
+            int start = offset;
+            while (start > 0 && IsSymbolChar(Document.GetCharAt(start - 1)))
+            {
+                start--;
+            }
+            int end = offset;
+            while (end < Document.TextLength && IsSymbolChar(Document.GetCharAt(end)))
+            {
+                end++;
+            }
+            return end > start ? Document.GetText(start, end - start) : string.Empty;
+        }
+
+        private static bool IsSymbolChar(char c)
+        {
+            return char.IsLetterOrDigit(c) || c == '_' || c == '-' || c == ':' ||
+                   c == '.' || c == '>' || c == '*' || c == '?' || c == '!';
         }
 
         public void LoadFile(string path)
@@ -654,6 +864,21 @@ namespace FreePressIde.Editing
                 SyntaxHighlighting = ExtensionGrammar != null ? ExtensionGrammar(ext, out dclLanguage) : null;
                 CodeLanguage = "DCL";
             }
+            else if (ext == ".odcl")
+            {
+                SyntaxHighlighting = manager.GetDefinition("XML");
+                CodeLanguage = "OpenDCL";
+            }
+            else if (ext == ".fdcl" || ext == ".fdc")
+            {
+                SyntaxHighlighting = manager.GetDefinition("JavaScript");
+                CodeLanguage = "FDCL";
+            }
+            else if (ext == ".grip" || ext == ".grs")
+            {
+                SyntaxHighlighting = manager.GetDefinition("C++");
+                CodeLanguage = "GRIP";
+            }
             else
             {
                 // 内置没有的语言（.dcl/.vbs/.py/.cmake…）交给 VS Code 扩展提供的 tmLanguage
@@ -726,6 +951,18 @@ namespace FreePressIde.Editing
                             : null;
                         CodeLanguage = "DCL";
                     }
+                    break;
+                case "OpenDCL":
+                    SyntaxHighlighting = manager.GetDefinition("XML");
+                    CodeLanguage = "OpenDCL";
+                    break;
+                case "FDCL":
+                    SyntaxHighlighting = manager.GetDefinition("JavaScript");
+                    CodeLanguage = "FDCL";
+                    break;
+                case "GRIP":
+                    SyntaxHighlighting = manager.GetDefinition("C++");
+                    CodeLanguage = "GRIP";
                     break;
                 default:
                     SyntaxHighlighting = null;
@@ -1241,7 +1478,7 @@ namespace FreePressIde.Editing
 
         private void CodeEditor_MouseHover(object sender, MouseEventArgs e)
         {
-            if (!IsLisp() || Document == null)
+            if (Document == null)
             {
                 return;
             }
@@ -1253,12 +1490,30 @@ namespace FreePressIde.Editing
                     return;
                 }
                 int offset = Document.GetOffset(pos.Value.Line, pos.Value.Column);
-                string symbol = Lisp.LispEditorServices.SymbolAt(Text, offset);
-                if (string.IsNullOrEmpty(symbol))
+                string symbol;
+                string tip;
+                if (IsLisp())
                 {
-                    return;
+                    symbol = Lisp.LispEditorServices.SymbolAt(Text, offset);
+                    if (string.IsNullOrEmpty(symbol))
+                    {
+                        return;
+                    }
+                    tip = BuildLispTooltip(symbol);
+                    if (string.IsNullOrEmpty(tip))
+                    {
+                        tip = CadApiCatalog.Instance.BuildHover(CadApiLanguage.AutoLisp, symbol, CadApiProfile.Current);
+                    }
                 }
-                string tip = BuildLispTooltip(symbol);
+                else
+                {
+                    symbol = SymbolAtOffset(offset);
+                    if (string.IsNullOrEmpty(symbol))
+                    {
+                        return;
+                    }
+                    tip = CadApiCatalog.Instance.BuildHover(CadLanguageForEditor(), symbol, CadApiProfile.Current);
+                }
                 if (string.IsNullOrEmpty(tip))
                 {
                     return;

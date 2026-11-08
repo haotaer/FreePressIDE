@@ -75,9 +75,17 @@ namespace FreePressIde.Editing
     /// <summary>AvalonEdit 补全条目。</summary>
     public sealed class CompletionData : ICompletionData
     {
+        private readonly string _description;
+
         public CompletionData(string text)
+            : this(text, null)
+        {
+        }
+
+        public CompletionData(string text, string description)
         {
             Text = text;
+            _description = description;
         }
 
         public ImageSource Image => null;
@@ -86,7 +94,7 @@ namespace FreePressIde.Editing
 
         public object Content => Text;
 
-        public object Description => Text;
+        public object Description => string.IsNullOrEmpty(_description) ? Text : _description;
 
         public double Priority => 0;
 

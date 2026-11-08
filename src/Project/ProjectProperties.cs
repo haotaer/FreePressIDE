@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using FreePressIde.Editing;
 
 namespace FreePressIde.Project
 {
@@ -190,7 +191,33 @@ namespace FreePressIde.Project
                 }
             }
             catch { }
+            ApplyCadApiProfile(props);
             return props;
+        }
+
+        /// <summary>把工程的 CAD / NX 目标同步给智能提示与版本诊断。</summary>
+        private static void ApplyCadApiProfile(ProjectProperties props)
+        {
+            if (props == null) return;
+            try
+            {
+                if (props.IsNxProject)
+                {
+                    string version = props.NxConfig != null ? props.NxConfig.NxVersion : null;
+                    if (string.IsNullOrEmpty(version)) version = "2306";
+                    CadApiProfile.Set(CadVendor.NX, version);
+                    return;
+                }
+                CadVersionTarget target = props.CadTargets != null
+                    ? props.CadTargets.FirstOrDefault(t => t.IsEnabled && !string.IsNullOrEmpty(t.CadVersion))
+                    : null;
+                if (target == null) return;
+                CadApiProfile.Set(CadApiProfile.ParseVendor(target.CadName), target.CadVersion);
+            }
+            catch
+            {
+                // 智能提示配置失败不影响工程加载
+            }
         }
 
         public void Save(string projectPath)
@@ -255,6 +282,7 @@ namespace FreePressIde.Project
                     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 });
                 File.WriteAllText(path, json, new System.Text.UTF8Encoding(false));
+                ApplyCadApiProfile(this);
             }
             catch { }
         }

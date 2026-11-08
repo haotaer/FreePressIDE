@@ -4315,6 +4315,40 @@ namespace FreePressIde
                             .AppendLine(variable.Value);
                     }
                 }
+                // CAD 宿主通常有 UI / 计算 / 渲染多条线程，暂停时把线程列表一并显示。
+                try
+                {
+                    List<FreePressIde.Debug.ThreadInfo> threads = _csDebugger.GetThreads();
+                    if (threads.Count > 0)
+                    {
+                        frames.AppendLine().AppendLine("线程：");
+                        foreach (FreePressIde.Debug.ThreadInfo thread in threads)
+                        {
+                            frames.Append("  #").Append(thread.Id).Append("  ").AppendLine(thread.Name);
+                        }
+                    }
+                }
+                catch { }
+
+                // 当前断点行如果引用了目标版本不存在的 API，直接在局部变量面板提示。
+                if (stack.Count > 0)
+                {
+                    try
+                    {
+                        List<string> warnings = FreePressIde.Debug.CadDebugSupport.CheckPauseLine(
+                            stack[0].File, stack[0].Line, FreePressIde.Editing.CadApiProfile.Current);
+                        if (warnings.Count > 0)
+                        {
+                            locals.AppendLine().AppendLine("CAD 版本检查：");
+                            foreach (string warning in warnings)
+                            {
+                                locals.Append("  ⚠ ").AppendLine(warning);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
                 debugLocals.Text = locals.ToString();
                 debugStack.Text = frames.ToString();
             }

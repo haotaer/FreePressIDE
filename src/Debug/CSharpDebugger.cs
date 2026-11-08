@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using FreePressIde.Editing;
 
 namespace FreePressIde.Debug
 {
@@ -58,6 +59,14 @@ namespace FreePressIde.Debug
         public int VariablesReference;
         public bool HasChildren => VariablesReference != 0;
         public override string ToString() => Name + " = " + Value;
+    }
+
+    /// <summary>调试线程（CAD 宿主进程通常有多条 UI / 计算线程）。</summary>
+    public class ThreadInfo
+    {
+        public int Id;
+        public string Name;
+        public override string ToString() => Id + "  " + Name;
     }
 
     /// <summary>
@@ -168,11 +177,32 @@ namespace FreePressIde.Debug
         public void SetBreakpoints(string file, List<BreakpointArg> bps)
         {
             if (_proc == null) return;   // 启动期 _started 尚未置位，但 _proc 已创建，须允许发送
+            WarnBreakpointVersions(file, bps);
             string items = bps != null && bps.Count > 0
                 ? string.Join(",", bps.Select(b => BuildBpJson(b)))
                 : "";
             Send("setBreakpoints",
                 "{\"source\":{\"path\":\"" + Esc(file) + "\"},\"breakpoints\":[" + items + "]}");
+        }
+
+        /// <summary>断点落点如果使用当前目标版本不存在的 CAD API，写到调试输出。</summary>
+        private void WarnBreakpointVersions(string file, List<BreakpointArg> bps)
+        {
+            EventHandler<string> log = LogMessage;
+            if (log == null || bps == null || bps.Count == 0) return;
+            try
+            {
+                var warnings = CadDebugSupport.CheckBreakpoints(
+                    file, bps.Select(b => b.Line), CadApiProfile.Current);
+                foreach (string warning in warnings)
+                {
+                    log(this, "[CAD 版本] " + warning);
+                }
+            }
+            catch
+            {
+                // 版本检查失败不应阻止断点设置
+            }
         }
 
         public void SetBreakpoints(string file, List<int> lines)
@@ -286,6 +316,37 @@ namespace FreePressIde.Debug
             return string.Equals(ok, "true", StringComparison.OrdinalIgnoreCase)
                 ? Unesc(GetMember(resp, "body.result"))
                 : "求值失败: " + Unesc(GetMember(resp, "message"));
+        }
+
+        /// <summary>列出调试器中的线程，便于在 CAD 宿主的多线程环境下切换栈。</summary>
+        public List<ThreadInfo> GetThreads()
+        {
+            var list = new List<ThreadInfo>();
+            string resp = Send("threads", "{}");
+            foreach (string item in JsonGetArray(resp, "body.threads"))
+            {
+                list.Add(new ThreadInfo
+                {
+                    Id = int.TryParse(GetMember(item, "id"), out var id) ? id : 0,
+                    Name = Unesc(GetMember(item, "name") ?? string.Empty)
+                });
+            }
+            return list;
+        }
+
+        /// <summary>切换当前线程（后续 GetStack / GetVariables 以此为上下文）。</summary>
+        public void SetActiveThread(int threadId)
+        {
+            if (threadId > 0) _runningThreadId = threadId;
+        }
+
+        /// <summary>调试暂停时直接修改变量值（对应 DAP setVariable）。</summary>
+        public bool SetVariable(int variablesReference, string name, string value)
+        {
+            string resp = Send("setVariable",
+                "{\"variablesReference\":" + variablesReference +
+                ",\"name\":\"" + Esc(name) + "\",\"value\":\"" + Esc(value) + "\"}");
+            return string.Equals(GetMember(resp, "success"), "true", StringComparison.OrdinalIgnoreCase);
         }
 
         public void Dispose()

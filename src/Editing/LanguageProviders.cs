@@ -169,16 +169,87 @@ namespace FreePressIde.Editing
             var lang = ext switch
             {
                 ".cs" => "csharp",
-                ".lsp" or ".lisp" => "lisp",
-                ".cpp" or ".h" => "cpp",
+                ".lsp" or ".lisp" or ".mnl" => "lisp",
+                ".cpp" or ".h" or ".hpp" => "cpp",
+                ".dcl" => "dcl",
+                ".odcl" => "odcl",
+                ".fdcl" or ".fdc" => "fdcl",
+                ".grip" or ".grs" => "grip",
                 _ => null
             };
             if (lang == null) return null;
+
+            CadApiLanguage? cadLanguage = MapLanguage(lang);
+            CadApiProfile profile = CadApiProfile.Current;
             var sigs = GetSignatures(lang, functionName);
-            if (sigs.Count == 0) return null;
+            if (sigs.Count == 0)
+            {
+                if (cadLanguage.HasValue)
+                {
+                    CadApiDefinition definition = CadApiCatalog.Instance.GetSignature(cadLanguage.Value, null, functionName);
+                    if (definition == null) return null;
+                    return FromCadDefinition(definition, paramIndex, profile);
+                }
+                return null;
+            }
+
             var sig = sigs[0];
-            sig.ActiveParameter = Math.Min(paramIndex, sig.Parameters.Count - 1);
+            if (sig.Parameters.Count > 0)
+            {
+                sig.ActiveParameter = Math.Min(paramIndex, sig.Parameters.Count - 1);
+            }
+            if (cadLanguage.HasValue)
+            {
+                CadApiDefinition definition = CadApiCatalog.Instance.Find(cadLanguage.Value, functionName);
+                if (definition != null)
+                {
+                    sig.Documentation = (sig.Documentation ?? string.Empty) + "  " + definition.BuildDetail(profile);
+                }
+            }
             return sig;
+        }
+
+        private static CadApiLanguage? MapLanguage(string language)
+        {
+            switch (language)
+            {
+                case "csharp": return CadApiLanguage.CSharp;
+                case "lisp": return CadApiLanguage.AutoLisp;
+                case "cpp": return CadApiLanguage.Cpp;
+                case "dcl": return CadApiLanguage.Dcl;
+                case "odcl": return CadApiLanguage.OpenDcl;
+                case "fdcl": return CadApiLanguage.Fdcl;
+                case "grip": return CadApiLanguage.Grip;
+                default: return null;
+            }
+        }
+
+        private static SignatureInfo FromCadDefinition(CadApiDefinition definition, int paramIndex,
+            CadApiProfile profile)
+        {
+            var info = new SignatureInfo
+            {
+                Label = definition.Signature,
+                Documentation = definition.BuildDetail(profile)
+            };
+            string signature = definition.Signature ?? string.Empty;
+            int left = signature.IndexOf('(');
+            int right = signature.LastIndexOf(')');
+            if (left >= 0 && right > left)
+            {
+                string body = signature.Substring(left + 1, right - left - 1);
+                foreach (string part in body.Split(','))
+                {
+                    string label = part.Trim();
+                    if (label.Length == 0) continue;
+                    info.Parameters.Add(new SignatureParameter { Label = label, Documentation = string.Empty });
+                }
+            }
+            if (info.Parameters.Count > 0)
+            {
+                info.ActiveParameter = Math.Max(0, Math.Min(paramIndex, info.Parameters.Count - 1));
+            }
+            return info;
         }
     }
 

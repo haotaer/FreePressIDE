@@ -41,6 +41,9 @@ namespace FreePressIde.Project
         /// <summary>引用里是否出现 ObjectARX / 中望 / 浩辰的托管库 —— 判定"这是 CAD 插件"。</summary>
         public bool IsCadPlugin;
 
+        /// <summary>CAD / UG 宿主产品（AutoCAD / ZWCAD / GstarCAD / NX），用于加载与调试提示。</summary>
+        public string CadProduct;
+
         public bool IsLibrary
         {
             get
@@ -140,9 +143,11 @@ namespace FreePressIde.Project
         {
             if (IsCadPlugin)
             {
-                return "这是 CAD 插件工程：先点「构建」（或跑工程自带的 BuildAndCopy 脚本），"
-                    + "再用 工具 → AutoCAD 连接 里的 NETLOAD 命令把 DLL 加载进 CAD，"
-                    + "在 CAD 命令行里执行插件命令来验证。CAD 里的行为才是真实结果。";
+                string product = string.IsNullOrEmpty(CadProduct) ? "AutoCAD" : CadProduct;
+                return "这是 " + product + " 二次开发工程：先点「构建」（或跑工程自带的 BuildAndCopy 脚本），"
+                    + "然后用" + LoadCommandFor(product) + "把 DLL 加载进 " + product + "，"
+                    + "在命令行执行插件命令验证；调试时附加到 " + AttachProcessFor(product) + " 进程。"
+                    + "CAD 里的行为才是真实结果。";
             }
             if (IsLibrary)
             {
@@ -157,6 +162,31 @@ namespace FreePressIde.Project
                 return "在解决方案里双击一个可启动的项目（OutputType=Exe），或者直接打开那个 .csproj。";
             }
             return "点「构建」检查能否编译通过。";
+        }
+
+        private static string LoadCommandFor(string product)
+        {
+            if (string.Equals(product, "NX", StringComparison.OrdinalIgnoreCase))
+            {
+                return " NX Open 执行功能（或放入 application 目录）";
+            }
+            if (string.Equals(product, "ZWCAD", StringComparison.OrdinalIgnoreCase))
+            {
+                return " NETLOAD / ZRXLOAD 命令";
+            }
+            if (string.Equals(product, "GstarCAD", StringComparison.OrdinalIgnoreCase))
+            {
+                return " NETLOAD / GRXLOAD 命令";
+            }
+            return " NETLOAD / ARXLOAD 命令";
+        }
+
+        private static string AttachProcessFor(string product)
+        {
+            if (string.Equals(product, "NX", StringComparison.OrdinalIgnoreCase)) return "ugraf.exe";
+            if (string.Equals(product, "ZWCAD", StringComparison.OrdinalIgnoreCase)) return "ZWCAD.exe";
+            if (string.Equals(product, "GstarCAD", StringComparison.OrdinalIgnoreCase)) return "gCAD.exe";
+            return "acad.exe";
         }
 
         /// <summary>解析 csproj / sln。文件不存在或不是工程文件时返回 null。</summary>
@@ -247,7 +277,38 @@ namespace FreePressIde.Project
             }
 
             info.IsCadPlugin = DetectCadPlugin(text);
+            info.CadProduct = DetectCadProduct(text);
             return info;
+        }
+
+        /// <summary>按引用名判断具体宿主产品。</summary>
+        private static string DetectCadProduct(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            if (text.IndexOf("NXOpen", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("NXOpenUI", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "NX";
+            }
+            if (text.IndexOf("ZwSoft", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("zcad", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("ZWCAD", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "ZWCAD";
+            }
+            if (text.IndexOf("GstarCAD", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("gcad", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "GstarCAD";
+            }
+            if (text.IndexOf("acdbmgd", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("acmgd", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("accoremgd", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("ObjectARX", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return "AutoCAD";
+            }
+            return null;
         }
 
         /// <summary>引用里出现这些名字，基本就是 CAD 二次开发插件。</summary>
