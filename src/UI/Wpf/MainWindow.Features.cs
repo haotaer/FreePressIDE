@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
@@ -189,6 +190,10 @@ namespace FreePressIde
             miFdclDesigner.Click += (s, e) => OpenFdclDesignerForCurrent();
             miNewFromTemplate.Click += (s, e) => OpenDevTemplatePicker();
             btnDclPreview.Click += (s, e) => OpenDclPreviewForCurrent();
+            // 顶栏按钮：DCL 设计器 / FDCL 设计器紧挨着 DCL 预览，
+            // 因为用户找"界面设计器"时先看顶栏，再翻「视图」菜单。
+            btnDclDesigner.Click += (s, e) => OpenDclDesignerForCurrent();
+            btnFdclDesigner.Click += (s, e) => OpenFdclDesignerForCurrent();
 
             miAiChat.Click += (s, e) => OpenAiAssistant();
             miAiAsk.Click += (s, e) => AskAiWithSelection();
@@ -673,6 +678,7 @@ namespace FreePressIde
                 Cmd("view.xamlDesigner", "XAML 设计器", "视图", null, OpenXamlDesignerForCurrent),
                 Cmd("view.dclPreview", "DCL 预览（当前文件 / 内嵌）", "视图", "Ctrl+Alt+P", OpenDclPreviewForCurrent),
                 Cmd("view.dclDesigner", "DCL 设计器", "视图", "Ctrl+Alt+D", OpenDclDesignerForCurrent),
+                Cmd("view.fdclDesigner", "Fdcl 界面设计器", "视图", "Ctrl+Alt+W", OpenFdclDesignerForCurrent),
                 Cmd("edit.dclExtract", "从当前 LISP 提取内嵌 DCL", "编辑", null, ExtractEmbeddedDcl),
                 Cmd("ai.chat", "AI 助手面板", "AI", "Ctrl+Alt+A", OpenAiAssistant),
                 Cmd("ai.askSelection", "问 AI（用当前选中内容）", "AI", null, AskAiWithSelection),
@@ -2910,6 +2916,7 @@ namespace FreePressIde
                 "  Ctrl+Alt+A        AI 助手\n" +
                 "  Ctrl+Alt+G        Git 面板\n" +
                 "  Ctrl+Alt+D / P    DCL 设计器 / 预览\n" +
+                "  Ctrl+Alt+W        Fdcl 界面设计器（拖放添加控件）\n" +
                 "  Ctrl+Alt+X        XAML 设计器\n" +
                 "  Ctrl+Alt+F        函数库\n" +
                 "  Ctrl+Alt+E        解释选中代码\n" +
@@ -3299,9 +3306,21 @@ namespace FreePressIde
         /// </summary>
         private bool TryGetCurrentDcl(out string source, out string path, out string message)
         {
+            List<Dcl.EmbeddedDcl> parts;
+            return TryGetCurrentDcl(out source, out path, out message, out parts);
+        }
+
+        /// <summary>
+        /// 同上，额外返回"这段 DCL 是从 lsp 的哪几段提取的"——
+        /// DCL 设计器靠它把改动写回 .lsp，而不是另存一个 .dcl。
+        /// </summary>
+        private bool TryGetCurrentDcl(out string source, out string path, out string message,
+            out List<Dcl.EmbeddedDcl> parts)
+        {
             source = null;
             path = null;
             message = null;
+            parts = null;
             CodeEditor editor = CurrentEditor();
             if (editor == null)
             {
@@ -3330,6 +3349,7 @@ namespace FreePressIde
                 }
                 source = Dcl.DclExtractor.BuildCombinedSource(items);
                 path = file;
+                parts = items;
                 int dynamic = 0;
                 for (int i = 0; i < items.Count; i++)
                 {
@@ -3350,6 +3370,60 @@ namespace FreePressIde
 
             message = "当前文件不是 DCL，也没有可提取的内嵌 DCL。";
             return false;
+        }
+
+        /// <summary>
+        /// 自动化核对：当前编辑器 → 提取内嵌 DCL →（可选）真的打开预览窗口。
+        /// 结果写成一行文本给日志用，避免"点了没反应"只能靠肉眼判断。
+        /// </summary>
+        internal string AutomationDclProbe(bool openWindow)
+        {
+            CodeEditor editor = CurrentEditor();
+            string file = editor != null && !string.IsNullOrEmpty(editor.FilePath)
+                ? Path.GetFileName(editor.FilePath) : "(无)";
+            string source;
+            string path;
+            string message;
+            List<Dcl.EmbeddedDcl> parts;
+            bool ok = TryGetCurrentDcl(out source, out path, out message, out parts);
+            StringBuilder sb = new StringBuilder();
+            sb.Append("editor=").Append(file)
+              .Append(" ok=").Append(ok)
+              .Append(" parts=").Append(parts != null ? parts.Count : 0);
+            if (ok)
+            {
+                int dialog = 0;
+                int tiles = 0;
+                Dcl.DclDocument doc;
+                string err;
+                if (Dcl.DclParser.TryParse(source, out doc, out err))
+                {
+                    dialog = doc.Dialogs.Count;
+                    tiles = doc.AllKeyTiles().Count;
+                }
+                sb.Append(" chars=").Append(source.Length)
+                  .Append(" dialog=").Append(dialog)
+                  .Append(" tiles=").Append(tiles);
+                if (openWindow)
+                {
+                    try
+                    {
+                        Dcl.DclPreviewWindow window = new Dcl.DclPreviewWindow(source, path);
+                        window.Owner = this;
+                        window.Show();
+                        sb.Append(" window=shown");
+                    }
+                    catch (Exception ex)
+                    {
+                        sb.Append(" window=FAIL:").Append(ex.Message);
+                    }
+                }
+            }
+            else
+            {
+                sb.Append(" message=").Append((message ?? string.Empty).Replace("\n", " "));
+            }
+            return sb.ToString();
         }
 
         private void OpenDclPreviewForCurrent()
@@ -3384,7 +3458,8 @@ namespace FreePressIde
             string source;
             string path;
             string message;
-            if (!TryGetCurrentDcl(out source, out path, out message))
+            List<Dcl.EmbeddedDcl> parts;
+            if (!TryGetCurrentDcl(out source, out path, out message, out parts))
             {
                 // 没有可用的 DCL 时给个示例，别让设计器空着
                 Dcl.DclDesignerWindow empty = new Dcl.DclDesignerWindow();
@@ -3396,9 +3471,12 @@ namespace FreePressIde
             try
             {
                 Dcl.DclDesignerWindow designer = new Dcl.DclDesignerWindow(source, path);
+                // 让设计器知道"这是内嵌段"，保存才能写回 lsp
+                designer.SetEmbeddedSource(path, parts);
                 designer.Owner = this;
                 designer.Show();
-                SetStatus("DCL 设计器：" + (string.IsNullOrEmpty(path) ? "未命名" : Path.GetFileName(path)));
+                SetStatus("DCL 设计器：" + (string.IsNullOrEmpty(path) ? "未命名" : Path.GetFileName(path))
+                    + (parts != null && parts.Count > 0 ? "（保存会写回 lsp 内嵌段）" : string.Empty));
             }
             catch (Exception ex)
             {
@@ -4290,6 +4368,13 @@ namespace FreePressIde
                 case "Ctrl+Alt+A": case "Ctrl+Alt+D": case "Ctrl+Alt+E":
                 case "Ctrl+Alt+F": case "Ctrl+Alt+G": case "Ctrl+Alt+P":
                 case "Ctrl+Alt+[": case "Ctrl+Alt+]": case "Ctrl+Alt+X":
+                // Fdcl 界面设计器：MainWindow.xaml.cs 的 Ctrl+Alt 分支里 Key.W
+                case "Ctrl+Alt+W":
+                // 这几年陆续加进来、但一直漏登记的几项（按键处理里都真实存在）：
+                //   F11 / Shift+F11 → 全屏 / 退出全屏（MainWindow.xaml.cs:650/657）
+                //   Ctrl+J          → 关闭/显示底部面板（:1009）
+                //   Ctrl+K Z        → 折叠到定义（:1117 的 Ctrl+K 和弦，配合 Key.Z）
+                case "F11": case "Shift+F11": case "Ctrl+J": case "Ctrl+K Z":
                 case "F1": case "F2": case "F5": case "F9": case "F10": case "F12":
                 case "Shift+F5": case "Shift+F12": case "Shift+Alt+F":
                 case "Shift+Alt+↓": case "Alt+Z": case "Alt+↑": case "Alt+↓":

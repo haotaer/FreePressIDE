@@ -171,3 +171,52 @@ Git 面板本身没问题，但列表会很长。要清爽的话把 `.workbuddy/
 | 活动栏 / 扩展加载 | `--exttest`、`--autoshot --actbar 3` | 日志 `clicked/label/tabs/selected` 与图标数量 |
 | XAML 设计器交互 | `--designer --designerfile <xaml> --dsselect TextBox` | `handled=True selected=True panel=visible` |
 | DCL 设计器交互 | `--dcldesigner --dclselect 4` | `selected=… attrs=N rows=N` |
+| FDCL 拖放 | `--fdcltest` | 三条 `drop*` 各自落在指定 xy、`=> PASS` |
+| FDCL 全部按钮 | `--fdclaudit` | 16 条全 `[PASS]`，末行 `ALL PASSED` |
+| DCL 写回 lsp | `--dclsave` | `ok=True content=True lispIntact=True` |
+| 拖文件开 IDE | `--autoshot --dropprobe <文件> <目录>` | `result=已打开 N 个文件、M 个工程` |
+| 动过主题色 | `--autoshot` 后采样像素 | 输入框不该是 `#F1F1F1`（那说明 `Blend` 参数顺序又反了） |
+
+### 4.1 主题输入框颜色（2026-11-11 修的坑）
+
+`ThemeManager.ApplyWindow` 里算输入框底色原来是
+`Blend(panel, Colors.White, 0.06)`。`Blend(前景, 背景, keep)` 的 `keep` 是**第一个**参数的
+权重，所以这行实际是「94% 白 + 6% 面板色」≈ `#F1F1F1` —— 深色主题下全 IDE 的输入框
+（源码框、属性框、工具箱搜索框）都成了白底浅灰字，对比度 1.0，基本看不清。
+正确写法是 `Blend(Colors.White, panel, 0.06)`，得到 `#323233`，对比度 8.6。
+
+这个坑不会有任何报错，只能靠眼睛或像素采样发现 —— 所以 `--fdclaudit` 里加了两条
+「输入区对比度 / 属性框对比度」，直接算 WCAG 对比度，低于 3.0 就 FAIL。
+
+
+---
+
+## 5. 合规自查（2026-11-11）
+
+完整报告见 `docs/COMPLIANCE-AUDIT.md`，这里只留结论和复跑命令。
+
+| 事项 | 结论 |
+|---|---|
+| 飞诗 LISP 编辑器 | 13 处引用，全是"识别到飞诗插件 → 提示不兼容"，属互操作性说明，**不侵权** |
+| 飞诗反编译产物 | 逐项比对：命名空间 / 标识符 / 技术栈 / 授权模块 **全部 0 命中**，**未搬运** |
+| OpenDCL 代码 | 无 C++ 源码、无内部标识符、C#/WPF 独立实现，**不构成 GPL 传染** |
+| OpenDCL 商标 | 用户可见的 2 处已改中性措辞，版权声明已加商标归属说明 |
+| 明经通道版权串 | 205 行「版权所有 未经许可 不得传播」**已清除**（两份副本同步） |
+| 第三方组件声明 | 已补 AvalonEdit / Roslyn / SQLite / ConfuserEx / vlforge |
+
+**复跑命令：**
+
+```bash
+# 飞诗
+grep -rniI "飞诗|feishi|fsxm" --include=*.cs --include=*.md src/
+
+# OpenDCL
+grep -rniI "opendcl" --include=*.cs src/ | wc -l
+find src -name "*.cpp" -o -name "*.h"          # 应为空
+
+# 明经通道水印（应全为 0）
+grep -c "明经通道" src/Core/Data/AutoLispFunctions.tsv
+grep -c "Easy CHM" src/Core/Data/AutoLispFunctions.tsv
+```
+
+> 数据清理前的备份在 `D:/tmp/tsv_backup_20261111/`，确认无误后可删。

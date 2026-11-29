@@ -6,6 +6,16 @@ using System.Text.RegularExpressions;
 
 namespace FreePressIde.Dcl
 {
+    /// <summary>内嵌 DCL 里的一行：记住它在原 .lsp 里的行号，写回时按行替换。</summary>
+    public sealed class EmbeddedLine
+    {
+        public int Line;            // 在原 .lsp 中的 1-based 行号
+        public string Text;         // DCL 行内容（动态行是 null）
+        public bool Dynamic;        // 是否是 (strcat ...) 拼出来的（写回时保持原样）
+        public string Stream;       // write-line 的第二个参数（文件变量名，通常是 f）
+        public string Indent;       // 行首缩进
+    }
+
     /// <summary>从 LISP 源码里提取出来的一段 DCL。</summary>
     public sealed class EmbeddedDcl
     {
@@ -17,6 +27,9 @@ namespace FreePressIde.Dcl
         public int StaticLines;
         public int DynamicLines;
         public readonly List<string> DynamicSamples = new List<string>();
+
+        /// <summary>逐行信息（写回 .lsp 时按它定位；顺序与源码一致）。</summary>
+        public readonly List<EmbeddedLine> Lines = new List<EmbeddedLine>();
 
         /// <summary>提取结果是否完整（有动态行时预览是"部分还原"）。</summary>
         public bool IsComplete
@@ -91,6 +104,8 @@ namespace FreePressIde.Dcl
             public int Line;
             public string Text;      // 静态行内容；动态为 null
             public string Sample;    // 动态行的源码片段
+            public string Stream;    // write-line 的文件变量（第二个参数）
+            public string Indent;    // 行首缩进
         }
 
         public static List<EmbeddedDcl> FromLisp(string text, string filePath)
@@ -143,6 +158,14 @@ namespace FreePressIde.Dcl
                 for (int i = 0; i < group.Count; i++)
                 {
                     WriteCall call = group[i];
+                    embedded.Lines.Add(new EmbeddedLine
+                    {
+                        Line = call.Line,
+                        Text = call.Text,
+                        Dynamic = call.Text == null,
+                        Stream = call.Stream,
+                        Indent = call.Indent
+                    });
                     if (call.Text == null)
                     {
                         embedded.DynamicLines++;
@@ -242,7 +265,7 @@ namespace FreePressIde.Dcl
                     if (head != null && string.Equals(head, "write-line", StringComparison.OrdinalIgnoreCase))
                     {
                         SkipWs(text, ref i, ref line);
-                        WriteCall call = new WriteCall { Line = saveLine };
+                        WriteCall call = new WriteCall { Line = saveLine, Indent = LineIndent(text, save) };
                         if (i < text.Length && text[i] == '"')
                         {
                             int start = i;
@@ -263,6 +286,11 @@ namespace FreePressIde.Dcl
                             call.Text = null;
                             call.Sample = text.Substring(start, Math.Min(i - start, 160));
                         }
+                        // 第二个参数是文件变量（(write-line "..." f) 里的 f）。
+                        // 写回 .lsp 时要沿用同一个变量名，否则会写到一个不存在的流上。
+                        SkipWs(text, ref i, ref line);
+                        string stream = ReadSymbol(text, ref i);
+                        call.Stream = string.IsNullOrEmpty(stream) ? "f" : stream;
                         calls.Add(call);
                         continue;
                     }
@@ -274,6 +302,22 @@ namespace FreePressIde.Dcl
                 i++;
             }
             return calls;
+        }
+
+        /// <summary>取 offset 所在行的行首缩进（只取空白字符）。</summary>
+        private static string LineIndent(string text, int offset)
+        {
+            int lineStart = offset;
+            while (lineStart > 0 && text[lineStart - 1] != '\n')
+            {
+                lineStart--;
+            }
+            int end = lineStart;
+            while (end < text.Length && (text[end] == ' ' || text[end] == '\t'))
+            {
+                end++;
+            }
+            return text.Substring(lineStart, end - lineStart);
         }
 
         private static void SkipWs(string text, ref int i, ref int line)
@@ -432,6 +476,173 @@ namespace FreePressIde.Dcl
                 sb.AppendLine(items[i].Source);
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// 把 <see cref="BuildCombinedSource"/> 拼出来的多段文本再切开（按分段注释），
+        /// 用于"改完写回 lsp"时把每一段送回自己原来的位置。
+        /// </summary>
+        public static List<string> SplitCombinedSource(string combined, int expectedCount)
+        {
+            var parts = new List<string>();
+            if (string.IsNullOrEmpty(combined))
+            {
+                return parts;
+            }
+            if (expectedCount <= 1)
+            {
+                parts.Add(combined);
+                return parts;
+            }
+            string[] lines = combined.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            StringBuilder current = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string trimmed = lines[i].Trim();
+                if (trimmed.StartsWith("// =====", StringComparison.Ordinal))
+                {
+                    if (current.Length > 0)
+                    {
+                        parts.Add(current.ToString());
+                        current.Length = 0;
+                    }
+                    continue;
+                }
+                current.AppendLine(lines[i]);
+            }
+            if (current.Length > 0)
+            {
+                parts.Add(current.ToString());
+            }
+            return parts;
+        }
+
+        /// <summary>
+        /// 把改好的 DCL 写回 .lsp 里那一段 (write-line "...") 行。
+        ///
+        /// 只替换**静态行**：动态行（(strcat ...)）原样保留，因为它们依赖运行期变量，
+        /// 设计器里看到的是省略后的版本，覆盖回去会把用户代码写坏。
+        /// 新行数与静态行数不一致时：多出来的插在原来第一行静态行的位置，少的从尾部删。
+        /// </summary>
+        public static bool WriteBackToLisp(string lispText, EmbeddedDcl part, string newDcl,
+            out string result, out string error)
+        {
+            result = null;
+            error = null;
+            if (string.IsNullOrEmpty(lispText))
+            {
+                error = "原 LISP 内容为空";
+                return false;
+            }
+            if (part == null || part.Lines.Count == 0)
+            {
+                error = "没有记录到这一段的行信息（请重新从 LISP 提取一次）";
+                return false;
+            }
+
+            List<string> newLines = SplitDclLines(newDcl);
+            if (newLines.Count == 0)
+            {
+                error = "新的 DCL 是空的，未写回";
+                return false;
+            }
+
+            List<EmbeddedLine> statics = new List<EmbeddedLine>();
+            for (int i = 0; i < part.Lines.Count; i++)
+            {
+                if (!part.Lines[i].Dynamic)
+                {
+                    statics.Add(part.Lines[i]);
+                }
+            }
+            if (statics.Count == 0)
+            {
+                error = "这一段全是动态拼接行，没有可替换的静态行";
+                return false;
+            }
+
+            string stream = string.IsNullOrEmpty(statics[0].Stream) ? "f" : statics[0].Stream;
+            string indent = statics[0].Indent ?? string.Empty;
+
+            // 行号 → 是否静态行；同时记住第一行静态行（插入点）
+            HashSet<int> staticRows = new HashSet<int>();
+            for (int i = 0; i < statics.Count; i++)
+            {
+                staticRows.Add(statics[i].Line);
+            }
+            int insertBefore = statics[0].Line;
+
+            string[] lines = lispText.Split('\n');
+            var sb = new StringBuilder();
+            bool inserted = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                int row = i + 1;
+                string tail = lines[i].EndsWith("\r", StringComparison.Ordinal) ? "\r" : string.Empty;
+                if (row == insertBefore && !inserted)
+                {
+                    inserted = true;
+                    for (int k = 0; k < newLines.Count; k++)
+                    {
+                        sb.Append(MakeWriteLine(newLines[k], indent, stream)).Append(tail).Append('\n');
+                    }
+                }
+                if (staticRows.Contains(row))
+                {
+                    continue;   // 原静态行被新内容替换掉
+                }
+                sb.Append(lines[i]).Append('\n');
+            }
+            if (!inserted)
+            {
+                error = "找不到插入位置（原文件行号可能已经变化），未写回";
+                return false;
+            }
+            // Split('\n') 会在末尾多出一个空元素，拼回去时把最后一个换行去掉
+            if (sb.Length > 0 && sb[sb.Length - 1] == '\n')
+            {
+                sb.Length--;
+            }
+            result = sb.ToString();
+            return true;
+        }
+
+        /// <summary>把一个 DCL 文本拆成行（去掉空行尾和"动态行已省略"这类说明注释）。</summary>
+        private static List<string> SplitDclLines(string dcl)
+        {
+            List<string> lines = new List<string>();
+            if (string.IsNullOrEmpty(dcl))
+            {
+                return lines;
+            }
+            string[] raw = dcl.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            for (int i = 0; i < raw.Length; i++)
+            {
+                string line = raw[i];
+                string trimmed = line.Trim();
+                if (trimmed.Length == 0)
+                {
+                    continue;
+                }
+                // 预览时给动态行插的占位注释，不能写回源码
+                if (trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                // 多段拼接时的分段注释
+                if (trimmed.StartsWith("// =====", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                lines.Add(line.TrimEnd());
+            }
+            return lines;
+        }
+
+        private static string MakeWriteLine(string content, string indent, string stream)
+        {
+            string escaped = (content ?? string.Empty).Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return indent + "(write-line \"" + escaped + "\" " + stream + ")";
         }
     }
 }

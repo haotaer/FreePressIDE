@@ -6,6 +6,7 @@
         Background="{DynamicResource IdeBackgroundBrush}"
         Foreground="{DynamicResource IdeForegroundBrush}"
         UseLayoutRounding="True"
+        AllowDrop="True"
         WindowStartupLocation="CenterScreen">
     <!-- 主题色板不再在这里定义：
          以前这里有 7 个浅色默认值（#FFFFFF / #F5F5F5…），窗口资源优先级高于应用资源，
@@ -124,10 +125,9 @@
                 <MenuItem Header="XAML 设计器" x:Name="miDesigner"/>
                 <Separator/>
                 <MenuItem Header="DCL 设计器" x:Name="miDclDesigner" InputGestureText="Ctrl+Alt+D"/>
+                <MenuItem Header="Fdcl 界面设计器" x:Name="miFdclDesigner" InputGestureText="Ctrl+Alt+W"/>
                 <MenuItem Header="DCL 预览（当前文件 / 内嵌）" x:Name="miDclPreview" InputGestureText="Ctrl+Alt+P"/>
                 <MenuItem Header="从当前 LISP 提取内嵌 DCL..." x:Name="miDclExtract"/>
-                <Separator/>
-                <MenuItem Header="Fdcl 界面设计器" x:Name="miFdclDesigner" InputGestureText="Ctrl+Alt+W"/>
                 <Separator/>
                 <MenuItem Header="主题" x:Name="miTheme">
                     <MenuItem Header="深色 (VS Code Dark+)" x:Name="miThemeDark" IsCheckable="True"/>
@@ -221,6 +221,8 @@
                     <Separator Margin="2,2,6,2" Width="1" Background="{DynamicResource IdeBorderBrush}"/>
                     <Button x:Name="btnXamlPreview" Content="XAML预览" Margin="0,0,4,0"/>
                     <Button x:Name="btnDclPreview" Content="DCL预览" Margin="0,0,4,0" ToolTip="预览当前 .dcl 文件，或 LISP 里 (write-line ...) 拼出的内嵌 DCL"/>
+                    <Button x:Name="btnDclDesigner" Content="DCL设计器" Margin="0,0,4,0" ToolTip="可视化编辑 DCL 界面；打开 .lsp 时保存会写回文件内嵌段（Ctrl+Alt+D）"/>
+                    <Button x:Name="btnFdclDesigner" Content="FDCL设计器" Margin="0,0,4,0" ToolTip="Fdcl 界面设计器：拖放添加控件、拖动改位置、属性编辑、预览运行（Ctrl+Alt+W）"/>
                     <Button x:Name="btnAi" Content="AI 助手" Margin="0,0,4,0" ToolTip="AI 助手（可读写工程 / 检查 LISP / 渲染 DCL）Ctrl+Alt+A"/>
                     <Button x:Name="btnPalette" Content="命令" Margin="0,0,4,0"/>
                 </StackPanel>

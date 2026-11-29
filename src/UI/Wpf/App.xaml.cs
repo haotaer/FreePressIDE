@@ -29,6 +29,7 @@ namespace FreePressIde
                         "--settingstest", "--autoshot", "--pickershot", "--gitshot", "--check",
                         "--windowshot", "--singlefile", "--obftest", "--cadtest", "--debugdemo", "--debugtab", "--veilhold", "--menushot", "--tabshot", "--openlist",
                         "--runcheck", "--designerfile", "--dsselect", "--dcldesigner", "--dclselect", "--actbar",
+                        "--dclprobe", "--dclwindow", "--dclsave", "--fdcltest", "--fdclaudit", "--dropprobe",
                         "--mcp", "--lsp", "--api", "--cli", "--gittest", "--exttab"
                     };
                     bool hit = false;
@@ -568,6 +569,132 @@ namespace FreePressIde
                 return;
             }
 
+            // --fdcltest：Fdcl 设计器无界面回归（拖放添加 / 移动 / 序列化），结论写 fdcltest.log。
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--fdcltest") >= 0)
+            {
+                var fdclTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+                fdclTimer.Tick += (s8, e8) =>
+                {
+                    fdclTimer.Stop();
+                    var report = new System.Text.StringBuilder();
+                    FreePressIde.Fdcl.FdclStudioWindow studio = null;
+                    try
+                    {
+                        studio = new FreePressIde.Fdcl.FdclStudioWindow();
+                        report.AppendLine("fdcltest: start " + studio.DumpDesignState());
+                        report.AppendLine("  drop1 " + studio.HandleDrop("TextBox", new Point(40, 60)));
+                        report.AppendLine("  drop2 " + studio.HandleDrop("Button", new Point(40, 120)));
+                        report.AppendLine("  drop3 " + studio.HandleDrop("CheckBox", new Point(200, 60)));
+                        report.AppendLine("  move  " + studio.AutomationMoveSelected(88, 176));
+                        report.AppendLine("  state " + studio.DumpDesignState());
+
+                        string json = studio.ExportJson();
+                        var back = FreePressIde.Fdcl.FdclSerializer.Deserialize(json);
+                        int dialogues = back.Dialogs.Count;
+                        int controls = dialogues > 0 ? CountFdcl(back.Dialogs[0]) : 0;
+                        bool keepPos = json.IndexOf("\"X\"", StringComparison.Ordinal) >= 0
+                            && json.IndexOf("\"Y\"", StringComparison.Ordinal) >= 0;
+                        bool pass = controls >= 3 && keepPos;
+                        report.AppendLine("  json len=" + json.Length + " dialogs=" + dialogues
+                            + " controls=" + controls + " keepXY=" + keepPos
+                            + " => " + (pass ? "PASS" : "FAIL"));
+                    }
+                    catch (Exception ex)
+                    {
+                        report.AppendLine("  FAIL " + ex);
+                    }
+                    finally
+                    {
+                        // 注意：这里不能调 studio.Close() —— 窗口 dirty 时会弹"是否保存"确认框，
+                        // 无界面模式下那个 MessageBox 没人点，进程就一直挂着（表现为 SIGTERM 被杀）。
+                        studio = null;
+                    }
+                    File.AppendAllText(IdePaths.Log("fdcltest.log"), report.ToString());
+                    Environment.Exit(0);
+                };
+                fdclTimer.Start();
+                return;
+            }
+
+            // --dclsave：端到端演练"从 lsp 提取 → 改 → 写回 lsp"。
+            // 只在临时副本上跑，绝不碰真实源文件；结论写 dclsave.log。
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--dclsave") >= 0)
+            {
+                var saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                saveTimer.Tick += (s6, e6) =>
+                {
+                    saveTimer.Stop();
+                    var report = new System.Text.StringBuilder("dclsave: ");
+                    string temp = Path.Combine(Path.GetTempPath(), "fp_dcl_writeback_test.lsp");
+                    try
+                    {
+                        string source = @"D:\FreePress\APP\Free_Circles.lsp";
+                        File.Copy(source, temp, true);
+                        System.Collections.Generic.List<FreePressIde.Dcl.EmbeddedDcl> parts =
+                            FreePressIde.Dcl.DclExtractor.FromFile(temp);
+                        string combined = FreePressIde.Dcl.DclExtractor.BuildCombinedSource(parts);
+                        string edited = combined.Replace("孔径批量修改", "孔径批量修改-保存测试");
+
+                        var designer = new FreePressIde.Dcl.DclDesignerWindow(edited, temp);
+                        designer.SetEmbeddedSource(temp, parts);
+                        designer.LoadSource(edited, temp, false);
+                        string message;
+                        bool ok = designer.TryWriteBackToLisp(out message);
+
+                        string after = File.ReadAllText(temp);
+                        var again = FreePressIde.Dcl.DclExtractor.FromFile(temp);
+                        report.Append("ok=").Append(ok)
+                              .Append(" parts=").Append(parts.Count)
+                              .Append(" content=").Append(after.IndexOf("保存测试", StringComparison.Ordinal) >= 0)
+                              .Append(" lispIntact=").Append(after.IndexOf("(defun", StringComparison.Ordinal) >= 0)
+                              .Append(" reextract=").Append(again.Count)
+                              .Append(" msg=").Append((message ?? string.Empty).Replace("\n", " "));
+                    }
+                    catch (Exception ex)
+                    {
+                        report.Append("FAIL ").Append(ex.Message);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                    }
+                    File.AppendAllText(IdePaths.Log("dclsave.log"), report.AppendLine().ToString());
+                    Shutdown();
+                };
+                saveTimer.Start();
+                return;
+            }
+
+            // --fdclaudit：Fdcl 设计器"全功能体检"（工具箱搜索/双击添加/复制/删除/
+            // 撤销重做/大纲/属性面板/校验/源码往返/保存加载/命中测试），结论写 fdclaudit.log。
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--fdclaudit") >= 0)
+            {
+                var auditTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+                auditTimer.Tick += (s9, e9) =>
+                {
+                    auditTimer.Stop();
+                    string report;
+                    try
+                    {
+                        var studio = new FreePressIde.Fdcl.FdclStudioWindow();
+                        // 必须先套主题：否则画刷资源全部解析成 null，
+                        // 对比度检查量的就是"未上色"的默认值，测不出真实观感。
+                        ApplyThemeArg(studio);
+                        report = studio.AutomationAudit();
+                        // 同 --fdcltest：dirty 时 Close() 会弹保存确认，无界面模式下会挂住进程
+                        studio = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        report = "fdclaudit: FAIL " + ex;
+                    }
+                    File.AppendAllText(IdePaths.Log("fdclaudit.log"), report + Environment.NewLine);
+                    Environment.Exit(0);
+                };
+                auditTimer.Start();
+                return;
+            }
+
             // --windowshot <名字>：打开某个二级窗口并截图后退出。
             // 函数库 / 混淆 / AI 探测 / 扩展管理 这几个是新加的，单独留个可视化回归入口，
             // 既能核对布局，也能顺带证明"打开不闪退"。
@@ -588,6 +715,35 @@ namespace FreePressIde
                         break;
                     case "aidiscovery":
                         factory = () => new FreePressIde.Ai.AiDiscoveryWindow();
+                        break;
+                    case "fdclstudio":
+                        factory = () => new FreePressIde.Fdcl.FdclStudioWindow();
+                        break;
+                    case "dclpreview":
+                        {
+                            // 预览"当前文件"的内嵌 DCL：--openfile 指定 .lsp 或 .dcl
+                            string previewFile = GetArgValue(Environment.GetCommandLineArgs(), "--openfile");
+                            string previewSource = null;
+                            if (!string.IsNullOrEmpty(previewFile) && File.Exists(previewFile))
+                            {
+                                if (FreePressIde.Dcl.DclExtractor.LooksLikeLisp(previewFile))
+                                {
+                                    previewSource = FreePressIde.Dcl.DclExtractor.BuildCombinedSource(
+                                        FreePressIde.Dcl.DclExtractor.FromFile(previewFile));
+                                }
+                                else
+                                {
+                                    previewSource = File.ReadAllText(previewFile);
+                                }
+                            }
+                            if (string.IsNullOrEmpty(previewSource))
+                            {
+                                previewSource = FreePressIde.Dcl.DclTileTypes.DemoSource();
+                            }
+                            string capturedSource = previewSource;
+                            factory = () => new FreePressIde.Dcl.DclPreviewWindow(capturedSource, previewFile);
+                            which = "dclpreview";
+                        }
                         break;
                     case "extensions":
                         {
@@ -611,6 +767,21 @@ namespace FreePressIde
                     ApplyThemeArg(shotWindow);
                     MainWindow = shotWindow;
                     shotWindow.Show();
+                    // --fdclseed：往 FDCL 设计器画布上放几个控件再截图。
+                    // 空对话框截图只有一片白，"拖进去的控件位置对不对"看不出来。
+                    if (HasFlag(Environment.GetCommandLineArgs(), "--fdclseed"))
+                    {
+                        var seedStudio = shotWindow as FreePressIde.Fdcl.FdclStudioWindow;
+                        if (seedStudio != null)
+                        {
+                            seedStudio.HandleDrop("TextBox", new Point(32, 48));
+                            seedStudio.HandleDrop("TextBox", new Point(32, 92));
+                            seedStudio.HandleDrop("Button", new Point(32, 140));
+                            seedStudio.HandleDrop("CheckBox", new Point(200, 48));
+                            seedStudio.HandleDrop("ComboBox", new Point(200, 92));
+                            seedStudio.HandleDrop("GroupBox", new Point(200, 140));
+                        }
+                    }
                     // --exttab <0|1|2>：扩展管理窗口切到 详情/设置/功能项 的某一页，方便截图核对
                     int extTabIndex = IndexOfFlag(Environment.GetCommandLineArgs(), "--exttab");
                     if (extTabIndex >= 0)
@@ -1112,6 +1283,42 @@ namespace FreePressIde
                             }
                             break;
                         }
+                        // --dropprobe <路径...>：走一遍"拖文件到窗口"的分流逻辑（工程 / 文件 / 文件夹），
+                        // 结论写 autoshot.log。真拖放需要鼠标，这里验证的是分流与打开动作。
+                        int dropIndex = IndexOfFlag(Environment.GetCommandLineArgs(), "--dropprobe");
+                        if (dropIndex >= 0)
+                        {
+                            string[] all = Environment.GetCommandLineArgs();
+                            var dropPaths = new System.Collections.Generic.List<string>();
+                            for (int di = dropIndex + 1; di < all.Length; di++)
+                            {
+                                if (all[di].StartsWith("--", StringComparison.Ordinal)) break;
+                                dropPaths.Add(all[di]);
+                            }
+                            var dropWindow = w as FreePressIde.MainWindow;
+                            if (dropWindow != null && dropPaths.Count > 0)
+                            {
+                                string result = dropWindow.OpenDroppedPaths(dropPaths.ToArray());
+                                File.AppendAllText(IdePaths.Log("autoshot.log"),
+                                    "dropprobe: inputs=" + dropPaths.Count + " result=" + result
+                                    + " | " + dropWindow.DumpUiState() + Environment.NewLine);
+                                w.UpdateLayout();
+                            }
+                        }
+                        // --dclprobe：走一遍"当前文件 → 内嵌 DCL 提取 → 预览"链路并把结论写日志。
+                        // 加 --dclwindow 还会真的把预览窗口打开（验证窗口本身不炸）。
+                        if (HasFlag(Environment.GetCommandLineArgs(), "--dclprobe"))
+                        {
+                            var probeWindow = w as FreePressIde.MainWindow;
+                            if (probeWindow != null)
+                            {
+                                string probe = probeWindow.AutomationDclProbe(
+                                    HasFlag(Environment.GetCommandLineArgs(), "--dclwindow"));
+                                File.AppendAllText(IdePaths.Log("autoshot.log"),
+                                    "dclprobe: " + probe + Environment.NewLine);
+                                w.UpdateLayout();
+                            }
+                        }
                         var rtb = new RenderTargetBitmap(
                             (int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
                         rtb.Render(w);
@@ -1139,6 +1346,18 @@ namespace FreePressIde
             {
                 StartRenderDiagnostic();
             }
+        }
+
+        /// <summary>Fdcl 控件树计数（--fdcltest 用，只数节点不动 UI）。</summary>
+        private static int CountFdcl(FreePressIde.Fdcl.FdclControl node)
+        {
+            if (node == null) return 0;
+            int count = 1;
+            foreach (FreePressIde.Fdcl.FdclControl child in node.Children)
+            {
+                count += CountFdcl(child);
+            }
+            return count;
         }
 
         // ---- 命令行参数小工具 ----

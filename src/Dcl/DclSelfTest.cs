@@ -114,6 +114,57 @@ namespace FreePressIde.Dcl
                     sb.AppendLine("       （跳过 Free_Circles.lsp：文件不存在）");
                 }
 
+                // 6b) 写回 .lsp：改一段 DCL → WriteBackToLisp → 重新提取，内容与行数都要对得上。
+                // 这一步是防"保存把整个 lsp 覆盖成 DCL"和"写回时行号错位"的。
+                if (File.Exists(circles))
+                {
+                    string lisp = File.ReadAllText(circles);
+                    List<EmbeddedDcl> parts = DclExtractor.FromLisp(lisp, circles);
+                    if (parts.Count == 1)
+                    {
+                        string marker = "孔径批量修改";
+                        bool hasMarker = parts[0].Source.IndexOf(marker, StringComparison.Ordinal) >= 0;
+                        string newDcl = hasMarker
+                            ? parts[0].Source.Replace(marker, marker + "-写回测试")
+                            : parts[0].Source;
+                        string written;
+                        string writeError;
+                        bool okWrite = DclExtractor.WriteBackToLisp(lisp, parts[0], newDcl,
+                            out written, out writeError);
+                        int reStatic = 0;
+                        bool contentOk = false;
+                        bool restIntact = false;
+                        if (okWrite)
+                        {
+                            List<EmbeddedDcl> again = DclExtractor.FromLisp(written, circles);
+                            if (again.Count == 1)
+                            {
+                                reStatic = again[0].StaticLines;
+                                contentOk = !hasMarker || again[0].Source.IndexOf("写回测试", StringComparison.Ordinal) >= 0;
+                            }
+                            // 段外的 LISP 代码必须原样保留：文件开头到第一个 write-line 之间，
+                            // 以及文件末尾 200 字符，都应该在写回结果里原样出现。
+                            int firstWrite = lisp.IndexOf("(write-line", StringComparison.Ordinal);
+                            string head = firstWrite > 0
+                                ? lisp.Substring(0, Math.Min(firstWrite, 400))
+                                : string.Empty;
+                            string tail = lisp.Length > 200 ? lisp.Substring(lisp.Length - 200) : lisp;
+                            restIntact = written.StartsWith(head, StringComparison.Ordinal)
+                                && written.IndexOf(tail, StringComparison.Ordinal) >= 0;
+                        }
+                        check(okWrite && contentOk && reStatic == parts[0].StaticLines && restIntact,
+                            "内嵌 DCL 写回 .lsp（往返）",
+                            okWrite
+                                ? "原静态行=" + parts[0].StaticLines + " 写回后静态行=" + reStatic
+                                  + " 内容已更新=" + contentOk + " 其余代码保留=" + restIntact
+                                : "写回失败: " + writeError);
+                    }
+                    else
+                    {
+                        sb.AppendLine("       （跳过写回往返：Free_Circles.lsp 提取到 " + parts.Count + " 段，需单段）");
+                    }
+                }
+
                 // 7) 含 strcat 动态行的提取（必须如实报告省略了几行）
                 string filter = @"D:\FreePress\APP\Free_Filter.lsp";
                 if (File.Exists(filter))

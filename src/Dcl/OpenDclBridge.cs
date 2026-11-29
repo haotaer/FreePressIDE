@@ -46,7 +46,10 @@ namespace FreePressIde.Dcl
             _onAction = onAction;
             _dialog = new Window
             {
-                Title = dialog.Get("label") ?? "OpenDCL 对话框",
+                // 不要写 "OpenDCL 对话框"：OpenDCL 是 OpenDCL Consortium 的注册商标，
+                // 把它的名字放到窗口标题上容易被理解成"这是 OpenDCL 官方的东西"。
+                // 我们只是读它的文件格式，用中性标题即可。
+                Title = dialog.Get("label") ?? "对话框",
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ResizeMode = ResizeMode.CanResize,
                 SizeToContent = SizeToContent.WidthAndHeight,
@@ -405,7 +408,7 @@ namespace FreePressIde.Dcl
                     // 未知扩展类型：用 Label 占位
                     return new Label
                     {
-                        Content = "[OpenDCL 扩展控件: " + type + "]",
+                        Content = "[扩展控件: " + type + "]",
                         Tag = tile.Key,
                         Foreground = Brushes.Gray
                     };

@@ -43,6 +43,17 @@ namespace FreePressIde.Fdcl
         private Canvas _overlay;
         private Border _selectionBox;
 
+        // 拖放：工具箱 → 画布（新增），画布上拖动已有控件（改位置）
+        private const string ToolboxDragFormat = "FreePressIde.FdclCatalogEntry";
+        private Point _toolboxDragStart;
+        private FdclControlCatalog.CatalogEntry _toolboxDragEntry;
+        private FdclControl _dragControl;
+        private FrameworkElement _dragElement;
+        private Point _dragStartPoint;
+        private double _dragStartX;
+        private double _dragStartY;
+        private bool _dragMoved;
+
         public FdclStudioWindow()
         {
             Title = "Fdcl 界面设计器";
@@ -210,6 +221,9 @@ namespace FreePressIde.Fdcl
             };
             _toolList.SetResourceReference(ForegroundProperty, "IdePanelTextBrush");
             _toolList.MouseDoubleClick += (s, e) => AddSelectedToolboxEntry();
+            // 拖到画布上添加：按下记起点，移动超阈值才发起 DoDragDrop（否则单纯点选也会被当成拖）
+            _toolList.PreviewMouseLeftButtonDown += ToolList_PreviewMouseLeftButtonDown;
+            _toolList.PreviewMouseMove += ToolList_PreviewMouseMove;
             panel.Children.Add(_toolList);
 
             var border = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = panel };
@@ -322,8 +336,17 @@ namespace FreePressIde.Fdcl
             {
                 Margin = new Thickness(8),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Stretch
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                AllowDrop = true
             };
+            // 工具箱拖进来的落点就是控件的新坐标
+            _previewHost.DragOver += (s, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(ToolboxDragFormat)
+                    ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            _previewHost.Drop += PreviewHost_Drop;
             center.Children.Add(_previewHost);
             Grid.SetRow(_previewHost, 0);
 
@@ -441,8 +464,22 @@ namespace FreePressIde.Fdcl
                 _previewHost.Content = new TextBlock { Text = "（没有可预览的对话框）" };
                 return;
             }
-            var surface = new Grid { Background = Brushes.White };
-            surface.Children.Add(content);
+            // 画布底色用面板色，对话框本身白色并描边 —— 否则白底 + 白对话框看不出边界，
+            // 用户会以为"中间什么都没有"（其实是有个 480x340 的空对话框）。
+            var surface = new Grid { AllowDrop = true };
+            surface.SetResourceReference(BackgroundProperty, "IdePanelBrush");
+
+            var frame = new Border
+            {
+                Background = Brushes.White,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(16),
+                Child = content
+            };
+            frame.SetResourceReference(Border.BorderBrushProperty, "IdeBorderBrush");
+            surface.Children.Add(frame);
 
             _overlay = new Canvas { IsHitTestVisible = false };
             _selectionBox = new Border
@@ -455,20 +492,130 @@ namespace FreePressIde.Fdcl
             _overlay.Children.Add(_selectionBox);
             surface.Children.Add(_overlay);
 
-            content.PreviewMouseLeftButtonDown += (s, e) =>
+            // 点选 + 拖动改位置：全部挂在 surface 上（隧道阶段），
+            // 既保证点到控件就一定选中，也避免点击被控件自己吃掉（TextBox 输入、Button 触发）。
+            surface.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 FdclControl ctrl = FindControlFromSource(e.OriginalSource as DependencyObject);
                 if (ctrl != null)
                 {
                     Select(ctrl);
                     if (_rightTabs != null) _rightTabs.SelectedIndex = 0;
+                    if (!ReferenceEquals(ctrl, _root))
+                    {
+                        BeginDrag(ctrl, e.GetPosition(surface));
+                    }
+                }
+                else
+                {
+                    Select(_root);
                 }
                 e.Handled = true;
             };
+            surface.PreviewMouseMove += (s, e) => DragMove(e.GetPosition(surface));
+            surface.PreviewMouseLeftButtonUp += (s, e) => EndDrag();
+            surface.DragOver += (s, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(ToolboxDragFormat)
+                    ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            surface.Drop += PreviewHost_Drop;
 
             _previewGrid = surface;
             _previewHost.Content = surface;
             Dispatcher.BeginInvoke(new Action(UpdateSelectionBox), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        // ------------------------------------------------------------------
+        // 画布上拖动已有控件（模型里存 X/Y）
+        // ------------------------------------------------------------------
+
+        private void BeginDrag(FdclControl ctrl, Point start)
+        {
+            _dragControl = ctrl;
+            _dragElement = FindRenderedElement(ctrl);
+            if (_dragElement == null)
+            {
+                _dragControl = null;
+                return;
+            }
+            _dragStartPoint = start;
+            _dragMoved = false;
+            _dragStartX = canvasLeft(_dragElement, ctrl, "X");
+            _dragStartY = canvasLeft(_dragElement, ctrl, "Y");
+            _previewGrid.CaptureMouse();
+        }
+
+        private static double canvasLeft(FrameworkElement element, FdclControl ctrl, string prop)
+        {
+            double value = prop == "X" ? Canvas.GetLeft(element) : Canvas.GetTop(element);
+            if (double.IsNaN(value))
+            {
+                value = ctrl.GetValue(prop, 0.0);
+            }
+            return value;
+        }
+
+        private void DragMove(Point now)
+        {
+            if (_dragControl == null || _dragElement == null)
+            {
+                return;
+            }
+            double dx = now.X - _dragStartPoint.X;
+            double dy = now.Y - _dragStartPoint.Y;
+            if (!_dragMoved
+                && Math.Abs(dx) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(dy) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+            if (!_dragMoved)
+            {
+                _dragMoved = true;
+                // 拖动前的一张快照，撤销时才能回到原位
+                PushUndo();
+            }
+            double x = Math.Max(0, Math.Round((_dragStartX + dx) / 4) * 4);
+            double y = Math.Max(0, Math.Round((_dragStartY + dy) / 4) * 4);
+            Canvas.SetLeft(_dragElement, x);
+            Canvas.SetTop(_dragElement, y);
+            UpdateSelectionBox();
+        }
+
+        private void EndDrag()
+        {
+            if (_dragControl == null)
+            {
+                return;
+            }
+            FdclControl ctrl = _dragControl;
+            FrameworkElement element = _dragElement;
+            bool moved = _dragMoved;
+            _dragControl = null;
+            _dragElement = null;
+            _dragMoved = false;
+            if (_previewGrid != null && _previewGrid.IsMouseCaptured)
+            {
+                _previewGrid.ReleaseMouseCapture();
+            }
+            if (!moved || ctrl == null || element == null)
+            {
+                return;
+            }
+            double x = Math.Round(Canvas.GetLeft(element) / 4) * 4;
+            double y = Math.Round(Canvas.GetTop(element) / 4) * 4;
+            ctrl.Set("X", x);
+            ctrl.Set("Y", y);
+            _selected = ctrl;
+            _dirty = true;
+            RefreshDesign();
+            RefreshProperties();
+            RefreshCode();
+            UpdateTitle();
+            UpdateSelectionBox();
+            UpdateStatus(ctrl.DisplayName + " 移到 (" + x + ", " + y + ")");
         }
 
         private static FdclControl FindControlFromSource(DependencyObject node)
@@ -599,6 +746,24 @@ namespace FreePressIde.Fdcl
                 _selected.Name = v ?? string.Empty;
                 AfterEdit("名称已更新", true);
             }));
+
+            // 位置：Dialog 现在按 Canvas 渲染，X/Y 就是真实落点，这里必须能改
+            if (!ReferenceEquals(_selected, _root))
+            {
+                AddPropRow("位置 X", MakeNumberEditor(_selected.GetValue("X", 0.0), v =>
+                {
+                    PushUndo();
+                    _selected.Set("X", v);
+                    AfterEdit("X = " + v, false);
+                }));
+                AddPropRow("位置 Y", MakeNumberEditor(_selected.GetValue("Y", 0.0), v =>
+                {
+                    PushUndo();
+                    _selected.Set("Y", v);
+                    AfterEdit("Y = " + v, false);
+                }));
+                AddPropRow("宽 × 高", MakeSizePairEditor());
+            }
 
             string lastCategory = null;
             foreach (FdclProperty p in _selected.Properties.ToList())
@@ -736,6 +901,37 @@ namespace FreePressIde.Fdcl
                 if (e.Key == Key.Enter) { commit(box.Text); e.Handled = true; }
             };
             return box;
+        }
+
+        /// <summary>宽 × 高 两个数字框并排，改一个就生效。</summary>
+        private UIElement MakeSizePairEditor()
+        {
+            var panel = new DockPanel();
+            var width = MakeNumberEditor(_selected.GetValue("Width", 0.0), v =>
+            {
+                PushUndo();
+                _selected.Set("Width", v);
+                AfterEdit("宽 = " + v, false);
+            });
+            width.Width = 64;
+            var height = MakeNumberEditor(_selected.GetValue("Height", 0.0), v =>
+            {
+                PushUndo();
+                _selected.Set("Height", v);
+                AfterEdit("高 = " + v, false);
+            });
+            height.Width = 64;
+            var times = new TextBlock
+            {
+                Text = " × ",
+                VerticalAlignment = VerticalAlignment.Center,
+                Opacity = 0.7
+            };
+            times.SetResourceReference(TextBlock.ForegroundProperty, "IdeForegroundBrush");
+            panel.Children.Add(width);
+            panel.Children.Add(times);
+            panel.Children.Add(height);
+            return panel;
         }
 
         private TextBox MakeNumberEditor(double value, Action<double> commit)
@@ -935,28 +1131,430 @@ namespace FreePressIde.Fdcl
         // 工具箱添加 / 复制 / 删除
         // ==================================================================
 
-        private void AddSelectedToolboxEntry()
+        // ------------------------------------------------------------------
+        // 工具箱 → 画布 拖放
+        // ------------------------------------------------------------------
+
+        private void ToolList_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            FdclControlCatalog.CatalogEntry entry = (_toolList?.SelectedItem as ListBoxItem)?.Tag as FdclControlCatalog.CatalogEntry;
+            _toolboxDragStart = e.GetPosition(_toolList);
+            var item = FindAncestor<ListBoxItem>(e.OriginalSource as DependencyObject);
+            _toolboxDragEntry = item != null ? item.Tag as FdclControlCatalog.CatalogEntry : null;
+        }
+
+        private void ToolList_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || _toolboxDragEntry == null)
+            {
+                return;
+            }
+            Point now = e.GetPosition(_toolList);
+            if (Math.Abs(now.X - _toolboxDragStart.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(now.Y - _toolboxDragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+            FdclControlCatalog.CatalogEntry entry = _toolboxDragEntry;
+            _toolboxDragEntry = null;
+            var data = new DataObject();
+            data.SetData(ToolboxDragFormat, entry.Type.ToString());
+            try
+            {
+                DragDrop.DoDragDrop(_toolList, data, DragDropEffects.Copy);
+            }
+            catch
+            {
+                // 拖放被系统取消（例如按了 Esc）就当没发生
+            }
+        }
+
+        private static T FindAncestor<T>(DependencyObject node) where T : DependencyObject
+        {
+            while (node != null)
+            {
+                var typed = node as T;
+                if (typed != null) return typed;
+                node = node is Visual || node is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(node)
+                    : LogicalTreeHelper.GetParent(node);
+            }
+            return null;
+        }
+
+        /// <summary>把工具箱拖到画布上：按落点算出 X/Y 再添加。</summary>
+        private void PreviewHost_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(ToolboxDragFormat)) return;
+            string typeName = e.Data.GetData(ToolboxDragFormat) as string;
+            FrameworkElement dialogElement = FindRenderedElement(_root);
+            Point drop;
+            try
+            {
+                drop = dialogElement != null
+                    ? e.GetPosition(dialogElement)
+                    : e.GetPosition(_previewHost);
+            }
+            catch
+            {
+                drop = new Point(12, 12);
+            }
+            HandleDrop(typeName, drop);
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 拖放落点的实际处理（Drop 事件与自动化回归共用）。
+        /// 返回一行描述，方便日志核对。
+        /// </summary>
+        internal string HandleDrop(string typeName, Point drop)
+        {
+            FdclControlCatalog.CatalogEntry entry = ResolveCatalogEntry(typeName);
+            if (entry == null)
+            {
+                return "NOTFOUND " + typeName;
+            }
+            int before = CountControls(_root);
+            AddControlAt(entry, _root, drop.X, drop.Y);
+            int after = CountControls(_root);
+            double x = _selected != null ? _selected.GetValue("X", -1.0) : -1;
+            double y = _selected != null ? _selected.GetValue("Y", -1.0) : -1;
+            return "added=" + entry.Type + " controls=" + before + "->" + after
+                + " xy=" + x + "," + y;
+        }
+
+        private static int CountControls(FdclControl root)
+        {
+            if (root == null) return 0;
+            int count = 1;
+            foreach (FdclControl child in root.Children)
+            {
+                count += CountControls(child);
+            }
+            return count;
+        }
+
+        /// <summary>自动化：把当前选中控件移到指定坐标（等价于拖动结束时的写回）。</summary>
+        internal string AutomationMoveSelected(double x, double y)
+        {
+            if (_selected == null || ReferenceEquals(_selected, _root))
+            {
+                return "noSelection";
+            }
+            PushUndo();
+            _selected.Set("X", x);
+            _selected.Set("Y", y);
+            AfterEdit("自动化移动", false);
+            return "moved=" + _selected.Type + " xy=" + x + "," + y
+                + " controls=" + CountControls(_root);
+        }
+
+        /// <summary>自动化：导出当前文档 JSON（保存走对话框，回归里用这个核对序列化结果）。</summary>
+        internal string ExportJson()
+        {
+            try { return FdclSerializer.Serialize(_doc); }
+            catch (Exception ex) { return "SERIALIZE_FAIL " + ex.Message; }
+        }
+
+        /// <summary>自动化：当前设计摘要（控件总数 / 有坐标的控件数 / 校验问题数）。</summary>
+        internal string DumpDesignState()
+        {
+            int total = CountControls(_root);
+            int positioned = 0;
+            CountPositioned(_root, ref positioned);
+            return "controls=" + total + " positioned=" + positioned
+                + " dialogs=" + _doc.Dialogs.Count
+                + " selected=" + (_selected != null ? _selected.DisplayName : "(无)")
+                + " dirty=" + _dirty;
+        }
+
+        // ==================================================================
+        // 自动化：全功能体检
+        // ==================================================================
+
+        /// <summary>
+        /// 把设计器的每条功能都跑一遍，逐项输出 OK/FAIL。
+        ///
+        /// 目的不是"证明拖放能用"（那由 --fdcltest 管），而是用户要求的
+        /// "同步检查所有功能是否可用" —— 工具箱搜索、双击添加、复制、删除、
+        /// 撤销/重做、校验、大纲同步、属性面板、源码往返、序列化往返、
+        /// 命中测试（点哪个控件就该选中哪个）全部逐条核对。
+        /// </summary>
+        internal string AutomationAudit()
+        {
+            var sb = new System.Text.StringBuilder();
+            int pass = 0, fail = 0;
+            Action<string, bool, string> check = (name, ok, detail) =>
+            {
+                if (ok) pass++; else fail++;
+                sb.AppendLine("  [" + (ok ? "PASS" : "FAIL") + "] " + name
+                    + (string.IsNullOrEmpty(detail) ? string.Empty : "  " + detail));
+            };
+
+            // 1) 新建 → 空文档只有一个 Dialog
+            NewDocumentCore();
+            RefreshAll();
+            SelectFirst();
+            check("新建文档", CountControls(_root) == 1 && _doc.Dialogs.Count == 1,
+                "controls=" + CountControls(_root));
+
+            // 2) 工具箱搜索过滤：搜"文本"应该只剩文本相关项，清空后恢复全量
+            int allItems = CountToolboxEntries();
+            _toolSearch.Text = "文本";
+            int filtered = CountToolboxEntries();
+            _toolSearch.Text = string.Empty;
+            int restored = CountToolboxEntries();
+            check("工具箱搜索", allItems > 10 && filtered > 0 && filtered < allItems && restored == allItems,
+                "全部=" + allItems + " 过滤后=" + filtered + " 清空后=" + restored);
+
+            // 3) 双击添加：选中工具箱第一项 → AddSelectedToolboxEntry
+            SelectFirstToolboxEntry();
+            int beforeAdd = CountControls(_root);
+            AddSelectedToolboxEntry();
+            int afterAdd = CountControls(_root);
+            check("双击添加到容器", afterAdd == beforeAdd + 1, beforeAdd + "->" + afterAdd);
+
+            // 4) 复制 / 删除
+            int beforeDup = CountControls(_root);
+            DuplicateSelected();
+            int afterDup = CountControls(_root);
+            check("复制控件", afterDup == beforeDup + 1, beforeDup + "->" + afterDup);
+
+            DuplicateSelected();
+            int beforeDel = CountControls(_root);
+            DeleteSelected();
+            int afterDel = CountControls(_root);
+            check("删除控件", beforeDel == afterDup + 1 && afterDel == beforeDel - 1,
+                beforeDel + "->" + afterDel);
+
+            // 5) 撤销 / 重做：撤销应回到删除前，重做应回到删除后
+            Undo();
+            int afterUndo = CountControls(_root);
+            Redo();
+            int afterRedo = CountControls(_root);
+            check("撤销/重做", afterUndo == beforeDel && afterRedo == afterDel,
+                "撤销后=" + afterUndo + "(期望" + beforeDel + ") 重做后=" + afterRedo + "(期望" + afterDel + ")");
+
+            // 6) 大纲与设计树同构：大纲根节点的子节点数 == Dialog 直接子控件数
+            int outlineChildren = 0;
+            if (_outline != null && _outline.Items.Count > 0)
+            {
+                outlineChildren = ((TreeViewItem)_outline.Items[0]).Items.Count;
+            }
+            check("大纲同步", outlineChildren == _root.Children.Count,
+                "大纲=" + outlineChildren + " 实际=" + _root.Children.Count);
+
+            // 7) 属性面板：选中子控件后应有行（含位置 X/Y）
+            if (_root.Children.Count > 0) Select(_root.Children[0]);
+            check("属性面板生成", _propHost != null && _propHost.Children.Count > 0,
+                "行数=" + (_propHost != null ? _propHost.Children.Count : -1));
+
+            // 8) 校验：不应崩，返回问题数
+            int problems = Validate();
+            check("校验运行", problems >= 0, "问题数=" + problems);
+
+            // 9) 源码往返：设计器 → JSON → 解析回文档，控件数与类型一致
+            string json = ExportJson();
+            FdclDocument back = FdclSerializer.Deserialize(json);
+            bool sameTree = back.Dialogs.Count == 1 && CountControls(back.Dialogs[0]) == CountControls(_root);
+            check("序列化往返", sameTree, "json=" + json.Length + "B controls="
+                + (back.Dialogs.Count > 0 ? CountControls(back.Dialogs[0]) : -1));
+
+            // 10) 应用到设计器：改 JSON 里的标题，ApplyCode 后设计器应接住
+            string edited = json.Replace("\"新对话框\"", "\"体检标题\"");
+            _codeBox.Text = edited;
+            ApplyCode();
+            bool applied = ExportJson().IndexOf("体检标题", StringComparison.Ordinal) >= 0;
+            check("应用到设计器", applied, applied ? "标题已更新" : "标题未生效");
+
+            // 11) 从设计器刷新：手工改坏 _codeBox 文本，刷新应还原
+            _codeBox.Text = "{ 这不是 JSON";
+            RefreshCode();
+            bool refreshed = _codeBox.Text.IndexOf("dialog", StringComparison.Ordinal) >= 0;
+            check("从设计器刷新", refreshed, "长度=" + _codeBox.Text.Length);
+
+            // 12) 命中测试：Render 出来的元素能被反查回 FdclControl（点选/拖动的前提）
+            bool hit = false;
+            string hitDetail = "无法反查";
+            var rendered = FdclRenderer.Render(_root,
+                new FdclRenderOptions { Interactive = false, UseHandyControl = true }) as FrameworkElement;
+            if (rendered != null)
+            {
+                rendered.Measure(new Size(480, 340));
+                rendered.Arrange(new Rect(0, 0, 480, 340));
+                FdclControl back2 = FindControlFromSource(rendered);
+                bool rootOk = ReferenceEquals(back2, _root);
+                int childHits = 0;
+                foreach (FdclControl child in _root.Children)
+                {
+                    FrameworkElement childEl = FindElementIn(rendered, child);
+                    if (childEl != null && ReferenceEquals(FindControlFromSource(childEl), child)) childHits++;
+                }
+                hit = rootOk && childHits == _root.Children.Count;
+                hitDetail = "根=" + (rootOk ? "OK" : "NG")
+                    + " 子控件命中=" + childHits + "/" + _root.Children.Count;
+            }
+            check("命中测试（可点选）", hit, hitDetail);
+
+            // 13) 保存/加载往返（临时文件，不碰用户文件）
+            string temp = Path.Combine(Path.GetTempPath(), "fp_fdcl_audit_" + Guid.NewGuid().ToString("N") + ".fdcl");
+            try
+            {
+                FdclSerializer.Save(_doc, temp);
+                FdclDocument loaded = FdclSerializer.Load(temp);
+                check("保存/加载 .fdcl", loaded != null && loaded.Dialogs.Count == 1
+                    && CountControls(loaded.Dialogs[0]) == CountControls(_root),
+                    "文件=" + new FileInfo(temp).Length + "B");
+            }
+            catch (Exception ex)
+            {
+                check("保存/加载 .fdcl", false, ex.Message);
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
+
+            // 14) 输入区可读性：源码框/属性输入框必须是"深底浅字"（或浅底深字），
+            //     不能出现白底 + 浅灰字（深色主题最典型的翻车现场）。
+            check("输入区对比度", InputContrastOk(_codeBox), DescribeContrast(_codeBox, "源码框"));
+            check("属性框对比度", InputContrastOk(_propHost), DescribeContrast(_propHost, "属性框"));
+
+            sb.AppendLine("fdclaudit: " + (fail == 0 ? "ALL PASSED" : fail + " FAILED")
+                + " (pass=" + pass + " fail=" + fail + ")");
+            return sb.ToString();
+        }
+
+        /// <summary>递归找第一个 TextBox，核对它与文字颜色的对比度是否够读。</summary>
+        private static bool InputContrastOk(DependencyObject root)
+        {
+            TextBox box = FindFirstTextBox(root);
+            if (box == null) return false;
+            return ContrastRatio(box.Background, box.Foreground) >= 3.0;
+        }
+
+        private static string DescribeContrast(DependencyObject root, string label)
+        {
+            TextBox box = FindFirstTextBox(root);
+            if (box == null) return label + ": 没找到输入框";
+            return label + ": 底=" + ToHex(box.Background) + " 字=" + ToHex(box.Foreground)
+                + " 对比度=" + ContrastRatio(box.Background, box.Foreground).ToString("0.0");
+        }
+
+        private static TextBox FindFirstTextBox(DependencyObject root)
+        {
+            if (root == null) return null;
+            var box = root as TextBox;
+            if (box != null) return box;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                TextBox hit = FindFirstTextBox(VisualTreeHelper.GetChild(root, i));
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        private static string ToHex(Brush brush)
+        {
+            var solid = brush as SolidColorBrush;
+            if (solid == null) return brush == null ? "(null)" : brush.ToString();
+            return "#" + solid.Color.R.ToString("X2") + solid.Color.G.ToString("X2") + solid.Color.B.ToString("X2");
+        }
+
+        /// <summary>WCAG 相对亮度对比度（1~21）。</summary>
+        private static double ContrastRatio(Brush back, Brush fore)
+        {
+            double l1 = RelativeLuminance(back);
+            double l2 = RelativeLuminance(fore);
+            if (l1 < l2) { double t = l1; l1 = l2; l2 = t; }
+            return (l1 + 0.05) / (l2 + 0.05);
+        }
+
+        private static double RelativeLuminance(Brush brush)
+        {
+            var solid = brush as SolidColorBrush;
+            if (solid == null) return 0.0;
+            Color c = solid.Color;
+            return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        }
+
+        private static double Channel(byte v)
+        {
+            double s = v / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
+        /// <summary>工具箱里真正可添加的条目数（不含分类标题行）。</summary>
+        private int CountToolboxEntries()
+        {
+            if (_toolList == null) return 0;
+            int count = 0;
+            foreach (object o in _toolList.Items)
+            {
+                var item = o as ListBoxItem;
+                if (item != null && item.Tag is FdclControlCatalog.CatalogEntry) count++;
+            }
+            return count;
+        }
+
+        /// <summary>把工具箱里第一个"可添加"条目设为选中（模拟用户点一下）。</summary>
+        private void SelectFirstToolboxEntry()
+        {
+            if (_toolList == null) return;
+            foreach (object o in _toolList.Items)
+            {
+                var item = o as ListBoxItem;
+                var entry = item != null ? item.Tag as FdclControlCatalog.CatalogEntry : null;
+                // 跳过「对话框」：一个文档只允许一个顶层 Dialog，加它会被拒绝，
+                // 体检脚本拿它当第一个条目会导致后面所有用例没有对象。
+                if (entry != null && entry.Type != FdclControlType.Dialog)
+                {
+                    _toolList.SelectedItem = item;
+                    return;
+                }
+            }
+        }
+
+        private static void CountPositioned(FdclControl node, ref int positioned)
+        {
+            if (node == null) return;
+            if (node.Get("X") != null || node.Get("Y") != null) positioned++;
+            foreach (FdclControl child in node.Children) CountPositioned(child, ref positioned);
+        }
+
+        private static FdclControlCatalog.CatalogEntry ResolveCatalogEntry(string typeName)
+        {
+            if (string.IsNullOrEmpty(typeName)) return null;
+            foreach (string cat in FdclControlCatalog.Categories)
+            {
+                foreach (FdclControlCatalog.CatalogEntry en in FdclControlCatalog.ByCategory(cat))
+                {
+                    if (string.Equals(en.Type.ToString(), typeName, StringComparison.Ordinal))
+                    {
+                        return en;
+                    }
+                }
+            }
+            return null;
+        }
+
+        /// <summary>在指定位置添加控件（拖放落点 / 双击默认位置都走这里）。</summary>
+        private void AddControlAt(FdclControlCatalog.CatalogEntry entry, FdclControl parent,
+            double x, double y)
+        {
             if (entry == null) return;
-            AddControl(entry, TargetContainer());
-        }
-
-        private FdclControl TargetContainer()
-        {
-            FdclControl target = _selected;
-            while (target != null && !target.IsContainer) target = FindParent(target);
-            return target ?? _root;
-        }
-
-        private void AddControl(FdclControlCatalog.CatalogEntry entry, FdclControl parent)
-        {
-            if (parent == null || entry == null) return;
             if (entry.Type == FdclControlType.Dialog)
             {
                 UpdateStatus("一个文档只支持一个顶层对话框");
                 return;
             }
+            if (parent == null) parent = _root;
+            if (!parent.IsContainer)
+            {
+                parent = TargetContainer();
+            }
+            if (x < 0) x = 0;
+            if (y < 0) y = 0;
 
             PushUndo();
             var ctrl = new FdclControl(entry.Type) { Name = UniqueName(entry.Type) };
@@ -967,18 +1565,56 @@ namespace FreePressIde.Fdcl
                 ctrl.Set("Width", 120.0);
                 ctrl.Set("Height", 28.0);
             }
-            if (parent.Type == FdclControlType.Canvas)
+            else
             {
-                ctrl.Set("X", 12.0 + parent.Children.Count * 10);
-                ctrl.Set("Y", 12.0 + parent.Children.Count * 10);
+                // 容器也要给个默认尺寸：不给的话 GroupBox / Panel 渲染出来是 0x0，
+                // 画布上只剩一条细线，属性面板里「宽 × 高」显示 0 × 0，
+                // 用户会以为"拖进来没成功"或者"控件坏了"。
+                ctrl.Set("Width", 200.0);
+                ctrl.Set("Height", 120.0);
             }
+            // 落点对齐到 4px 网格，避免手抖出一堆小数
+            ctrl.Set("X", Math.Round(x / 4) * 4);
+            ctrl.Set("Y", Math.Round(y / 4) * 4);
             parent.Children.Add(ctrl);
+
             _selected = ctrl;
             _dirty = true;
             RefreshAll();
             Select(ctrl);
             UpdateTitle();
-            UpdateStatus("已添加 " + entry.DisplayName);
+            UpdateStatus("已添加 " + entry.DisplayName + " 于 (" + ctrl.GetValue("X", 0.0)
+                + ", " + ctrl.GetValue("Y", 0.0) + ")");
+        }
+
+        private void AddSelectedToolboxEntry()
+        {
+            FdclControlCatalog.CatalogEntry entry = (_toolList?.SelectedItem as ListBoxItem)?.Tag as FdclControlCatalog.CatalogEntry;
+            if (entry == null) return;
+            FdclControl parent = TargetContainer();
+            // 双击添加：排在当前内容下方，不跟已有控件叠在一起
+            AddControlAt(entry, parent, 12, NextFreeY(parent));
+        }
+
+        private static double NextFreeY(FdclControl parent)
+        {
+            double bottom = 0;
+            if (parent != null)
+            {
+                foreach (FdclControl child in parent.Children)
+                {
+                    double y = child.GetValue("Y", 0.0) + child.GetValue("Height", 28.0);
+                    if (y > bottom) bottom = y;
+                }
+            }
+            return bottom <= 0 ? 12 : bottom + 8;
+        }
+
+        private FdclControl TargetContainer()
+        {
+            FdclControl target = _selected;
+            while (target != null && !target.IsContainer) target = FindParent(target);
+            return target ?? _root;
         }
 
         private string UniqueName(FdclControlType type)
@@ -1382,6 +2018,9 @@ namespace FreePressIde.Fdcl
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            // 自动化/截图模式下不能弹「是否保存」：没人点那个框，进程会一直挂着，
+            // 表现为 timeout 杀掉、退出码 124（--windowshot --fdclseed 就踩过这个坑）。
+            if (FreePressIde.App.IsAutomationRun) return;
             if (!ConfirmDiscard()) e.Cancel = true;
         }
     }

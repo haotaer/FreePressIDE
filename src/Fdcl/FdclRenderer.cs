@@ -64,6 +64,11 @@ namespace FreePressIde.Fdcl
                     Panel panel = element as Panel;
                     if (panel != null)
                     {
+                        bool absolute = panel is Canvas && HasExplicitPosition(control);
+                        double flowX = 12;
+                        double flowY = 12;
+                        double flowRowHeight = 0;
+                        double canvasWidth = control.GetValue("Width", 0.0);
                         foreach (FdclControl child in control.Children)
                         {
                             FrameworkElement childEl = Render(child, opt);
@@ -72,8 +77,31 @@ namespace FreePressIde.Fdcl
                                 panel.Children.Add(childEl);
                                 if (panel is Canvas)
                                 {
-                                    Canvas.SetLeft(childEl, child.GetValue("X", 0.0));
-                                    Canvas.SetTop(childEl, child.GetValue("Y", 0.0));
+                                    if (absolute)
+                                    {
+                                        // 有坐标就按坐标（设计器拖放出来的控件都有 X/Y）
+                                        Canvas.SetLeft(childEl, child.GetValue("X", 12.0));
+                                        Canvas.SetTop(childEl, child.GetValue("Y", 12.0));
+                                    }
+                                    else
+                                    {
+                                        // 从 DCL 转换来的控件没有坐标：按"从左到右、换行"流式排，
+                                        // 否则会全部叠在 (0,0)，看起来像只有一个控件
+                                        double w = child.GetValue("Width", 0.0);
+                                        double h = child.GetValue("Height", 0.0);
+                                        if (w <= 0) w = 120;
+                                        if (h <= 0) h = 28;
+                                        if (canvasWidth > 0 && flowX + w > canvasWidth - 8 && flowX > 12)
+                                        {
+                                            flowX = 12;
+                                            flowY += flowRowHeight + 6;
+                                            flowRowHeight = 0;
+                                        }
+                                        Canvas.SetLeft(childEl, flowX);
+                                        Canvas.SetTop(childEl, flowY);
+                                        flowX += w + 8;
+                                        flowRowHeight = Math.Max(flowRowHeight, h);
+                                    }
                                 }
                             }
                         }
@@ -166,11 +194,24 @@ namespace FreePressIde.Fdcl
         }
 
         /// <summary>创建 WPF 原生控件（HandyControl 不可用时的回退）。</summary>
+        /// <summary>Dialog 也按 Canvas 渲染 —— 不然子控件全叠在同一个 Grid 单元格里，没法拖放定位。</summary>
+        private static bool HasExplicitPosition(FdclControl container)
+        {
+            foreach (FdclControl child in container.Children)
+            {
+                if (child.Get("X") != null || child.Get("Y") != null)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private static FrameworkElement CreateWpfControl(FdclControlType type)
         {
             switch (type)
             {
-                case FdclControlType.Dialog: return new Grid();
+                case FdclControlType.Dialog: return new Canvas();
                 case FdclControlType.Grid: return new Grid();
                 case FdclControlType.StackPanel: return new StackPanel();
                 case FdclControlType.TabControl: return new TabControl();

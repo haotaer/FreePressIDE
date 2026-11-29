@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 using FreePressIde.Debug;
 using FreePressIde.Editing;
 using FreePressIde.Lisp;
@@ -57,6 +58,7 @@ namespace FreePressIde
             RegisterCommands();
             HookLispDebug();
             InitializeFeatures();
+            HookFileDrop();
             // 活动栏：旧的先建（逐步迁移到新的 Views 架构），
             // 然后 InitializeWorkbench 会启动新的 ActivityBarControl + SidebarPart 覆盖旧的。
             BuildActivityBar();
@@ -79,6 +81,107 @@ namespace FreePressIde
             // 而不是 WPF 默认的白板（工程/扩展恢复往往要几百毫秒到几秒）。
             ContentRendered += (s, e) => HideLoadingVeil();
             Log("FreePress IDE 就绪。可打开 .sln/.csproj（C#）或 .fplisp/.prj/文件夹（AutoLISP）。");
+        }
+
+        /// <summary>
+        /// 把文件 / 文件夹拖到窗口上直接打开。
+        ///
+        /// 只在数据是 FileDrop 时才接管：拖一段文本进编辑器仍然交给 AvalonEdit，
+        /// 否则文本拖放（以及编辑器内的拖拽选区）会被这里吃掉。
+        /// </summary>
+        private void HookFileDrop()
+        {
+            AllowDrop = true;
+            PreviewDragOver += FileDrop_DragOver;
+            PreviewDrop += FileDrop_Drop;
+        }
+
+        private void FileDrop_DragOver(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return;     // 不是文件：不处理，让编辑器自己接
+            }
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths != null && paths.Length > 0)
+            {
+                SetStatus("松开即可打开：" + Path.GetFileName(paths[0])
+                    + (paths.Length > 1 ? " 等 " + paths.Length + " 项" : string.Empty));
+            }
+        }
+
+        private void FileDrop_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return;
+            }
+            string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            e.Handled = true;
+            if (paths == null || paths.Length == 0)
+            {
+                return;
+            }
+            SetStatus(OpenDroppedPaths(paths));
+        }
+
+        /// <summary>
+        /// 拖入路径的分流：文件夹/工程文件 → 打开工程，其余 → 打开文件。
+        /// 抽成方法是为了能被自动化入口复用（拖放本身没法在无鼠标环境里模拟）。
+        /// </summary>
+        internal string OpenDroppedPaths(string[] paths)
+        {
+            int files = 0;
+            int projects = 0;
+            int failed = 0;
+            if (paths != null)
+            {
+                foreach (string raw in paths)
+                {
+                    string path = raw;
+                    try
+                    {
+                        if (Directory.Exists(path))
+                        {
+                            OpenProject(path);
+                            projects++;
+                            continue;
+                        }
+                        if (!File.Exists(path))
+                        {
+                            failed++;
+                            continue;
+                        }
+                        string ext = Path.GetExtension(path).ToLowerInvariant();
+                        switch (ext)
+                        {
+                            case ".sln":
+                            case ".slnx":
+                            case ".csproj":
+                            case ".fplisp":
+                            case ".prj":
+                            case ".proj":
+                                OpenProject(path);
+                                projects++;
+                                break;
+                            default:
+                                OpenEditor(path);
+                                files++;
+                                break;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        Log("拖放打开失败: " + path + " · " + ex.Message);
+                    }
+                }
+            }
+            return "已打开 " + files + " 个文件"
+                + (projects > 0 ? "、" + projects + " 个工程" : string.Empty)
+                + (failed > 0 ? "，" + failed + " 项失败（见状态日志）" : string.Empty);
         }
 
         /// <summary>撤掉启动遮罩（淡出，避免"啪"地一下跳变）。</summary>
@@ -2294,6 +2397,39 @@ namespace FreePressIde
             }
         }
 
+        /// <summary>
+        /// 磁盘上的文件被外部改过（例如 DCL 设计器写回了内嵌段）之后，
+        /// 把已经打开的那个编辑器内容同步成磁盘版本，避免下次保存拿旧内容覆盖回去。
+        /// </summary>
+        public bool ReloadFileFromDisk(string path)
+        {
+            CodeEditor editor = FindEditor(path);
+            if (editor == null)
+            {
+                return false;
+            }
+            try
+            {
+                string text = File.ReadAllText(path);
+                if (string.Equals(editor.Text, text, StringComparison.Ordinal))
+                {
+                    editor.MarkSaved();
+                }
+                else
+                {
+                    editor.LoadFile(path);
+                }
+                UpdateTabHeader(editor, _editors[editor]);
+                SetStatus("已从磁盘重新载入 " + Path.GetFileName(path));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SetStatus("重新载入失败: " + ex.Message);
+                return false;
+            }
+        }
+
         private CodeEditor FindEditor(string path)
         {
             if (string.IsNullOrEmpty(path))
@@ -2458,10 +2594,21 @@ namespace FreePressIde
             return tab.Header as string ?? string.Empty;
         }
 
-        private static CodeEditor EditorOf(TabItem tab)
+        private CodeEditor EditorOf(TabItem tab)
         {
-            Grid grid = tab != null ? tab.Content as Grid : null;
-            return grid != null ? grid.Children.OfType<CodeEditor>().FirstOrDefault() : null;
+            if (tab == null)
+            {
+                return null;
+            }
+            // 同 CurrentEditor：标签内容是多层 Grid，编辑器不在第一层
+            foreach (KeyValuePair<CodeEditor, TabItem> pair in _editors)
+            {
+                if (ReferenceEquals(pair.Value, tab))
+                {
+                    return pair.Key;
+                }
+            }
+            return FindEditorInTree(tab);
         }
 
         /// <summary>标签右键菜单：关闭 / 关闭其他 / 关闭右侧 / 关闭全部 / 复制路径 / 资源管理器。</summary>
@@ -2604,8 +2751,43 @@ namespace FreePressIde
             {
                 return null;
             }
-            Grid grid = tab.Content as Grid;
-            return grid != null ? grid.Children.OfType<CodeEditor>().FirstOrDefault() : null;
+
+            // 注意：不能再假设 tab.Content 的直接子元素里有 CodeEditor。
+            // 现在每个标签的内容是 Grid[面包屑, Grid[编辑器+缩略图, 粘性滚动层]]，
+            // 编辑器被包了三层，原来的 `grid.Children.OfType<CodeEditor>()` 永远返回 null，
+            // 于是「保存 / 运行 / 调试 / DCL 预览 / Fdcl 设计器」全都拿不到当前文件（表现为点了没反应）。
+            // 先查登记表（最可靠，不依赖布局是否完成），再退到视觉树递归。
+            foreach (KeyValuePair<CodeEditor, TabItem> pair in _editors)
+            {
+                if (ReferenceEquals(pair.Value, tab))
+                {
+                    return pair.Key;
+                }
+            }
+            return FindEditorInTree(tab);
+        }
+
+        private static CodeEditor FindEditorInTree(DependencyObject root)
+        {
+            if (root == null)
+            {
+                return null;
+            }
+            var editor = root as CodeEditor;
+            if (editor != null)
+            {
+                return editor;
+            }
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                CodeEditor found = FindEditorInTree(VisualTreeHelper.GetChild(root, i));
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+            return null;
         }
 
         private void SaveCurrent()

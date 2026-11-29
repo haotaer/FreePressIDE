@@ -186,6 +186,10 @@ namespace FreePressIde.Dcl
         private DclTile _selected;
         private string _path;
 
+        // 从 .lsp 提取内嵌 DCL 时记住来源，保存才能写回 lsp 而不是覆盖成 .dcl
+        private List<EmbeddedDcl> _embeddedParts;
+        private string _embeddedLispPath;
+
         private readonly ListBox _categoryList;
         private readonly ListBox _toolbox;
         private readonly TreeView _structure;
@@ -649,6 +653,26 @@ namespace FreePressIde.Dcl
         // ------------------------------------------------------------------
         // 载入 / 解析 / 同步
         // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 记住"这份 DCL 是从哪个 .lsp 的哪几段提取出来的"。
+        /// 保存时据此写回 lsp；不设这个，保存只会写一个独立 .dcl 文件。
+        /// </summary>
+        public void SetEmbeddedSource(string lispPath, List<EmbeddedDcl> parts)
+        {
+            _embeddedLispPath = string.IsNullOrEmpty(lispPath) ? null : lispPath;
+            _embeddedParts = parts != null && parts.Count > 0 ? parts : null;
+        }
+
+        /// <summary>当前内容是不是从 lsp 内嵌段载入的。</summary>
+        public bool IsEmbeddedFromLisp
+        {
+            get
+            {
+                return _embeddedParts != null && !string.IsNullOrEmpty(_embeddedLispPath)
+                    && DclExtractor.LooksLikeLisp(_embeddedLispPath);
+            }
+        }
 
         /// <summary>外部（主窗口、预览窗口）调用的载入入口。</summary>
         public void LoadSource(string source, string filePath, bool keepSelection)
@@ -1402,19 +1426,33 @@ namespace FreePressIde.Dcl
 
         private void SaveDcl(bool saveAs)
         {
+            // 从 .lsp 提取来的：默认写回 lsp 里那几段 (write-line ...)，
+            // 以前这里直接 File.WriteAllText(_path, DCL) —— 等于把整个 .lsp 覆盖成 DCL 文本，
+            // 一次误点就会毁掉源文件。现在只有"另存为 .dcl"才写独立文件。
+            if (!saveAs && IsEmbeddedFromLisp)
+            {
+                SaveBackToLisp();
+                return;
+            }
+
             string path = _path;
-            if (saveAs || string.IsNullOrEmpty(path))
+            if (saveAs || string.IsNullOrEmpty(path) || DclExtractor.LooksLikeLisp(path))
             {
                 Microsoft.Win32.SaveFileDialog dialog = new Microsoft.Win32.SaveFileDialog
                 {
                     Filter = "DCL (*.dcl)|*.dcl",
-                    FileName = string.IsNullOrEmpty(path) ? "dialog.dcl" : System.IO.Path.GetFileName(path)
+                    FileName = string.IsNullOrEmpty(path) || DclExtractor.LooksLikeLisp(path)
+                        ? "dialog.dcl"
+                        : System.IO.Path.GetFileName(path)
                 };
                 if (dialog.ShowDialog(this) != true)
                 {
                     return;
                 }
                 path = dialog.FileName;
+                // 另存成独立 .dcl 后就不再是"内嵌来源"，后续保存按普通文件走
+                _embeddedParts = null;
+                _embeddedLispPath = null;
             }
             try
             {
@@ -1427,6 +1465,111 @@ namespace FreePressIde.Dcl
             {
                 MessageBox.Show("保存失败: " + ex.Message, "DCL 设计器",
                     MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>
+        /// 把当前 DCL 写回 .lsp 的内嵌段。
+        /// 倒着写：先替换最后一段，前面的行号才不会被行数变化带偏。
+        /// </summary>
+        private void SaveBackToLisp()
+        {
+            string message;
+            bool ok = TryWriteBackToLisp(out message);
+            MessageBox.Show(message, "保存到 LISP", MessageBoxButton.OK,
+                ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        }
+
+        /// <summary>
+        /// 把当前 DCL 写回 .lsp 的内嵌段（不弹窗，结果用 message 返回 —— 自动化回归要能直接调）。
+        /// 倒着写：先替换最后一段，前面的行号才不会被行数变化带偏。
+        /// </summary>
+        public bool TryWriteBackToLisp(out string message)
+        {
+            message = null;
+            string lispPath = _embeddedLispPath;
+            if (string.IsNullOrEmpty(lispPath) || !File.Exists(lispPath))
+            {
+                message = "找不到来源文件：" + (lispPath ?? "(空)");
+                return false;
+            }
+            if (_embeddedParts == null || _embeddedParts.Count == 0)
+            {
+                message = "这份 DCL 不是从 LISP 内嵌段载入的，不能写回。请用「从 LISP 提取…」重新打开。";
+                return false;
+            }
+            List<string> newParts = DclExtractor.SplitCombinedSource(_source.Text, _embeddedParts.Count);
+            if (newParts.Count != _embeddedParts.Count)
+            {
+                message = "当前 DCL 的段数（" + newParts.Count + "）和原来提取的段数（"
+                    + _embeddedParts.Count + "）对不上，为避免写错位置，这次没有写回。\n\n"
+                    + "如果你增删了 dialog，请先在 IDE 里手工调整 .lsp，再用「另存为 .dcl」导出一份独立文件。";
+                return false;
+            }
+
+            string current;
+            try
+            {
+                current = File.ReadAllText(lispPath);
+            }
+            catch (Exception ex)
+            {
+                message = "读取源文件失败: " + ex.Message;
+                return false;
+            }
+
+            int replaced = 0;
+            var failures = new StringBuilder();
+            for (int i = _embeddedParts.Count - 1; i >= 0; i--)
+            {
+                string next;
+                string error;
+                if (DclExtractor.WriteBackToLisp(current, _embeddedParts[i], newParts[i], out next, out error))
+                {
+                    current = next;
+                    replaced++;
+                }
+                else
+                {
+                    failures.AppendLine("· 第 " + _embeddedParts[i].StartLine + "-" + _embeddedParts[i].EndLine
+                        + " 行：" + error);
+                }
+            }
+            if (replaced == 0)
+            {
+                message = "没有写出任何内容。\n\n" + failures;
+                return false;
+            }
+
+            try
+            {
+                // 覆盖前先留一份备份：写回是"改别人的源代码"，必须能回滚
+                string backup = lispPath + ".bak_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                File.Copy(lispPath, backup, true);
+                File.WriteAllText(lispPath, current, new UTF8Encoding(false));
+
+                // 行号已经变了，重新提取一遍，避免第二次保存写错位置
+                _embeddedParts = DclExtractor.FromFile(lispPath);
+                _path = lispPath;
+                UpdateTitle();
+                string summary = "已写回 " + System.IO.Path.GetFileName(lispPath)
+                    + "（" + replaced + " 段） · 备份: " + System.IO.Path.GetFileName(backup)
+                    + (failures.Length > 0 ? " · 未写回 " + failures.ToString().Trim() : string.Empty);
+                _status.Text = summary;
+
+                // IDE 里如果开着这个 lsp，把编辑器内容同步成磁盘最新，否则下次保存会用旧内容覆盖回去
+                MainWindow main = Application.Current != null ? Application.Current.MainWindow as MainWindow : null;
+                if (main != null)
+                {
+                    main.ReloadFileFromDisk(lispPath);
+                }
+                message = summary;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "写回失败: " + ex.Message;
+                return false;
             }
         }
 
@@ -1453,6 +1596,8 @@ namespace FreePressIde.Dcl
                 }
                 string combined = DclExtractor.BuildCombinedSource(items);
                 LoadSource(combined, dialog.FileName, false);
+                // 记住来源：保存时写回这几段 (write-line ...)，而不是覆盖成一个 .dcl
+                SetEmbeddedSource(dialog.FileName, items);
                 StringBuilder sb = new StringBuilder();
                 sb.Append("从 ").Append(System.IO.Path.GetFileName(dialog.FileName))
                   .Append(" 提取 ").Append(items.Count).Append(" 段内嵌 DCL");

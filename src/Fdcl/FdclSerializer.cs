@@ -17,6 +17,9 @@ namespace FreePressIde.Fdcl
         {
             WriteIndented = true,
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            // 中文不要转义成 \u65B0\u5BF9\u8BDD\u6846：.fdcl 是给人看、给人改的文本格式，
+            // 设计器底部「源码」面板里满屏 \\uXXXX 谁也没法手改。
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         };
 
         /// <summary>序列化 FdclDocument 为 JSON 字符串。</summary>

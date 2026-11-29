@@ -425,7 +425,11 @@ namespace FreePressIde.Themes
                 Border = border,
                 Accent = accent,
                 InputBackground = ParseColor(theme.Get("input.background", "dropdown.background"),
-                    theme.IsDark ? Blend(panel, Colors.White, 0.06) : Color.FromRgb(0xFF, 0xFF, 0xFF)),
+                    // 注意 Blend(前景, 背景, keep) 里 keep 是**第一个**参数的权重。
+                    // 这里要的是"面板色向白色提亮 6%"，所以白色必须放第一位；
+                    // 写成 Blend(panel, White, 0.06) 会得到 94% 白 ≈ #F1F1F1 ——
+                    // 深色主题下所有输入框（源码框/属性框/搜索框）都变成白底浅灰字。
+                    theme.IsDark ? Blend(Colors.White, panel, 0.06) : Color.FromRgb(0xFF, 0xFF, 0xFF)),
                 ButtonBackground = ParseColor(theme.Get("button.background"), sectionBg),
                 Thumb = Blend(foreground, background, theme.IsDark ? 0.28 : 0.35),
                 Success = theme.IsDark ? Color.FromRgb(0x6A, 0x99, 0x55) : Color.FromRgb(0x0A, 0x6B, 0x3A),
