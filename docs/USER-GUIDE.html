@@ -1,0 +1,963 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreePress IDE 使用说明</title>
+<style>
+:root{
+  --bg:#1e1e1e; --bg2:#252526; --bg3:#2d2d30;
+  --fg:#d4d4d4; --dim:#9d9d9d; --border:#3f3f46;
+  --accent:#3794ff; --accent2:#0e639c; --code:#1b1b1b;
+  --ok:#6a9955; --warn:#d7ba7d;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+  font-family:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
+  font-size:15px;line-height:1.75;}
+body{display:flex;min-height:100vh}
+#toc{width:280px;flex:0 0 280px;background:var(--bg2);border-right:1px solid var(--border);
+  padding:22px 18px;position:sticky;top:0;height:100vh;overflow:auto;font-size:13px}
+#toc .toc-title{color:var(--dim);font-size:12px;letter-spacing:.12em;text-transform:uppercase;margin-bottom:10px}
+#toc ul{list-style:none;margin:0;padding:0}
+#toc li{margin:2px 0}
+#toc a{color:var(--fg);text-decoration:none;display:block;padding:3px 8px;border-radius:4px;
+  border-left:2px solid transparent;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toc a:hover{background:var(--bg3);color:#fff}
+#toc>ul>li>a{font-weight:600}
+#toc ul ul a{padding-left:20px;color:var(--dim);font-size:12.5px}
+main{flex:1;max-width:980px;padding:34px 46px 90px}
+h1{font-size:26px;margin:0 0 6px;font-weight:650;letter-spacing:.01em}
+.sub{color:var(--dim);font-size:13px;margin-bottom:26px}
+h2{font-size:20px;margin:38px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);font-weight:600}
+h3{font-size:16px;margin:24px 0 8px;color:#e8e8e8}
+p{margin:10px 0}
+a{color:var(--accent)}
+strong{color:#fff;font-weight:600}
+code{background:var(--code);border:1px solid var(--border);border-radius:3px;
+  padding:1px 5px;font-family:Consolas,"Cascadia Mono",monospace;font-size:13px;color:#ce9178}
+pre{background:var(--code);border:1px solid var(--border);border-radius:6px;padding:14px 16px;overflow:auto}
+pre code{background:none;border:0;padding:0;color:#d4d4d4;font-size:12.5px;line-height:1.55}
+table{border-collapse:collapse;width:100%;margin:14px 0;font-size:13.5px}
+th,td{border:1px solid var(--border);padding:7px 11px;text-align:left;vertical-align:top}
+th{background:var(--bg3);font-weight:600;color:#e8e8e8;white-space:nowrap}
+tr:nth-child(even) td{background:#232324}
+blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--accent2);
+  background:#232324;color:var(--dim);border-radius:0 4px 4px 0}
+blockquote p{margin:4px 0}
+hr{border:0;border-top:1px solid var(--border);margin:30px 0}
+ul,ol{margin:10px 0;padding-left:26px}
+li{margin:4px 0}
+@media (max-width:900px){#toc{display:none}main{padding:22px 18px 60px}}
+@media print{
+  :root{--bg:#fff;--bg2:#fff;--bg3:#f2f2f2;--fg:#222;--dim:#666;--border:#ccc;--code:#f7f7f7}
+  #toc{display:none}main{max-width:none}
+  code{color:#a31515}strong{color:#000}
+  th{color:#000}tr:nth-child(even) td{background:#fff}
+  blockquote{background:#f7f7f7}
+}
+</style>
+</head>
+<body>
+<nav id="toc">
+  <div class="toc-title">目录</div>
+  <div class="toc">
+<ul>
+<li><a href="#0">0. 五分钟上手</a></li>
+<li><a href="#1">1. 界面分区</a><ul>
+<li><a href="#11">1.1 最左边的活动栏</a></li>
+</ul>
+</li>
+<li><a href="#2">2. 打开东西</a></li>
+<li><a href="#3">3. 文件选项卡（多个文件怎么管）</a></li>
+<li><a href="#4">4. 编辑</a><ul>
+<li><a href="#41">4.1 常用快捷键</a></li>
+<li><a href="#42">4.2 括号</a></li>
+<li><a href="#43">4.3 其他</a></li>
+</ul>
+</li>
+<li><a href="#5">5. 构建</a></li>
+<li><a href="#6">6. 运行</a><ul>
+<li><a href="#61-autolisp-autocad">6.1 AutoLISP：真的进 AutoCAD</a></li>
+<li><a href="#62-cdotnet-run">6.2 C#：dotnet run</a></li>
+</ul>
+</li>
+<li><a href="#7">7. 调试（手把手）</a><ul>
+<li><a href="#71-lisp">7.1 第一次调试 LISP，四步</a></li>
+<li><a href="#72-c">7.2 调试 C</a></li>
+<li><a href="#73">7.3 「监视」怎么用</a></li>
+<li><a href="#74">7.4 调试页是空的？</a></li>
+</ul>
+</li>
+<li><a href="#8">8. 底部五个面板</a><ul>
+<li><a href="#81">8.1 界面里某块是空的，是坏了吗？</a></li>
+</ul>
+</li>
+<li><a href="#9-aigit">9. AI、扩展、Git</a></li>
+<li><a href="#10-xaml-dcl">10. 可视化设计器（XAML / DCL）</a><ul>
+<li><a href="#101">10.1 点控件 → 右边出属性</a></li>
+<li><a href="#102-x-y">10.2 X / Y / 宽 / 高 直接改数字</a></li>
+<li><a href="#103">10.3 排布：对齐 / 等距 / 等宽 / 层级</a></li>
+<li><a href="#104-dcl">10.4 DCL 设计器</a></li>
+<li><a href="#105-xaml">10.5 打开「工程里的 xaml」会发生什么</a></li>
+</ul>
+</li>
+<li><a href="#11_1">11. 主题与设置</a></li>
+<li><a href="#12">12. 排错</a></li>
+<li><a href="#13-ci">13. 命令行入口（给脚本和 CI 用）</a></li>
+<li><a href="#14-2026-10-29">14. 这些流程都核对过（2026-10-29）</a></li>
+</ul>
+</div>
+
+</nav>
+<main>
+  <h1>FreePress IDE 使用说明</h1>
+  <div class="sub">FreePress IDE · AutoLISP / C#.NET 工程编辑器与调试器</div>
+  <blockquote>
+<p>适用于 <code>D:\FreePress\IDE\FreePressIde.exe</code>（.NET 9 / Windows）。
+面向"第一次打开、想马上跑起来"的人；每一步都写清楚点哪里、会看到什么。
+菜单里还有一份「帮助 → 快捷键一览」，那份是按键盘排的，本文是按任务排的。</p>
+</blockquote>
+<hr />
+<h2 id="0">0. 五分钟上手</h2>
+<table>
+<thead>
+<tr>
+<th>想干的事</th>
+<th>最短路径</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>改一个 lsp 文件</td>
+<td><code>Ctrl+O</code> 打开 → 直接编辑 → <code>Ctrl+S</code> 保存</td>
+</tr>
+<tr>
+<td>让 lsp 在 AutoCAD 里生效</td>
+<td>打开文件 → <code>Ctrl+F5</code>（运行）→ 弹窗选「是」启动 CAD</td>
+</tr>
+<tr>
+<td>在 IDE 里单步看 lsp 怎么走</td>
+<td>打开文件 → 行号左侧点一下设断点 → <code>F5</code></td>
+</tr>
+<tr>
+<td>编译 C# 工程</td>
+<td>打开 <code>.sln</code> / <code>.csproj</code> → <code>Ctrl+B</code></td>
+</tr>
+<tr>
+<td>找不到某个命令</td>
+<td><code>Ctrl+Shift+P</code> 打开命令面板，输入关键词</td>
+</tr>
+</tbody>
+</table>
+<p>状态栏最右边永远写着"现在按 F5 会作用在什么上"（当前工程 / 单文件 / 没打开东西），
+按之前扫一眼就不会按错。</p>
+<hr />
+<h2 id="1">1. 界面分区</h2>
+<p>从上到下、从左到右：</p>
+<table>
+<thead>
+<tr>
+<th>区域</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>菜单栏</td>
+<td>文件 / 编辑 / 工程 / 构建 / 运行 / 调试 / 视图 / 工具 / 扩展 / Git / AI / 帮助</td>
+</tr>
+<tr>
+<td>工具栏</td>
+<td>新建、打开、保存、打开工程、打开文件夹、刷新树、构建、运行、调试、单步、停止、XAML 预览、DCL 预览、AI 助手、命令</td>
+</tr>
+<tr>
+<td><strong>最左侧</strong></td>
+<td><strong>活动栏</strong>（48px 竖条）：工程 / 大纲 + 各扩展注册的图标，见 1.1</td>
+</tr>
+<tr>
+<td>左侧</td>
+<td>「工程」页签 = 文件树（双击打开文件）；「大纲」页签 = 当前文件的函数列表（双击跳转）</td>
+</tr>
+<tr>
+<td>中间上</td>
+<td>文件选项卡 + 代码编辑区</td>
+</tr>
+<tr>
+<td>中间下</td>
+<td>构建输出 / 运行输出 / 查找引用 / 调试 / 状态日志 五个页签</td>
+</tr>
+<tr>
+<td>状态栏</td>
+<td>主题 ｜ 工程 ｜ <strong>目标</strong> ｜ <strong>CAD 连接</strong> ｜ 行列 ｜ 语言 ｜ 编码</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>最左那条窄列是活动栏</strong>：内置两项 + 扩展注册的入口，见下。</li>
+<li><strong>左侧两个页签</strong>：「工程」是文件树（双击打开文件），「大纲」是当前文件的函数列表（双击跳转）。</li>
+<li><strong>底部五个页签</strong>：见第 8 节，每个都有右键菜单。</li>
+<li><strong>状态栏 <code>CAD: 已连接 (PID xxxxx)</code></strong>：绿色表示桥已就绪，<code>未启动</code> 表示 CAD 没开，
+  <code>已启动但未加载桥</code> 表示 CAD 开着但插件没挂上（见第 12 节排错）。</li>
+</ul>
+<h3 id="11">1.1 最左边的活动栏</h3>
+<p>菜单栏下方最左边是一条 48px 宽的竖列，从上到下：</p>
+<table>
+<thead>
+<tr>
+<th>图标</th>
+<th>来源</th>
+<th>点一下会</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>▤ 工程</strong></td>
+<td>内置</td>
+<td>左侧切到「工程」文件树；当前项左边有竖条高亮</td>
+</tr>
+<tr>
+<td><strong>▦ 大纲</strong></td>
+<td>内置</td>
+<td>左侧切到「大纲」函数列表</td>
+</tr>
+<tr>
+<td>若干小图标（仅图形，无文字）</td>
+<td><strong>扩展注册的入口</strong></td>
+<td>左侧新增一个以扩展名命名的页签，见下</td>
+</tr>
+</tbody>
+</table>
+<p>扩展图标来自扩展 <code>package.json</code> 里 <code>contributes.viewsContainers</code> 的 <strong>activitybar</strong> 分组：
+<code>icon</code> 指向 <code>.svg</code> 时会解析里面的 <code>&lt;path&gt;</code> 画成矢量图，<code>.png</code> / <code>.jpg</code> 直接贴图，
+拿不到图就退化成扩展名首字。图标旁不写文字 —— 扩展标题经常长到被截成 <code>AutoLIS...</code>，
+鼠标停上去的提示里能看全名。</p>
+<p><strong>点开扩展图标，里面为什么常常是空的？</strong> 因为 VS Code 的视图内容由扩展的 JavaScript 渲染，
+本 IDE 没有 Node 运行时。所以页签里不假装有内容，而是写清四件事：</p>
+<ol>
+<li>这个入口来自哪个扩展；</li>
+<li>它声明了哪些视图（id + 标题）；</li>
+<li><strong>为什么这里是空的</strong>；</li>
+<li>这个扩展还能用什么 —— 它能用的命令前 8 条，括号里注明可以去命令面板搜。</li>
+</ol>
+<p>视图能用 IDE 自带面板替代的（工程类、查找类），第 4 条会直接写出替代入口。
+活动栏图标数量随扩展增减，重载扩展后立刻刷新；<code>--autoshot</code> 截图里能数出来当前是几个。</p>
+<hr />
+<h2 id="2">2. 打开东西</h2>
+<table>
+<thead>
+<tr>
+<th>入口</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>文件 → 打开文件</code> <code>Ctrl+O</code></td>
+<td>打开任意源码文件（不等工程）</td>
+</tr>
+<tr>
+<td><code>文件 → 打开最近</code></td>
+<td><strong>直接展开子菜单</strong>列出最近 8 个工程 + 10 个文件，点一条就打开；末尾「更多（可搜索）…」才弹搜索框</td>
+</tr>
+<tr>
+<td><code>工程 → 打开解决方案/工程</code></td>
+<td><code>.sln</code> <code>.csproj</code> <code>.fplisp</code> <code>.prj</code></td>
+</tr>
+<tr>
+<td><code>工程 → 打开文件夹</code></td>
+<td>把一个目录当 LISP 工程（自动扫 <code>*.lsp</code>）</td>
+</tr>
+<tr>
+<td><code>Ctrl+P</code> 快速打开</td>
+<td>在当前工程里按文件名模糊搜</td>
+</tr>
+<tr>
+<td>直接把文件拖到窗口上 / 命令行传路径</td>
+<td>也可</td>
+</tr>
+</tbody>
+</table>
+<p><strong>多工程并存</strong>：可以同时开多个工程。左侧「工程」树会同时列出<strong>所有</strong>已打开的工程
+（两个以上时套一层「🧱 解决方案（N 个工程）」，当前工程是 <code>●</code> 且加粗）。
+<code>工程 → 已打开的工程</code> 里同样当前项前面是 <code>●</code>，点一下就切过去 ——
+构建、运行、调试、查找范围、AI 工作区根目录会<strong>一起跟着换</strong>。
+状态栏「工程」那一格会写「共 N 个工程」。</p>
+<hr />
+<h2 id="3">3. 文件选项卡（多个文件怎么管）</h2>
+<p>每打开一个文件就是顶部一个标签，标签右侧有 <strong>✕</strong>。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>怎么做</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>关闭当前</td>
+<td>点 ✕ / <code>Ctrl+W</code> / <code>Ctrl+F4</code> / <strong>鼠标中键点标签</strong></td>
+</tr>
+<tr>
+<td>关闭其他 / 右侧 / 全部</td>
+<td><strong>右键标签</strong> → 对应菜单项（「文件」菜单里不再重复列这些，避免两个入口）</td>
+</tr>
+<tr>
+<td>切换标签</td>
+<td><code>Ctrl+Tab</code> 下一个，<code>Ctrl+Shift+Tab</code> 上一个；<code>Ctrl+PageDown</code> / <code>Ctrl+PageUp</code> 同效</td>
+</tr>
+<tr>
+<td>跳到第 N 个标签</td>
+<td><code>Ctrl+1</code> … <code>Ctrl+9</code></td>
+</tr>
+<tr>
+<td>复制文件路径</td>
+<td>右键标签 →「复制完整路径」</td>
+</tr>
+<tr>
+<td>在资源管理器里定位</td>
+<td>右键标签 →「在资源管理器中显示」</td>
+</tr>
+</tbody>
+</table>
+<p>未保存的文件标题前会多一个 <code>●</code>。批量关闭时如果有多个未保存，只会弹<strong>一次</strong>询问。</p>
+<hr />
+<h2 id="4">4. 编辑</h2>
+<h3 id="41">4.1 常用快捷键</h3>
+<table>
+<thead>
+<tr>
+<th>键</th>
+<th>作用</th>
+<th>键</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Ctrl+S</code> / <code>Ctrl+Shift+S</code></td>
+<td>保存 / 全部保存</td>
+<td><code>Ctrl+F</code></td>
+<td>当前文件查找替换</td>
+</tr>
+<tr>
+<td><code>Ctrl+Shift+F</code></td>
+<td>在工程中查找</td>
+<td><code>Ctrl+Shift+H</code></td>
+<td>在工程中替换</td>
+</tr>
+<tr>
+<td><code>F12</code></td>
+<td>转到定义</td>
+<td><code>Shift+F12</code></td>
+<td>查找引用</td>
+</tr>
+<tr>
+<td><code>F2</code></td>
+<td>重命名符号</td>
+<td><code>Ctrl+G</code></td>
+<td>转到行</td>
+</tr>
+<tr>
+<td><code>Ctrl+/</code></td>
+<td>切换行注释</td>
+<td><code>Shift+Alt+F</code></td>
+<td>格式化文档</td>
+</tr>
+<tr>
+<td><code>Ctrl+L</code></td>
+<td>选中当前行</td>
+<td><code>Ctrl+Shift+K</code></td>
+<td>删除整行</td>
+</tr>
+<tr>
+<td><code>Alt+↑</code> / <code>Alt+↓</code></td>
+<td>上移 / 下移行</td>
+<td><code>Shift+Alt+↓</code></td>
+<td>向下复制行</td>
+</tr>
+<tr>
+<td><code>Ctrl+Shift+Enter</code></td>
+<td>在下方插入空行</td>
+<td><code>Alt+Z</code></td>
+<td>自动换行开关</td>
+</tr>
+<tr>
+<td><code>Ctrl+=</code> / <code>Ctrl+-</code> / <code>Ctrl+0</code></td>
+<td>放大 / 缩小 / 重置字号</td>
+<td><code>Ctrl+Alt+[</code> / <code>Ctrl+Alt+]</code></td>
+<td>折叠 / 展开全部</td>
+</tr>
+<tr>
+<td><code>Ctrl+F2</code> / <code>Shift+F2</code> / <code>Ctrl+Shift+F2</code></td>
+<td>切换书签 / 下一个 / 上一个</td>
+<td><code>Ctrl+Shift+O</code></td>
+<td>大纲</td>
+</tr>
+</tbody>
+</table>
+<h3 id="42">4.2 括号</h3>
+<p>光标放在任意括号上（或括号内侧），<strong>这一对括号会同时高亮</strong>；即使光标不贴着括号，
+也会高亮包住光标的那一对。配错色（红）表示括号不配对。
+<code>Ctrl+Shift+\</code> 跳到配对的括号。</p>
+<h3 id="43">4.3 其他</h3>
+<ul>
+<li><strong>自动补全</strong>：输入函数名前几个字符会弹候选，回车接受。</li>
+<li><strong>文档注释</strong>：<code>编辑 → 为函数生成文档注释</code>，给当前 <code>defun</code> 生成注释骨架。</li>
+<li><strong>代码区域</strong>：<code>编辑 → 插入代码区域 (#region)</code>，折叠大段代码。</li>
+</ul>
+<hr />
+<h2 id="5">5. 构建</h2>
+<p>构建的目标由状态栏「目标」那一格决定（见下表）。</p>
+<table>
+<thead>
+<tr>
+<th>目标</th>
+<th>构建做什么</th>
+<th>产物</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AutoLISP 工程</strong></td>
+<td>全工程语法/结构检查（AutoLISP 没有真正的编译产物）</td>
+<td>「构建输出」里逐条列出 <code>文件(行,列): error/warning 代码: 说明</code></td>
+</tr>
+<tr>
+<td><strong>AutoLISP 单文件</strong></td>
+<td>只检查这一个文件</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><strong>C# 工程</strong></td>
+<td><code>dotnet build &lt;csproj&gt;</code></td>
+<td>标准 dll/exe，输出进「构建输出」</td>
+</tr>
+<tr>
+<td><strong>C# 单文件</strong></td>
+<td>在 <code>%TEMP%</code> 生成临时 csproj 再编译</td>
+<td>临时目录里的 dll</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>双击「构建输出」里的任意一行，<strong>跳到对应文件和行列</strong>。</li>
+<li><code>Ctrl+B</code> = 构建 / 检查。</li>
+<li><code>Ctrl+Shift+B</code>（或 <code>构建 → 编译为 VLX</code>）= 打 VLX 包（AutoLISP）。</li>
+<li>有错误的行显示为红色，警告为黄色；状态栏会写「N 错误 / M 警告」。</li>
+</ul>
+<blockquote>
+<p>「函数体里又定义了 xxx」这类提示是<strong>警告</strong>，不是错误 —— 局部辅助函数和
+<code>*error*</code> 错误处理器是 AutoLISP 的常规写法，不会影响加载。</p>
+</blockquote>
+<hr />
+<h2 id="6">6. 运行</h2>
+<h3 id="61-autolisp-autocad">6.1 AutoLISP：真的进 AutoCAD</h3>
+<p>点「运行」（<code>Ctrl+F5</code>）时：</p>
+<ol>
+<li>如果 CAD <strong>没开</strong>，会弹三选一：
+   - <strong>是</strong> = 启动 AutoCAD 并在里面加载当前文件（推荐；IDE 会自动登记 NETLOAD）
+   - <strong>否</strong> = 只在 IDE 的解释器里跑一遍（<strong>不进入 CAD，不改图纸</strong>，仅用于快速验证语法）
+   - <strong>取消</strong> = 什么都不做</li>
+<li>如果 CAD <strong>开着</strong>，直接通过文件桥把 <code>(load "...")</code> 送进去，CAD 命令行会看到加载结果。</li>
+<li>结果写进「运行输出」，命令行的原始回显也在那里。</li>
+</ol>
+<p><code>工程 → 在 CAD 中打开当前文件</code> 与「运行」等价，只是不自动执行启动命令。</p>
+<blockquote>
+<p><strong>桥插件的版本要跟 IDE 对上。</strong>
+CAD 里的 <code>FreeDebugger.dll</code> 一旦 NETLOAD 就换不掉（.NET 程序集不能在进程内替换），
+所以升级 IDE 后必须<strong>关掉 AutoCAD → 重开 → 重新 NETLOAD</strong>。
+IDE 会读心跳里的协议号自己判断：如果 CAD 里是旧版，状态栏会显示
+<code>CAD：已连接 (PID x) · 桥插件旧版</code>（警告色），第一次点「运行」时也会弹一次说明。
+典型症状就是"脚本文件名还是那串看不懂的 <code>script_2026..._e5352829.lsp</code>"。</p>
+</blockquote>
+<h3 id="62-cdotnet-run">6.2 C#：dotnet run</h3>
+<p><code>Ctrl+F5</code> 走 <code>dotnet run --project &lt;csproj&gt;</code>，输出进「运行输出」。单文件 <code>.cs</code> 会用临时工程跑。</p>
+<p><strong>不是所有 .csproj 都能运行</strong>，IDE 会先读工程判断，然后给出对应结论，而不是把 SDK 的原始报错甩出来：</p>
+<table>
+<thead>
+<tr>
+<th>工程类型</th>
+<th>点「运行」会怎样</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>控制台 / 窗口程序（SDK 风格，<code>OutputType=Exe/WinExe</code>，net5.0+）</td>
+<td>正常 <code>dotnet run</code></td>
+</tr>
+<tr>
+<td><strong>类库</strong>（<code>OutputType=Library</code>，例如 <code>FreePresstools.csproj</code>）</td>
+<td>不运行。面板里说明"这是类库，没有程序入口点"，并问你<strong>要不要改为构建</strong></td>
+</tr>
+<tr>
+<td><strong>.NET Framework 程序</strong>（<code>v4.8</code> 的 exe）</td>
+<td><code>dotnet run</code> 不支持，改为<strong>直接启动 <code>bin\&lt;配置&gt;\</code> 下最新的 exe</strong>；没构建过就提示先构建</td>
+</tr>
+<tr>
+<td><strong>.sln 解决方案</strong></td>
+<td>解决方案本身不能运行，自动改用里面的启动工程；找不到就用不了</td>
+</tr>
+<tr>
+<td><strong>CAD 插件类库</strong>（引用 <code>acdbmgd</code> / <code>ZwSoft</code> / GstarCAD 等）</td>
+<td>类库提示 + 额外说明：构建后用 <code>工具 → AutoCAD 连接 → NETLOAD</code> 把 DLL 加载进 CAD，在 CAD 里验证</td>
+</tr>
+</tbody>
+</table>
+<p>所以看到「无法继续进行项目……可运行的项目应面向可运行的 TFM……当前 OutputType 为 'Library'」
+这类话，<strong>不是工程坏了，是它本来就是类库</strong> —— 点「构建」，或用 CAD 加载它。</p>
+<p>状态栏会直接标出来：<code>目标：C#/.NET 工程 - FreePresstools（未打开文件，按工程） · 类库，不能运行</code>。</p>
+<hr />
+<h2 id="7">7. 调试（手把手）</h2>
+<p>调试分两类，<strong>按当前文件类型自动选</strong>，不用手动切：
+<code>.lsp</code> 走 IDE 内置的 AutoLISP 解释器；<code>.cs</code> 走 netcoredbg。</p>
+<h3 id="71-lisp">7.1 第一次调试 LISP，四步</h3>
+<ol>
+<li><strong>打开文件</strong>：双击工程树里的 <code>.lsp</code>，或 <code>Ctrl+O</code>。</li>
+<li><strong>设断点</strong>：在行号左边那一小块<strong>点一下</strong>，出现红点 = 断点。
+   也可以把光标放到某行按 <code>F9</code>。
+   （右键断点可以「编辑条件」，比如只在 <code>count &gt; 10</code> 时停。）</li>
+<li><strong>按 <code>F5</code></strong>：底部自动切到「调试」页，程序开始执行。</li>
+<li><strong>停下来之后</strong>：
+   - 「局部变量」列出当前帧的变量名和值；
+   - 「调用栈」显示"谁调用了谁"，第一行是当前位置，<strong>双击可跳到源码行</strong>；
+   - 编辑器里当前行有黄色底；
+   - <code>F10</code> 单步，<code>F5</code> 继续，<code>Shift+F5</code> 停止。</li>
+</ol>
+<p><strong>没有断点也能调试</strong>：<code>F5</code> 会从头执行到结束，执行轨迹会进「调试」页。
+想马上看到变量，就在任何一个 <code>defun</code> 里设一个断点。</p>
+<h3 id="72-c">7.2 调试 C</h3>
+<ol>
+<li>打开 <code>.sln</code> / <code>.csproj</code>（或单个 <code>.cs</code>）。</li>
+<li>在 <code>.cs</code> 里 <code>F9</code> 设断点。</li>
+<li><code>F5</code>。IDE 会用 netcoredbg 启动进程，命中后同样显示局部变量/调用栈。</li>
+<li>需要附加到已在运行的进程时，用 <code>调试 → 附加到 AutoCAD（说明）…</code>。</li>
+</ol>
+<h3 id="73">7.3 「监视」怎么用</h3>
+<ul>
+<li>在编辑器里<strong>选中一段表达式</strong>，按 <code>Ctrl+Enter</code>：求值并加入「监视」。</li>
+<li>或者右键编辑器 →「添加监视…」。</li>
+<li>双击「监视」里的条目 = 重新求值。</li>
+</ul>
+<h3 id="74">7.4 调试页是空的？</h3>
+<p>说明<strong>还没开始调试</strong>。这不是坏了 —— 页面顶部那行字就是操作步骤，三栏也各有一句提示：</p>
+<ul>
+<li>局部变量：<code>还没有变量。按 F5 开始调试，程序停在断点（或执行结束）时这里会列出当前行的局部变量和值。</code></li>
+<li>调用栈：<code>还没有调用栈。调试暂停时会显示「谁调用了谁」，第一行是当前位置。</code></li>
+<li>监视：<code>监视是空的。两条路：① 在编辑器里选中一个表达式，按 Ctrl+Enter 求值并加入；② 右键编辑器 →「添加监视…」。</code></li>
+</ul>
+<p>按 <code>F5</code> 之后三栏才会填内容。想看"填满是什么样"，可用 <code>--autoshot --debugdemo</code> 截一张示例图。</p>
+<hr />
+<h2 id="8">8. 底部五个面板</h2>
+<table>
+<thead>
+<tr>
+<th>页签</th>
+<th>内容</th>
+<th>右键能干</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>构建输出</td>
+<td>编译/检查的诊断</td>
+<td>复制、清空、跳转</td>
+</tr>
+<tr>
+<td>运行输出</td>
+<td>程序 stdout / CAD 命令行回显</td>
+<td>复制、清空</td>
+</tr>
+<tr>
+<td>查找引用</td>
+<td><code>Shift+F12</code> 的结果，双击跳转</td>
+<td>复制、清空</td>
+</tr>
+<tr>
+<td>调试</td>
+<td>局部变量 / 调用栈 / 监视</td>
+<td>—</td>
+</tr>
+<tr>
+<td>状态/日志</td>
+<td>IDE 自己的操作日志（含错误）</td>
+<td>复制、清空</td>
+</tr>
+</tbody>
+</table>
+<p>面板高度可以拖动分隔条调整；<code>视图</code> 菜单里有各个面板的开关。</p>
+<h3 id="81">8.1 界面里某块是空的，是坏了吗？</h3>
+<p>大多数时候不是。<strong>每个列表/面板在没内容时都会写一句话告诉你为什么空、怎么填</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>空的时候写什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>左侧「工程」</td>
+<td>还没有打开工程。「工程 → 打开工程」可选 .sln / .csproj / .fplisp，也能直接选文件夹；只想看单个文件按 Ctrl+O 就行。</td>
+</tr>
+<tr>
+<td>左侧「大纲」</td>
+<td>当前文件没有可列出的大纲项。.lsp 里的 defun / 命令会按名字列在这里，双击跳到定义。</td>
+</tr>
+<tr>
+<td>编辑区</td>
+<td>Ctrl+N 新建（AutoLISP / C# / XAML 模板）　Ctrl+O 打开文件　Ctrl+Shift+P 命令面板</td>
+</tr>
+<tr>
+<td>底部「调试」</td>
+<td>见 7.4</td>
+</tr>
+<tr>
+<td>扩展管理</td>
+<td>还没有安装任何 VS Code 扩展。点「打开扩展目录」放进去，再「重新加载扩展」。</td>
+</tr>
+<tr>
+<td>活动栏扩展页签</td>
+<td>这个扩展没有可渲染的视图，见 1.1（页签里会写明来自哪个扩展、声明了什么、为什么空）。</td>
+</tr>
+<tr>
+<td>XAML 设计器右侧「属性」</td>
+<td>在画布上点一个控件（或点左边「结构树」里的节点），这里会列出它的属性。</td>
+</tr>
+<tr>
+<td>XAML 设计器画布</td>
+<td>从左侧工具箱双击控件开始，或直接在右下角编辑 XAML</td>
+</tr>
+<tr>
+<td>DCL 设计器右侧属性表</td>
+<td>在画布上点一个控件，这里会列出它的 <code>属性 / 值 / 类型</code>，双击值单元格可改。</td>
+</tr>
+</tbody>
+</table>
+<p>如果某块是<strong>纯白/纯色什么都没有</strong>、或者文字和背景同色看不清，那才是 bug：记下窗口名 + 区域，
+截图后看 <code>docs/THEMING.md</code>（里面列了已经踩过的坑）。</p>
+<hr />
+<h2 id="9-aigit">9. AI、扩展、Git</h2>
+<ul>
+<li><strong>命令面板</strong> <code>Ctrl+Shift+P</code>：列出 IDE 能执行的全部内置命令，输入即可执行。</li>
+<li><strong>AI 助手</strong> <code>Ctrl+Alt+A</code>：对话式改代码；<code>Ctrl+Alt+E</code> 解释选中内容。
+  首次使用要在 <code>AI → AI 设置</code> 里填 endpoint / 模型 / Key。</li>
+<li><strong>MCP / LSP / HTTP API</strong>：<code>AI</code> 菜单里有三份接入说明，可让 Claude Desktop、
+  VS Code 等外部客户端调用本 IDE 的工程与分析能力。</li>
+<li><strong>扩展</strong> <code>Ctrl+Shift+X</code> 或 <code>扩展 → 扩展管理</code>：左栏列出扫到的 VS Code 扩展，右栏三页：</li>
+<li><strong>详情</strong>：版本、发布者、目录、贡献了什么（语言/命令/片段/主题/语法）。</li>
+<li><strong>设置</strong>：由扩展 <code>package.json</code> 的 <code>contributes.configuration</code> <strong>自动生成控件</strong> ——
+    布尔是勾选框、<code>enum</code> 是下拉框、数字/字符串是输入框，改完立刻存到
+    <code>%USERPROFILE%\.freepress\extensions.json</code> 的 <code>values</code> 里，只记录与默认值不同的项。
+    没有声明配置的扩展会明确写"这个扩展没有可调的设置"。</li>
+<li><strong>功能项</strong>：这个扩展登记了哪些命令 / 视图 / 语言 / 语法 / 片段 / 主题。
+    命令会以<strong>扩展声明的中文标题</strong>出现在命令面板里（以前只有 <code>autolispext.xxx</code> 这种 id）。</li>
+</ul>
+<blockquote>
+<p>一句实话：设置项现在<strong>能看、能改、能存</strong>（重启后还在），但本 IDE 的格式化器
+有自己的缩进实现（缩进 2 空格，与扩展默认值一致），<code>autolispext.format.MaxLineChars</code>
+这种"按宽度换行"的策略还没接进去 —— 改了值不会立刻改变格式化结果。
+要真正生效需要把格式化器换成读配置的实现，属于后续工作。</p>
+</blockquote>
+<p>扩展的 JS 本体（<code>main</code>）不会执行 —— 本 IDE 没有 Node 运行时，所以依赖 <code>vscode</code> API 的
+  界面命令点了会说明原因；能用的是<strong>语法高亮、代码片段、主题、语言注册、设置项，
+  以及活动栏图标入口</strong>（见 1.1）。
+- <strong>Git</strong> <code>Ctrl+Alt+G</code>：源代码管理面板（暂存/提交/历史/blame），需要机器上有 <code>git</code>。</p>
+<hr />
+<h2 id="10-xaml-dcl">10. 可视化设计器（XAML / DCL）</h2>
+<p>两个设计器布局一致：左边结构树、中间画布、右边属性，顶上一条工具带。</p>
+<ul>
+<li><strong>XAML 设计器</strong>：双击工程树里任意 <code>.xaml</code> 打开。</li>
+<li><strong>DCL 设计器</strong>：<code>:工具</code> 菜单 / 工具栏「DCL 预览」，或右键 <code>.dcl</code> 文件。</li>
+</ul>
+<h3 id="101">10.1 点控件 → 右边出属性</h3>
+<p><strong>在画布上点任意控件</strong>（TextBox、Button、勾选框、下拉框、纯文本都算），右边「属性」
+立刻列出它的属性。点左边结构树里的节点效果一样。</p>
+<blockquote>
+<p>这条以前是坏的：<code>TextBox</code> 这类控件会把鼠标左键事件标成"已处理"，设计器根本收不到，
+于是点了 TextBox 右边永远空白。现在改在<strong>隧道阶段</strong>（<code>PreviewMouseLeftButtonDown</code>）
+拦事件，并把它标记为已处理 —— 既保证一定选中，也保证不会在画布误输入文字。
+复现入口：<code>--designer --designerfile &lt;xaml&gt; --dsselect TextBox</code>，
+日志里出现 <code>handled=True selected=True panel=visible</code> 即通过。</p>
+</blockquote>
+<h3 id="102-x-y">10.2 X / Y / 宽 / 高 直接改数字</h3>
+<p>HandyControl 的属性网格只反射 CLR 属性，<code>Canvas.Left</code> / <code>Canvas.Top</code> 是<strong>附加属性</strong>，
+它列不出来。所以画布上方单独做了一条<strong>几何编辑带</strong>：<code>X</code> <code>Y</code> <code>宽</code> <code>高</code> 四个输入框。
+选中控件后自动填入当前值；改完按 <code>Enter</code> 或点别处即写回，XAML 同步更新；
+用方向键或鼠标拖动时这四个数会实时跟着变。</p>
+<h3 id="103">10.3 排布：对齐 / 等距 / 等宽 / 层级</h3>
+<p>顶部工具带从左到右：</p>
+<table>
+<thead>
+<tr>
+<th>按钮</th>
+<th>作用</th>
+<th>单选时</th>
+<th>多选时</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>左对齐 / 右对齐 / 水平居中</td>
+<td>水平方向对齐</td>
+<td>相对<strong>画布</strong></td>
+<td>对齐到<strong>这组控件的外边界</strong></td>
+</tr>
+<tr>
+<td>上对齐 / 下对齐 / 垂直居中</td>
+<td>垂直方向对齐</td>
+<td>相对画布</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>水平等距 / 垂直等距</td>
+<td>间距相等，首尾两个不动</td>
+<td>—</td>
+<td>按控件<strong>实际宽/高</strong>算间隙（不是写死 42px）</td>
+</tr>
+<tr>
+<td>等宽 / 等高</td>
+<td>尺寸统一</td>
+<td>—</td>
+<td>以<strong>第一个选中</strong>的为准</td>
+</tr>
+<tr>
+<td>置顶 / 置底 / 上移一层 / 下移一层</td>
+<td>调 Z 序（画布子元素顺序）</td>
+<td>✓</td>
+<td>整组一起动</td>
+</tr>
+<tr>
+<td>删除</td>
+<td>移除选中</td>
+<td>✓</td>
+<td>✓</td>
+</tr>
+</tbody>
+</table>
+<p><strong>多选</strong>：按住 <code>Ctrl</code> 或 <code>Shift</code> 点第二个控件，选中框会同时套在全部选中项上，
+下方信息行写「已选 N 个」。</p>
+<p><strong>键盘</strong>：方向键平移 1px，按住 <code>Shift</code> 是 10px；多选时整组一起动，撞到画布左上边缘
+会一起停（不会把间距挤变形）。<code>Delete</code> 删除，<code>Esc</code> 取消选中。</p>
+<p><strong>选中框大小</strong>：以前会缩成一个 4px 的小点 —— 原因是选中那一刻布局还没跑完，
+<code>ActualWidth</code> 还是 0。现在改成读 <code>Width</code>（为空才读 <code>ActualWidth</code>），并且挂在
+<code>Canvas.LayoutUpdated</code> 上跟着画布一起刷新，拖动时也同步。</p>
+<h3 id="104-dcl">10.4 DCL 设计器</h3>
+<ul>
+<li>画布上点控件 → 选中并填右边属性表（<code>属性 / 值 / 类型</code> 三列）。</li>
+<li><strong>双击值单元格</strong>直接改；属性表的行可以增删；改完<strong>自动回写 DCL 源码</strong>。</li>
+<li>工具栏：上移 / 下移 / <strong>包一层行</strong> / <strong>包一层分组列</strong> / <strong>移出容器</strong> / 删除 /
+  重新生成源码 / 预览对话框 / 在 IDE 中编辑。</li>
+<li>「移出容器」把控件从 <code>column</code> / <code>row</code> 里搬到画布顶层，改布局时最常用。</li>
+<li>控件从左侧工具箱<strong>拖到画布</strong>上新建。</li>
+<li>拖动已有控件改位置在 DCL 里没有意义（DCL 是行列布局，不是绝对坐标），所以不做拖拽，
+  要换位置就用上移/下移/包一层/移出容器。</li>
+</ul>
+<h3 id="105-xaml">10.5 打开「工程里的 xaml」会发生什么</h3>
+<p>真实工程的 xaml 一般长这样：根元素是 <code>Window</code>，带 <code>x:Class="xxx.MainWindow"</code>，
+控件上还挂着一堆 <code>Click="Btn_Click"</code>。设计器会做三件事，让它能开：</p>
+<ol>
+<li><strong>剥掉 <code>x:Class</code></strong>（设计器只要视觉树，不加载 code-behind）。不剥的话 <code>XamlReader</code> 会去
+   匹配真实类型，直接报「指定的类名称 xxx 与实际类型 yyy 不匹配」。</li>
+<li><strong>剥掉事件处理器</strong>（<code>Click</code> / <code>MouseDoubleClick</code> / <code>SelectionChanged</code> …）。这些方法在
+   code-behind 里，XAML 解析时找不到，会报「无法从文本"Btn_Click"创建"Click"」。
+   剥法是按异常里的行列号精确删那一个属性，删到最后能解析为止（状态栏会写「已忽略 N 处」）。
+   代价：设计器里点按钮不会执行代码，只能看排版和改属性。</li>
+<li><strong>根元素是 <code>Window</code> / <code>UserControl</code> 时取其 <code>Content</code> 当画布</strong>，状态栏写
+   「根元素是 Window，已取其内容作为画布（窗口外壳不参与设计）」。标题栏、窗口尺寸、
+   <code>x:Name</code> 属于外壳，不在画布上调。</li>
+</ol>
+<blockquote>
+<p>由此带来一个必然差异：<code>DockPanel</code> / <code>Grid</code> 里的子元素没有 <code>Canvas.Left/Top</code>，
+设计器会把它们<strong>按各自高度纵向顺排</strong>落到画布上（不是叠在一起）。所以画布看到的是
+「有哪几块区域」而不是真实排版 —— 想核对真实排版，直接运行程序或用 DCL/窗体预览。
+只改属性、改文字、量尺寸这类需求不受影响。</p>
+</blockquote>
+<p>仍然可能失败的情况（有明确红字提示，不是静默空白）：引用了当前程序集里不存在的
+<code>{StaticResource}</code> / 自定义控件类型 —— 这类 xaml 需要它的程序集在场才能实例化，
+用「用文本编辑器打开」改源码更稳。</p>
+<hr />
+<h2 id="11_1">11. 主题与设置</h2>
+<ul>
+<li><code>视图 → 主题</code> 里切深/浅色，或导入 <code>*.json</code> 主题。切换后<strong>重启仍保留</strong>。</li>
+<li>面板分页、字号、自动换行、最近文件都记在 <code>%USERPROFILE%\.freepress\ide.json</code>。</li>
+<li><code>工具 → 打开设置文件目录</code> 直达该目录，<code>工具 → 打开日志目录</code> 打开日志。</li>
+</ul>
+<hr />
+<h2 id="12">12. 排错</h2>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>原因 / 怎么办</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>状态栏 <code>CAD: 已启动但未加载桥</code></td>
+<td>CAD 开着但插件没挂。<code>工具 → AutoCAD 连接 → 复制 NETLOAD 命令</code>，粘到 CAD 命令行；或「登记自动加载」后重启 CAD</td>
+</tr>
+<tr>
+<td>状态栏 <code>CAD: 已连接 · 桥插件旧版</code></td>
+<td>CAD 里加载的是旧版 <code>FreeDebugger.dll</code>。关掉 AutoCAD → 重开 → 重新 NETLOAD（.NET 程序集不能在进程内替换）</td>
+</tr>
+<tr>
+<td>运行 lsp 提示"加载成功"但 CAD 没反应</td>
+<td>之前的老问题已修：现在运行必须走 CAD 桥。看状态栏 CAD 灯是否绿色，以及「运行输出」里 CAD 的原始回显</td>
+</tr>
+<tr>
+<td>编译报"文件被占用"</td>
+<td>IDE/CAD 正在使用该 dll。关掉占用进程，或先构建到别处；部署脚本会自动改名重试</td>
+</tr>
+<tr>
+<td>中文乱码</td>
+<td>文件编码看状态栏右侧（UTF-8 / GBK）。<code>另存为</code> 时选对应编码；CAD 侧按 <code>LISPSYS</code> 决定脚本编码，IDE 会自动匹配</td>
+</tr>
+<tr>
+<td>找不到日志</td>
+<td><code>%LOCALAPPDATA%\FreePressIde\logs</code>（<code>工具 → 打开日志目录</code>）。崩溃日志是 <code>ide_crash.log</code></td>
+</tr>
+<tr>
+<td>界面出现白色块</td>
+<td>属于主题 bug，请记录是哪个窗口/哪块区域；已修的部分见 <code>docs/THEMING.md</code></td>
+</tr>
+<tr>
+<td>面板里什么都没有</td>
+<td>先看 8.1 的空态表；空态里写的补救办法照做即可。真空态和 bug 的区别：空态<strong>有字</strong></td>
+</tr>
+<tr>
+<td>装了扩展但功能没变多</td>
+<td>本 IDE 没有 Node 运行时，扩展的 JS 本体不执行；语法/片段/主题可用，命令只登记（见 <code>docs/FLOW-CHECK.md</code> 3.1）</td>
+</tr>
+<tr>
+<td>点运行报「无法继续进行项目……当前 OutputType 为 'Library'」</td>
+<td>这是<strong>类库</strong>，本来就没有入口点，不是报错。点「构建」；CAD 插件工程构建后用 NETLOAD 加载进 CAD（见 6.2）</td>
+</tr>
+<tr>
+<td>双击工程里的 <code>.xaml</code>，设计器只显示登录示例 + 红字「XAML 解析失败」</td>
+<td>这个 xaml 引用了当前程序集里没有的 <code>{StaticResource}</code> / 自定义控件。看红字里的行号，或用「用文本编辑器打开」改源码。根是 <code>Window</code>、带 <code>x:Class</code>、挂事件处理器的都已经能开（见 10.5）</td>
+</tr>
+<tr>
+<td>设计器里点按钮不执行、排版是上下顺排的</td>
+<td>事件处理器为了能解析被剥掉了，<code>DockPanel/Grid</code> 子元素按高度顺排落位 —— 设计器只负责改属性和看结构（见 10.5）</td>
+</tr>
+<tr>
+<td>Git 面板列出上万条变更</td>
+<td>仓库把 <code>.workbuddy</code> 备份目录也跟踪了。把 <code>.workbuddy/</code> 加进 <code>.gitignore</code> 即可（这是仓库设置，不是 IDE 问题）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="13-ci">13. 命令行入口（给脚本和 CI 用）</h2>
+<table>
+<thead>
+<tr>
+<th>命令</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FreePressIde.exe &lt;文件或工程&gt;</code></td>
+<td>启动并打开</td>
+</tr>
+<tr>
+<td><code>--check &lt;工程&gt;</code></td>
+<td>只做一次 LISP 检查，结果写日志后退出</td>
+</tr>
+<tr>
+<td><code>--selftest</code> / <code>--exttest</code> / <code>--dcltest</code> / <code>--aitest</code> / <code>--gittest</code> / <code>--menutest</code> / <code>--settingstest</code></td>
+<td>无界面自测</td>
+</tr>
+<tr>
+<td><code>--autoshot [--openfile 文件] [--debugtab] [--debugdemo] [--actbar &lt;n&gt;]</code></td>
+<td>截图核对界面；<code>--actbar n</code> 会先点活动栏第 n 格再截</td>
+</tr>
+<tr>
+<td><code>--windowshot &lt;名字&gt; [--blur]</code></td>
+<td>二级窗口截图</td>
+</tr>
+<tr>
+<td><code>--menushot</code> / <code>--tabshot &lt;n&gt;</code></td>
+<td>菜单 / 标签右键菜单截图</td>
+</tr>
+<tr>
+<td><code>--designer [--designerfile &lt;xaml&gt;] [--dsselect &lt;类型&gt;]</code></td>
+<td>XAML 设计器截图；<code>--dsselect</code> 按类型选中一个控件，验证"点了出不出属性"</td>
+</tr>
+<tr>
+<td><code>--dcldesigner [--dclselect &lt;序号&gt;]</code></td>
+<td>DCL 设计器截图；<code>--dclselect</code> 按序号选中画布控件，验证属性表</td>
+</tr>
+<tr>
+<td><code>--runcheck</code></td>
+<td>走一遍真实的「运行」判断（类库/解决方案/框架程序），结论写 <code>ide_runcheck.log</code>，不弹窗</td>
+</tr>
+<tr>
+<td><code>--mcp</code> / <code>--lsp</code> / <code>--api [端口]</code> / <code>--cli &lt;子命令&gt;</code></td>
+<td>对外服务模式</td>
+</tr>
+</tbody>
+</table>
+<p>完整清单见 <code>README.md</code> 的「命令行」一节。</p>
+<hr />
+<h2 id="14-2026-10-29">14. 这些流程都核对过（2026-10-29）</h2>
+<p>下面 26 条主流程都跑过一遍，全部通过 —— 也就是说「按本说明操作，应该都能走通」：</p>
+<table>
+<thead>
+<tr>
+<th>分类</th>
+<th>流程</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>打开</td>
+<td>打开单文件 / 打开工程 / 打开文件夹 / 最近文件</td>
+</tr>
+<tr>
+<td>编辑</td>
+<td>高亮、括号配对、补全、格式化、多光标、查找替换</td>
+</tr>
+<tr>
+<td>选项卡</td>
+<td>✕ / 中键 / 右键 6 项 / <code>Ctrl+W</code> <code>Ctrl+F4</code> <code>Ctrl+Tab</code> <code>Ctrl+PageUp·Down</code></td>
+</tr>
+<tr>
+<td>构建</td>
+<td>LISP 全量检查（45 文件 698 函数 / 0 错误）、C# <code>dotnet build</code></td>
+</tr>
+<tr>
+<td>运行</td>
+<td>LISP 走 CAD 桥真进 AutoCAD；C# 走 <code>dotnet run</code>；类库/解决方案/框架程序各有说明</td>
+</tr>
+<tr>
+<td>调试</td>
+<td>LISP 断点/单步；C# 断点/局部变量/调用栈（netcoredbg）</td>
+</tr>
+<tr>
+<td>面板</td>
+<td>构建输出 / 运行输出 / 查找引用 / 调试 / 状态日志</td>
+</tr>
+<tr>
+<td>活动栏</td>
+<td>内置「工程 / 大纲」+ 7 个扩展图标；点扩展图标开说明页签（<code>--autoshot --actbar 3</code>）</td>
+</tr>
+<tr>
+<td>设计器</td>
+<td>XAML：点任意控件出属性（含 TextBox）、XYWH 编辑带、多选对齐/等距/等宽/层级；DCL：点控件出属性表、可增删属性、包一层/移出容器</td>
+</tr>
+<tr>
+<td>外围</td>
+<td>AI 助手与 LSP、扩展管理、Git 面板、DCL 预览、XAML 设计器、加密混淆</td>
+</tr>
+<tr>
+<td>设置</td>
+<td>主题、字号、面板分页、最近文件持久化；菜单与 51 个快捷键全部有实现</td>
+</tr>
+</tbody>
+</table>
+<p>每一条的<strong>具体命令、判定标准和已知限制</strong>写在 <code>docs/FLOW-CHECK.md</code>，想复现随时可以跑一遍。</p>
+</main>
+</body>
+</html>

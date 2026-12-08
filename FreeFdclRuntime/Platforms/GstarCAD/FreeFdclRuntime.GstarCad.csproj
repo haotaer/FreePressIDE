@@ -1,0 +1,65 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    浩辰 GstarCAD 版 FreePressIde.Fdcl
+    ==================================================================
+    与 AutoCAD 版共用 ..\..\src 下同一份源码，平台命名空间换成 Gssoft.Gscad.*
+    （见 src\AutoCAD\PlatformUsings.cs），由 CAD_GSTARCAD 宏切换。
+
+    引用浩辰官方 .NET SDK（NuGet 包 gstarcad.net.20.24.0，对应 GstarCAD 2024）：
+      GcMgd.dll      应用层（ApplicationServices / EditorInput / Windows）
+      GcCoreMgd.dll  内核（Runtime / LispFunction / ExtensionApplication）
+      GcDbMgd.dll    数据库（DatabaseServices / 组码）
+    浩辰 2024 及更早的托管 API 是 .NET Framework 程序集，所以本目标固定 net48。
+
+    产物：..\..\bin\<配置>\GstarCAD\FreePressIde.Fdcl.dll
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreePressIde.Fdcl</AssemblyName>
+    <RootNamespace>FreePressIde.Fdcl</RootNamespace>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+    <DefineConstants>$(DefineConstants);CAD_GSTARCAD</DefineConstants>
+
+    <PackagesRoot Condition="'$(PackagesRoot)' == ''">D:\FreePressProjects\packages</PackagesRoot>
+    <!-- 装了浩辰的话优先用安装目录自带的托管程序集，否则回退 NuGet 包 -->
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == ''">C:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
+    <GstarApiDir Condition="Exists('$(GstarCadRoot)\GcMgd.dll')">$(GstarCadRoot)</GstarApiDir>
+    <GstarApiDir Condition="'$(GstarApiDir)' == ''">$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48</GstarApiDir>
+
+    <OutputPath>D:\FreePressIDE\gstarcad\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\src\AutoCAD\Fdcl.bootstrap.lsp">
+      <LogicalName>FreePressIde.Fdcl.Fdcl.bootstrap.lsp</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="GcMgd">
+      <HintPath>$(GstarApiDir)\GcMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GcCoreMgd">
+      <HintPath>$(GstarApiDir)\GcCoreMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GcDbMgd">
+      <HintPath>$(GstarApiDir)\GcDbMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

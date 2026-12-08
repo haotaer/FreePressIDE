@@ -1,0 +1,121 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreePressIde</AssemblyName>
+    <RootNamespace>FreePressIde</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Nullable>disable</Nullable>
+    <!-- 应用图标 -->
+    <ApplicationIcon>assets\FreePress.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <!-- 关闭 SDK 默认的自动 glob，改为显式包含，避免 packages/FreeDebugger 等目录被误编入 -->
+  <PropertyGroup>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <EnableDefaultResourceItems>false</EnableDefaultResourceItems>
+    <EnableDefaultEmbeddedResourceItems>false</EnableDefaultEmbeddedResourceItems>
+    <EnableDefaultNoneItems>false</EnableDefaultNoneItems>
+  </PropertyGroup>
+
+  <!-- 只自动包含 src 目录下的 .cs / .xaml（IDE 源码） -->
+  <ItemGroup>
+    <Compile Include="src\**\*.cs" />
+    <Page Include="src\**\*.xaml" Exclude="src\UI\Wpf\App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="assets\FreePress.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="6.1.2.30" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.11.0" />
+    <!-- LispCore 合并带入：LispIndexDatabase 使用 SQLite 索引库 -->
+    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
+  </ItemGroup>
+
+  <!-- HandyControl：本地 NuGet 包解包目录，相对 .csproj 所在路径 -->
+  <ItemGroup>
+    <Reference Include="HandyControl">
+      <HintPath>packages\handycontrol.3.5.1\lib\net8.0\HandyControl.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- VLForge 无头编译器：复制到输出目录，运行时由 VlForgeService 定位 -->
+  <ItemGroup>
+    <None Include="packages\vlforge-v0.3.0-windows-x86_64\vlforge.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="packages\vlforge-v0.3.0-windows-x86_64\*.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="packages\vlforge-v0.3.0-windows-x86_64\LICENSE-*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ApplicationDefinition Include="src\UI\Wpf\App.xaml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="src\Core\Data\AutoLispFunctions.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.AutoLispFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- OpenDCL 的 dcl-* 函数资料：由官方帮助页 Reference/Method 逐条整理生成 -->
+    <EmbeddedResource Include="src\Core\Data\OpenDclFunctions.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.OpenDclFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- AutoCAD 系统变量表：名字来自本机 AutoCAD 的公开系统变量（accoreconsole 逐个校验），只用于补全 -->
+    <EmbeddedResource Include="src\Core\Data\SystemVariables.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.SystemVariables.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- DCL 属性/取值关键字：来自 @lisp 扩展（MIT），详见 docs\THIRD-PARTY-NOTICES.md -->
+    <EmbeddedResource Include="src\Core\Data\DclKeys.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.DclKeys.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- 反应器事件标识 :vlr-*：来自 @lisp 扩展（MIT） -->
+    <EmbeddedResource Include="src\Core\Data\VlrEventIds.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.VlrEventIds.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- UG Block Styler 块模板：从本机 NX 安装目录 1000+ 个真实 .dlx 按 class 抽取的最小样本 -->
+    <EmbeddedResource Include="src\Dlx\Resources\dlx-blocks.xml">
+      <LogicalName>FreePressIde.Dlx.Resources.dlx-blocks.xml</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="app.manifest" />
+  </ItemGroup>
+
+  <!--
+    CAD 侧插件统一放在 IDE 目录下：cad\acad、cad\gstarcad、cad\zwcad。
+    由 FreeDebugger\build-FreeDebugger.ps1 产出到这里，编译/发布时整目录跟随 IDE，
+    于是"加载到 CAD"只需要从 <IDE目录>\cad\<flavor>\ 里 NETLOAD，不必再去 CAD 安装目录放 dll。
+  -->
+  <ItemGroup>
+    <Content Include="cad\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>cad\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+
+  <!-- net4.8 子工程（FreeDebugger / FreeFdclRuntime）独立构建，不参与主工程编译 -->
+  <ItemGroup>
+    <Compile Remove="FreeDebugger\**\*.cs" />
+    <Compile Remove="FreeFdclRuntime\**\*.cs" />
+    <Page Remove="FreeDebugger\**\*.xaml" />
+    <Page Remove="FreeFdclRuntime\**\*.xaml" />
+    <ApplicationDefinition Remove="FreeDebugger\**" />
+    <ApplicationDefinition Remove="FreeFdclRuntime\**" />
+    <Resource Remove="FreeDebugger\**" />
+    <Resource Remove="FreeFdclRuntime\**" />
+    <EmbeddedResource Remove="FreeDebugger\**" />
+    <EmbeddedResource Remove="FreeFdclRuntime\**" />
+    <None Remove="FreeDebugger\**" />
+    <None Remove="FreeFdclRuntime\**" />
+  </ItemGroup>
+</Project>

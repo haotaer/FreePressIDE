@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>FreeFdclHost</AssemblyName>
+    <RootNamespace>FreeFdclHost</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);FDCL_HOST</DefineConstants>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS0168;CS0219;CS0414;CS0649</NoWarn>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <StartupObject>FreeFdclHost.Program</StartupObject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="SpecReader.cs" />
+    <Compile Include="HostSession.cs" />
+    <Compile Include="HostIpc.cs" />
+  </ItemGroup>
+
+  <!-- 和 CAD 里用的是同一套 UI 实现，直接源码链接，避免两份渲染逻辑跑偏 -->
+  <ItemGroup>
+    <Compile Include="..\FreeFdclRuntime\src\Fdcl\FdclModel.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\Fdcl\FdclDefaults.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\Fdcl\FdclTheme.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\Fdcl\FdclSharedTheme.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\Dcl\DclModel.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\Dcl\DclTileTypes.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\AutoCAD\FdclFormHost.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\AutoCAD\FdclUiBuilder.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\AutoCAD\FdclKeyBinding.cs" />
+    <Compile Include="..\FreeFdclRuntime\src\AutoCAD\FdclTitleBar.cs" />
+  </ItemGroup>
+
+</Project>
+
+
+

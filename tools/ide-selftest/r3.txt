@@ -1,0 +1,82 @@
+=== FreePress IDE 功能自检 ===
+仓库: D:\FreePressProjects\C#.netFreePressIDE
+
+
+── 1. 菜单接线（静态） ──
+  PASS  菜单项全部有绑定（共 125 项）
+应用资源: 已加载
+
+── 2. 编辑器功能（运行时） ──
+  PASS  创建 CodeEditor 并载入文本
+  PASS  插入后可撤销并还原
+  PASS  删除一个字符后可撤销还原
+  PASS  缺右括号报 LSP003
+  PASS  诊断同步到问题面板集合
+  PASS  格式化文档
+  PASS  折叠全部
+  PASS  展开全部
+  PASS  上移当前行
+  PASS  下移当前行
+  PASS  向下复制行
+  PASS  删除当前行
+  PASS  在下方插入行
+  PASS  选中当前行
+  PASS  切换书签
+  PASS  下一个书签
+  PASS  上一个书签
+  PASS  转到第 2 行
+  PASS  跳到配对括号
+  PASS  括号选区扩展
+  PASS  括号选区收缩
+  PASS  缩放到 120%
+  PASS  读取缩放比例
+  PASS  更新折叠
+  PASS  刷新语法高亮
+  PASS  刷新括号配色
+  PASS  取光标处符号
+  PASS  打开查找面板
+  PASS  智能括号方法存在（TextEntering 已挂接）
+
+── 3. 主窗口与当前编辑器 ──
+  PASS  主窗口构造成功
+  PASS  启动后没有当前编辑器
+  PASS  启动后标签栏为空
+  PASS  启动后编辑器字典为空
+  PASS  打开文件后取到编辑器
+  PASS  打开文件后不应标脏
+  PASS  编辑器字典与标签页数量一致（打开后）
+  PASS  EditorOf 能从标签找回编辑器
+  PASS  关掉标签后不留脏编辑器
+  PASS  关闭后重新打开文件：标签重新出现
+  PASS  CurrentEditor 取到当前编辑器
+  PASS  点击菜单 miUndo
+  PASS  点击菜单 miRedo
+  PASS  点击菜单 miFind
+  PASS  点击菜单 miFormat
+  PASS  点击菜单 miFormatWide
+  PASS  点击菜单 miWordWrap
+  PASS  点击菜单 miZoomIn
+  PASS  点击菜单 miZoomOut
+  PASS  点击菜单 miZoomReset
+  PASS  点击菜单 miMoveLineUp
+  PASS  点击菜单 miMoveLineDown
+  PASS  点击菜单 miDuplicateLine
+  PASS  点击菜单 miDeleteLine
+  PASS  点击菜单 miSelectLine
+  PASS  点击菜单 miInsertLineBelow
+  PASS  点击菜单 miToggleBookmark
+  PASS  点击菜单 miNextBookmark
+  PASS  点击菜单 miPrevBookmark
+  PASS  点击菜单 miFoldAll
+  PASS  点击菜单 miUnfoldAll
+  PASS  点击菜单 miToggleBottomPanel
+  PASS  窗口内撤销生效
+  PASS  菜单 复制行：行数 +1
+  PASS  菜单 删除行：行数 -1
+  PASS  菜单 放大字号：缩放值变大
+  PASS  菜单 重置字号：回到 100
+  PASS  菜单 自动换行：状态翻转
+  PASS  菜单 撤销：文本回退
+  PASS  菜单 重做：文本恢复
+  PASS  菜单 折叠全部：产生折叠区
+  PASS  菜单 展开全部：无异常

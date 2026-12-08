@@ -1,0 +1,133 @@
+name: build
+
+# 说明：
+#   sln        —— 托管 runner 上能完整跑通的部分（IDE + 宿主 + 三个检查工具），不需要 AutoCAD
+#   fdcl/debugger —— 需要 Autodesk 程序集，默认跳过；自己的机器当 runner 时配好 Variables 才执行
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  sln:
+    name: 解决方案编译 + 自检（无需 AutoCAD）
+    runs-on: windows-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: 还原
+        run: dotnet restore FreePressIDE.sln
+
+      - name: 编译解决方案
+        run: dotnet build FreePressIDE.sln -c Release --no-restore
+
+      - name: 功能自检（81 项）
+        shell: pwsh
+        # 输出同时写进 Step Summary，失败时不用登录也能在运行页面看到具体断在哪一项
+        run: |
+          $out = & dotnet run --project tools/ide-selftest -c Release --no-build -- "$env:GITHUB_WORKSPACE" 2>&1 | Out-String
+          Write-Host $out
+          $fence = '```'
+          "## 功能自检输出" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $fence          | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $out            | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $fence          | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($LASTEXITCODE -ne 0) {
+            # 把失败项单独抛成 annotation，公开仓库不用登录也能在运行页看到断在哪
+            $out -split "`n" | Where-Object { $_ -match '^\s*(FAIL|✗)|失败项' } | Select-Object -First 10 |
+              ForEach-Object { Write-Host ("::error::" + $_.Trim()) }
+            throw "自检失败（exit $LASTEXITCODE）"
+          }
+
+      - name: DCL 补全/诊断检查
+        shell: pwsh
+        run: |
+          $out = & dotnet run --project tools/odcl-ide-check -c Release --no-build 2>&1 | Out-String
+          Write-Host $out
+          $fence = '```'
+          "## DCL 检查输出" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $fence          | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $out            | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $fence          | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "DCL 检查失败（exit $LASTEXITCODE）" }
+
+      - name: 发布 IDE
+        run: dotnet publish FreePressIDE.csproj -c Release --no-restore -o out/ide
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreePressIde-win-x64
+          path: out/ide
+          if-no-files-found: error
+
+  # AutoCAD 插件：依赖 AcMgd/AcDbMgd/AcCoreMgd（由 CAD_SDK_ROOT 指向的 CAD 安装目录提供）。
+  # 托管 runner 上没有这些程序集，所以没配变量时直接跳过，不算失败。
+  fdcl:
+    name: FreeFdclRuntime（AutoCAD 插件，可选）
+    if: ${{ vars.CAD_SDK_ROOT != '' }}
+    runs-on: ${{ vars.CI_CAD_RUNNER || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: 编译（net48 + net8）
+        shell: pwsh
+        env:
+          CAD_SDK_ROOT: ${{ vars.CAD_SDK_ROOT }}
+          CAD_SDK_ROOT_NET48: ${{ vars.CAD_SDK_ROOT_NET48 }}
+        run: |
+          dotnet build FreeFdclRuntime/FreeFdclRuntime.csproj -c Release `
+            -p:CadRoot="$env:CAD_SDK_ROOT" `
+            -p:CadRootNet48="$env:CAD_SDK_ROOT_NET48"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreePressIde.Fdcl
+          path: FreeFdclRuntime/bin/Release/**/*.dll
+          if-no-files-found: warn
+
+  debugger:
+    name: FreeDebugger（ObjectARX 插件，可选）
+    if: ${{ vars.OBJECTARX_ROOT != '' }}
+    runs-on: ${{ vars.CI_DEBUGGER_RUNNER || 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+
+      - name: 编译
+        shell: pwsh
+        env:
+          OBJECTARX_ROOT: ${{ vars.OBJECTARX_ROOT }}
+        run: dotnet build FreeDebugger/FreeDebugger.csproj -c Release -p:ObjectArxRoot="$env:OBJECTARX_ROOT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeLispDebugger
+          path: FreeDebugger/bin/Release/*.dll
+          if-no-files-found: warn
+

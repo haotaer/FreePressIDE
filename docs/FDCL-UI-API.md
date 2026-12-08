@@ -1,0 +1,151 @@
+# Fdcl 动态界面 API（纯 LISP 建界面）
+
+不写 `.odcl` / `.dcl` / `.fdcl` 文件，直接在 AutoLISP 里建窗口、摆控件、绑回调。
+底层是 `FreePressIde.Fdcl.dll` 的 `fdcl:ui-*` 原语，坐标单位是 DIP（1/96 英寸），与 OpenDCL 一致。
+
+## 最小例子
+
+```lisp
+(defun c:TestUI (/ )
+  (setq *dlg* (fdcl:ui-new "参数设置" 420 260 "theme=light"))
+  (fdcl:ui-add *dlg* "label"   "lb1" 18 18 200 22 "长度 (mm):")
+  (fdcl:ui-add *dlg* "textbox" "len" 18 44 200 30 "100")
+  (fdcl:ui-add *dlg* "button"  "ok"  220 200 92 34 "确定" "accent=#2563EB")
+  (fdcl:ui-add *dlg* "button"  "cancel" 318 200 92 34 "取消" "variant=secondary")
+  (fdcl:ui-on *dlg* "ok" "click" "c:TestUI-OnOk")
+  (fdcl:ui-show *dlg*)
+  (princ)
+)
+
+(defun c:TestUI-OnOk ()
+  (princ (strcat "\n长度 = " (fdcl:ui-value *dlg* "len")))
+  (fdcl:ui-close *dlg* "ok")
+  (princ)
+)
+```
+
+## 句柄与返回值形态（容易踩的坑）
+
+`fdcl:ui-new` 内部返回的是 ResultBuffer，AutoLISP 侧看到的是**表**：`("ui:1")`，不是裸字符串。
+
+- 取句柄要 `(car v)`；新版 `ArgReader` 已会自动拆掉「只有一个元素的表」，
+  所以把 `("ui:1")` 直接传给 `fdcl:ui-add` 也能用，老代码不用改。
+- 布尔返回值同理表现成 `(T)`，在 `if` / `when` 里仍为真；要严格比较请用 `(equal ... '(T))` 或先 `(car ...)`。
+- 取值类函数（`fdcl:ui-value`、`fdcl:ui-get`）返回的也是表，比较前记得取 `(car ...)`。
+
+现成范例：`examples/fdcl-all-controls.lsp`，一条 `FDC` 命令铺出全部 61 类控件，
+`FDCB` 只构建不显示，用来验证环境和看属性。
+
+## 函数表
+
+| 函数 | 说明 |
+| --- | --- |
+| `(fdcl:ui-new "标题" 宽 高 ["k=v" ...])` | 建表单，返回表单句柄（字符串，如 `"ui:1"`）。可带任意 `属性=值` |
+| `(fdcl:ui-add 表单 "类型" "键" x y w h "标签" ["k=v" ...])` | 加控件；容器内的子控件同样用绝对坐标 |
+| `(fdcl:ui-show 表单)` | 非模态显示，返回 T |
+| `(fdcl:ui-close 表单 ["原因"])` | 关闭，原因会传给 `#close` 回调 |
+| `(fdcl:ui-set 表单 "键" "属性" "值")` | 运行期改属性：`value` `text` `enabled` `visible` `focus` `background` |
+| `(fdcl:ui-get 表单 "键" ["属性"])` | 取值，默认取 `value`；也支持 `enabled` `visible` |
+| `(fdcl:ui-value 表单 "键")` | 取控件当前值（字符串），等价 `ui-get` 的 `value` |
+| `(fdcl:ui-on 表单 "键" "事件" "c:回调")` | 绑定 LISP 回调，键用 `*` 表示表单级事件 |
+| `(fdcl:ui-theme ["classic|light|dark"])` | 切换/查询主题，返回主题名 |
+| `(fdcl:ui-message "内容" ["标题"])` | 现代风格提示框 |
+| `(fdcl:ui-list)` | 列出当前由 LISP 建的表单：`"句柄|标题|是否显示"` |
+| `(fdcl:ui-items 表单 "键" '("A" "B") [索引])` | 给 ComboBox / ListBox 灌选项 |
+| `(fdcl:ui-grid 表单 "键" '("列A" "列B") '(("a" "b") ("c" "d")))` | 一次性灌表头 + 行 |
+| `(fdcl:ui-tree 表单 "键" '("根" ("子1" ("孙1")) "子2"))` | 递归灌树 |
+| `(fdcl:ui-progress 表单 "键" 62.5)` | 设进度 0–100 |
+| `(fdcl:ui-toast "已保存")` | 右下角自动消失提示（1.8s） |
+| `(fdcl:ui-input "提示" ["默认值"])` | 单行输入框，返回值；取消返回 nil |
+| `(fdcl:ui-wait "处理中…")` / `(fdcl:ui-wait-end)` | 无按钮等待窗 |
+| `(fdcl:ui-key 表单 "enter" "ok" "escape" "cancel")` | 键位映射到按钮 |
+| `(fdcl:ui-defaults)` | 列出专有参数默认值（兼容目标没有的那些） |
+
+事件名：`click` `change` `select` `dblclick`；表单级：`init` `close`。
+回调在主线程同步派发，可直接读控件值、关窗。
+
+## 控件类型（`fdcl:ui-add` 的第二个参数）
+
+`button` `label` `textbox` `numeric` `password` `richtext` `combobox` `listbox` `checkedlist`
+`listview` `tree` `grid` `checkbox` `radio` `slider` `progress` `date` `image` `separator`
+`group` `tab` `spacer`
+
+### 扩展类型（大小写不敏感，可带别名）
+
+| 分类 | 类型名（含别名） |
+| --- | --- |
+| 输入 | `autocomplete`（自动补全）、`time`（时间选择）、`color`（颜色）、`file`（文件）、`folder`（文件夹）、`font`（字体） |
+| 选择 | `togglebutton` / `switch`、`rating`、`calendar`、`checkedlist`（项自带复选框） |
+| 按钮 | `imagebutton`、`link` / `hyperlink`、`splitbutton` |
+| 装饰 | `textblock`、`badge`、`icon`（固定尺寸图标） |
+| 容器 | `card`、`expander`、`scrollviewer`、`canvas` |
+| 复合 | `okonly`、`okcancel`、`okcancelhelp`、`okcancelerror` |
+| 高级 | `statusbar`、`stepbar`、`transfer`、`propertygrid`、`menubar` / `menu` |
+
+列表类属性（`items`、`columns`、`steps`、`checkedindices`）统一用 `|` 分隔；
+复合按钮行点击后回调 `Close(role)`，同时派发 `accept` / `cancel` / `help` / `error` 事件。
+
+## 外观属性（`属性=值`，Fdcl 专有，DCL/ODCL 没有）
+
+| 属性 | 说明 |
+| --- | --- |
+| `left` `top` `width` `height` | 位置与尺寸（DIP），绝对定位 |
+| `accent` | 强调色，如 `accent=#22C55E`；按钮/滑块/进度条生效 |
+| `variant` | 按钮层级，`primary`（默认）/`secondary`（描边）；`cancel`/`close` 键自动次要 |
+| `corner_radius` | 圆角像素 |
+| `padding` | 内边距，`8` 或 `左,上,右,下` |
+| `placeholder` | 输入框占位提示 |
+| `font_size` `font_weight` | 字号、字重（`bold`） |
+| `background` | 背景色，`#RRGGBB` 或颜色名 |
+| `enabled` `visible` | 可用/可见 |
+| `theme` | 表单级主题（`classic`/`light`/`dark`） |
+| `resizable` `topmost` | 表单级：可调整大小、置顶 |
+
+## 兼容目标没有的参数：一律有默认值
+
+FDCL 专有参数集中登记在 `FdclDefaults`（运行时与设计器共用同一份）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `accent` | 空 | 空 = 跟随主题强调色 |
+| `variant` | `primary` | `cancel`/`close` 自动 secondary |
+| `corner_radius` | `-1` | -1 = 跟随主题（Classic 为 0 直角） |
+| `padding` | 空 | 空 = 跟随主题 |
+| `placeholder` | 空 | 空 = 不显示占位提示 |
+| `opacity` | `1` | 需要时才写 |
+| `font_size` | `0` | 0 = 跟随主题字号 |
+| `font_weight` | 空 | 空 = Normal |
+| `theme` | 空 | 空 = 按来源格式选 |
+| `resizable` | `0` | 兼容口径表单默认固定大小 |
+| `topmost` | `0` | |
+| `gap` | `6` | 无坐标时的流式间距 |
+| `anchor` | 空 | |
+| `columns` | 空 | |
+
+来源决定观感：`.dcl / .odcl / .xml / .lsp-dcl` → 强制 **Classic**（= OpenDCL 默认：`MS Shell Dlg` 10px、系统底色、直角、固定大小）；`.fdcl` 与 LISP 动态建界面 → 当前主题（默认 Light）。
+`(fdcl:ui-defaults)` 可在 CAD 里直接打印这张表。
+
+## FDCL 文件级扩展（标准 DCL / ODCL 没有）
+
+| 属性 | 作用 |
+| --- | --- |
+| `theme` | 表单主题，覆盖来源默认 |
+| `resizable` / `topmost` | 表单行为 |
+| `shortcuts="enter=ok;escape=cancel"` | 回车/Esc 投给指定按钮，已有回调照常触发 |
+| `on_clicked="c:MyFunc"` | 控件主事件直连 LISP 函数，不再套 `c:<项>/<形>/<键>#OnClicked` 约定 |
+| `items="A|B|C"` / `list` | ComboBox/ListBox 初始项 |
+| `value` | 初始值（下拉写索引） |
+| `placeholder` | 输入框占位提示 |
+
+## 主题与经典观感对齐
+
+- `classic` = 经典对话框观感：字体 `MS Shell Dlg`、字号 10、系统对话框底色、直角。
+  取值就是 Windows 系统对话框的常规配置（`MS Shell Dlg` / `lfHeight=-10`）。
+- `light` / `dark` = 本项目现代皮肤：圆角、强调色、悬停/按下态、深色下拉浮层。
+- 主题只影响外观，不改变控件尺寸与坐标，所以同一个表单切主题不会串位。
+
+## 设计器联动
+
+Fdcl 设计器（工具栏「FDCL设计器」）底部新增「LISP 调用代码」页：
+按当前设计生成上面这套 `fdcl:ui-*` 代码，可直接「复制到剪贴板」贴进命令行运行。
+画布支持拖拽定位与方向键微调（Shift 加速 10px），移动时自动把整层控件归一成 `Left/Top` 绝对坐标。

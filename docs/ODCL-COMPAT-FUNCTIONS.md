@@ -1,0 +1,436 @@
+# ODCL 兼容层功能说明（全量）
+
+本文件是 `FreePressIde.Fdcl.dll` 中 **ODCL 兼容层**的功能总账：覆盖哪些函数、哪些控件类型、
+属性与事件怎么解析、项目与图片怎么读写、哪些地方与兼容目标不一致。
+
+> **独立实现声明**
+> 兼容层为 FreePress 独立实现：接口清单按公开帮助文档的函数索引整理，二进制容器结构由
+> 真实工程文件样本逆向比对得出，不包含任何第三方源码，也不在分发物中携带第三方源码副本。
+> 与 OpenDCL 项目及其维护组织无隶属关系，未获其授权、认可或背书；第三方名称仅用于
+> 说明兼容范围（指名性使用），相关权利归其各自所有者。
+
+- 功能口径依据：公开帮助文档的「函数 / 控件 / 事件 / 属性」章节 + 真实 `.odcl` 样本的行为验证
+- 运行时工程：`FreeFdclRuntime\FreeFdclRuntime.csproj`（net48 / net8.0-windows / 中望 / 浩辰）
+- 历史主题说明见 `OPENDCL-COMPAT.md`（参数报错、错误文案、主题）；本文关注**能力面**
+
+---
+
+## 1. 总览
+
+| 项目 | 数量 | 说明 |
+| --- | --- | --- |
+| 官方函数名 | 530 | `dcl-Family-Action`，同时注册下划线别名 `dcl_Family_Action` |
+| 函数族 | 11 主族 + 15 小族 | 见第 3 节 |
+| 控件类型 | 36 | `Common/ControlTypes.h` 的 1~36，映射见第 4 节 |
+| 控件事件 | 13 类已派发 | 见第 6 节 |
+| 回归样本 | 5 个 odcl / 106 控件 | `D:\FreePress\ODCL\*.odcl`，解析 0 失败 |
+| FDCL 别名 | 530 | 每个 `dcl-*` 都有 `fdcl-*` 版本（第 3 节末） |
+
+调用链三层，任何一层出问题都能从另外两层看出来：
+
+```
+LISP  (dcl-Form-Show / fdcl-Form-Show / fdcl:form-show)
+  ↓  垫片 %APPDATA%\FreePress\Fdcl.bootstrap.lsp（自动生成，勿手改）
+(fdcl:dcl "Form-Show" a1 … a16)          ← 唯一的 .NET 入口，变参
+  ↓
+DclCompatApi.Call()  按 "族-动作" 分派 → XxxApi(action, args)
+  ↓
+FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
+```
+
+---
+
+## 2. 函数族统计（官方 530 项）
+
+| 族 | 数量 | 族 | 数量 | 族 | 数量 |
+| --- | --- | --- | --- | --- | --- |
+| Grid | 66 | ListBox | 32 | Calendar / Month | 11 / 11 |
+| Tree | 43 | ComboBox | 30 | Project | 11 |
+| ListView | 40 | Form | 27 | FileExplorer / FileDlg | 9 / 9 |
+| Control | 24 | DwgList | 24 | SlideView | 8 |
+| ImageComboBox | 24 | OptionList | 19 | AxObject / AxControl | 8 / 8 |
+| PictureBox | 18 | Html | 16 | TabStrip / Tab | 7 / 7 |
+| BlockView | 15 | TextBox | 14 | DwgPreview / BinFile / Animation / Animate | 5 / 5 / 5 / 5 |
+| BlockList | 12 | ImageList | 3 | ProgressBar / Hatch / ConfigTab | 2 / 2 / 2 |
+| 单函数 | 6 | `FlushGraphicButtons`、`GetOlePictureFromId`、`GetOlePictureFromFile`、`OpenBin`、`CloseBin`、`CheckBin`、`ReadBin`、`WriteBin` | | | |
+
+---
+
+## 3. 每族已实现动作
+
+下面是从 `DclCompatApi` 直接读出来的真实实现清单。**表里没有的动作名，调用时返回 `nil`
+并记进 `UnsupportedNames`（`(fdcl:selftest)` 会打印条数）**。
+
+| 族 | 已实现动作 |
+| --- | --- |
+| Form（27） | show, close, closeall, hide, isactive, isvisible, isfloating, enable, isenabled, settitlebartext, gettitlebartext, center, setpos, getrectangle, resize, setminmaxsizes, setdialogminmaxsizes, getcontrolarea, getcontrols, getuuid, gethwnd, setfocus, recalclayout, starttimer, isapplyenabled, setapplyenabled, dump |
+| Control（24） | getname, getcontroltype, gethwnd, getpos, getcurpos, setpos, setfocus, redraw, forceupdatenow, showtooltip, taborder, zorder, get/setAlternateColor, get/setUrlAddress, get/setEditLabel, get/setLimitText, get/setSingleExpanded, getproperties, dump |
+| ComboBox（34） | addstring, insertstring, deletestring, deleteitem, clear, clearedit, addlist, addpath, dir, addcolor, findcolor, findlineweight, findstring, findstringexact, selectstring, getcount, getcursel, setcursel, getlbtext, getitemtext, gettext, gettbtext, getebtext, get/setitemdata, get/settopindex, get/setdroppedwidth, get/seteditsel, getdir, getitem, setitem |
+| ListBox（51） | addstring/additem, insertstring/insertitem, delete*, clear, addlist, dir, find*, selectstring, getcount, get/setcursel, get/setfocusindex, getitemtext/getlbtext/gettext, isitemselected, selectitem, getselcount, getselecteditems, getselectednths, selitemrange, get/setanchorindex, get/settopindex, get/setitemdata, hitpointtest, getsel/setsel, addbutton, deletebutton, insertbutton, getbuttoncaption, setbuttonenabled, setbuttontooltip, setttttitle, setenabled, arrange, reset, sorttextitems, sortnumericitems, loaddwg, getfilename |
+| TextBox（17） | getline, getlinecount, getlinelength, getfirstvisibleline, get/setfilter, isedited, ismodified, getmodify, getsel/setsel, replacesel, linescroll, settabstops, undo |
+| Grid（64） | addrow/addstring, insertrow, deleterow, addcolumns, insertcolumn, deletecolumn, clear, getrowcount, getcolumncount, set/getCellText, set/getColumnCaption, set/getColumnWidth, set/getCellCheckState, set/getCellStyle, set/getCellDropList, set/getCellImages, set/getCurCell, sort*, startcelledit, cancelcelledit, filllist, calccolumnwidth, hitpointtest, get/setRowData, getColumnCells, set/getColumnImage, set/getItemData, set/getItemImage, set/getItemText |
+| Tree（45） | addchild, addparent, addsibling, insertafter, deleteitem, clear, getcount, countitems, getvisiblecount, getrootitem, getfirstvisibleitem, getfirstchilditem, getparentitem/getparent, getnext/prevSiblingItem, getnext/prevVisibleItem, getselecteditem, selectitem, selectsetfirstvisible, ensurevisible, expanditem, isitemexpanded, itemhaschildren, set/getItemText, set/getItemLabel, getitemkey, getitemhandle, get/setitemdata, set/getitemimages, get/setexpandedimage, sortchildren, startlabelededit, canceleditlabel |
+| ListView（40） | addcolumns, additem/addstring, insertitem, deleteitem/deleteitems, clear, deletecolumn(s), getcount, get/setcursel, getselcount, getselecteditems, getselectednths, set/getItemText, getcolumnitems, getcolumncount, set/getColumnWidth, sort*, arrange, filllist, startlabelededit, canceleditlabel, calccolumnwidth, hitpointtest, set/getItemData, set/getItemImage, set/getColumnImage |
+| Tab（8） | getcursel, setcursel, getrowcount, settabtext, settabcaption, hidetab, showtab, getcontrolarea |
+| ProgressBar（2） | setpos, reset |
+| Calendar / Month（12） | getcursel, gettoday, setcursel, setrange, getrangestart/end, getselrange*, getmonthrange* |
+| PictureBox（18） | loadpicturefile, refresh, storeimage, clear, gettextextent, drawarc, drawcircle, drawedge, drawfocusrect, drawhatchrect, drawline, drawpoint, drawrect, drawsolidrect, drawtext, drawwrappedtext, paintpicture, drawfillrect |
+| ImageList（3） | getcount, setat, getsize |
+| ConfigTab（2） | isapplyenabled, setapplyenabled |
+| Animation（5） | load, play, stop, seek, close |
+| Html（17） | navigate, goback, goforward, gohome, gosearch, refresh, stop, getbusy, getlocationurl, getlocationname, getfullname, gethtmldocument, get/setoffline, replacetext, updatehtmlcode |
+| FileDlg / FileExplorer（16） | getfilename, getfiletitle, getfileext, getfoldername, getpathname, getfolderpath, getselectioncount, getfilenamelist, setokbuttontext, getselcount, open, close, check, isinbin, read, write |
+| Project（11） | **load, unload, getforms, getpictures, getpicturesize, setpicture, exportpicture, export, import, saveas, dump（全部实现）** |
+
+`BinFile / OpenBin / CloseBin / CheckBin / ReadBin / WriteBin` 由 `BinApi` 处理（二进制文件句柄表），
+`FlushGraphicButtons` 直接返回 `T`，`GetOlePictureFromId / GetOlePictureFromFile` 走图片字段（AxObject 相关）。
+
+### FDCL 别名层
+
+`Fdcl.bootstrap.lsp` 在 `dcl-*`（501 个通用包装 + 26 个 LISP 手写）之后，再生成 **543 个**（官方 530 + 兼容层额外 13 个手写名，如 `Control-SetText`）
+`fdcl-Family-Action`：
+
+```lisp
+(defun fdcl-Form-Show (a1 … a12 / _fdclArgs)
+  (setq _fdclArgs (list a1 … a12))
+  (while (and _fdclArgs (null (last _fdclArgs)))
+    (setq _fdclArgs (reverse (cdr (reverse _fdclArgs)))))   ; 裁掉尾部 nil
+  (apply 'dcl-Form-Show _fdclArgs))                          ; 转发到同名 dcl-*
+```
+
+- 转发目标是**同名 `dcl-*`**，所以 baseline 的 26 个手写包装和 29 个 .NET 手写函数
+  （`dcl-Control-GetText` 之类）都保持一致，不会绕过去调到空实现；
+- 尾部 `nil` 自动裁掉，参数个数与目标一致（中间显式 `nil` 保留），不会触发「参数太多」；
+- 老代码 `dcl-*` 不动，新代码可以逐步换 `fdcl-*`，两者行为等价。
+
+需要 FDCL 专有扩展时，用属性（第 5 节）和 `fdcl:ui-*` 原语（见 `FDCL-GUIDE.md`）。
+
+---
+
+## 4. ODCL 控件类型映射（36 种）
+
+| id | 目标类型 | 兼容层渲染 | id | 目标类型 | 兼容层渲染 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Form | Dialog | 19 | SpinButton | NumericBox |
+| 2 | Label | Label | 20 | Hyperlink | Hyperlink |
+| 3 | TextButton | Button | 21 | AngleSlider | Slider |
+| 4 | GraphicButton | ImageButton | 22 | BlockView | Image |
+| 5 | Frame | GroupBox | 23 | SlideView | Image |
+| 6 | TextBox | TextBox | 24 | Html | WebBrowser |
+| 7 | CheckBox | CheckBox | 25 | DwgPreview | Image |
+| 8 | OptionButton | RadioButton | 26 | ListView | ListView |
+| 9 | ComboBox | ComboBox | 27 | BlockList | ListBox |
+| 10 | ListBox | ListBox | 28 | OptionList | ListBox |
+| 11 | ScrollBar | Slider | 29 | ActiveX | Label（占位） |
+| 12 | Slider | Slider | 30 | DwgList | ListBox |
+| 13 | PictureBox | Image | 31 | Animation | Image |
+| 14 | TabStrip | TabControl | 32 | ImageComboBox | ComboBox |
+| 15 | Calendar | Calendar | 33 | Grid | DataGrid |
+| 16 | Tree | TreeView | 34 | Splitter | Separator |
+| 17 | Rectangle | Separator | 35 | Hatch | Image |
+| 18 | ProgressBar | ProgressBar | 36 | FileExplorer | FilePicker |
+
+说明：
+- ScrollBar 用 Slider 渲染（值域与事件可用，外观是滑块）；17/34 只作分隔线；
+- ActiveX(29) 只给占位，`dcl-AxControl-*` 系列返回 `nil`；
+- DwgPreview(25)/BlockView(22)/SlideView(23)/Hatch(35) 只显示项目图片表里的位图，不做 DWG 实时预览。
+
+---
+
+## 5. 属性解析
+
+### 5.1 读取方式
+
+`.odcl` 里每个控件是一串 `CPropertyObject`：`版本 + id + 类型 + flags + hidden + 值`。
+`OdclArchiveReader` 属性取值（`StreamParser.ValueOf`）支持的类型：
+
+| type | 名称 | 值 | 用途 |
+| --- | --- | --- | --- |
+| 1 | PropLong | i32 | 宽高、图片 id（含 135） |
+| 2 | PropString | CString | 标题、文字、列表串 |
+| 3 | PropDouble | f64 | 尺寸的小数形式 |
+| 4 | PropBool | i32 | 可见/启用/可调整 |
+| 5 | PropEnum | i32 | 对齐、样式 |
+| 6 | PropEvent | CString | 事件回调名 `c:Proj/Form#OnClicked` |
+| 7 | PropPicture | i32 | **项目图片表 id**（135 TitleBarIcon 用它） |
+| 9 | PropImageList | i16 | 图像列表索引 |
+| 10 | PropOLEColor | u32 | `0x00BBGGRR`，`0xFFFFFFFF`/≥0x80000000 视为未指定 |
+| 11 / 12 | 字符串/整型数组 | 计数 + 元素 | 列表、列宽 |
+| 19 / 20 | 二维数组 | 行×列 | Grid 数据 |
+
+### 5.2 常用属性 id
+
+| id | 名称 | 代码常量 | 说明 |
+| --- | --- | --- | --- |
+| 1 | Name | `PName` | 控件 key（事件路径的一段） |
+| 6 | Caption | `PCaption` | 表单标题/按钮文字 |
+| 18 / 21 / 37 / 40 | Height / Left / Top / Width | `PHeight/PLeft/PTop/PWidth` | 绝对布局 |
+| 22 | List | `PList` | 列表项（`\n` 分隔） |
+| 33 / 38 | Text / Value | `PText/PValue` | 编辑框内容、初值 |
+| 112 / 186 | FontColor / ForegroundColor | `PFontColor/PForegroundColor` | 文字色 |
+| 127 | BackgroundColor | `PBackgroundColor` | 控件底色 |
+| 233 | AlternatingColor | `PAlternatingColor` | 表格隔行色 |
+| **135** | **TitleBarIcon / Icon** | `PTitleBarIcon` | **表单标题栏图标，值是项目图片表 id，-1 = 无** |
+| 118 / 119 / 156 | FormEventClose / Initialize / CancelClose | — | 表单级事件 |
+
+颜色规则（`FdclUiBuilder.ApplyControlColors`）：
+
+1. `.odcl` 没写颜色 → 用运行时共享主题（`user\FreePress.ini` 的 `[ThemeManager] SkinTheme` + `Theme\*.theme`）；
+2. 写了控件色/文字色 → 用文件里的颜色（分组框不往下串色）；
+3. 只写底色 → 文字色按 WCAG 相对亮度自动取黑/白（实测黑底→白字 21:1）。
+
+---
+
+## 6. 事件体系
+
+### 6.1 命名与派发
+
+事件命名规则：
+
+```
+c:<项目key>/<表单名>[/<控件key>]#On<事件名>
+例：c:PowerCalcula/Power#OnInitialize    c:PowerCalcula/Power/btnOK#OnClicked
+```
+
+兼容层 `FdclFormHost.RaiseEvent(key, "#OnClicked")` 拼的正是这个串，然后
+`FdclSession.DispatchEvent(handler, formPath, closeReason)` 用 `SendStringToExecute`
+执行 `(fdcl:_ev "c:…")` / `(fdcl:_evbtn …)`，LISP 侧直接写：
+
+```lisp
+(defun c:PowerCalcula/Power#OnInitialize (/) ...)
+(defun c:PowerCalcula/Power/btnOK#OnClicked (/) ...)
+```
+
+### 6.2 已派发事件（真实实现）
+
+| 控件 | 事件 | 触发时机 |
+| --- | --- | --- |
+| 表单 | `#OnInitialize` | 窗口显示前 |
+| 表单 | `#OnClose` | 窗口已关闭（`closeReason` 可为 CLOSE/取消） |
+| 表单 | `#OnCancelClose` | 关闭前通知（**只通知，不能取消关闭**，异步派发） |
+| TextButton / GraphicButton | `#OnClicked` | 单击（key 为 accept/ok/cancel/close 时带 CLOSE） |
+| CheckBox / OptionButton | `#OnClicked` | 单击（先同步 Value） |
+| ComboBox / ListBox | `#OnSelChanged` | 选中项变化 |
+| ListBox | `#OnDblClicked` | 双击 |
+| TextBox | `#OnEditChanged` | 失焦（调用 `SyncValue`） |
+| Slider | `#OnScroll` | 左键抬起 |
+| Grid | `#OnSelChanged` / `#OnDblClicked` / `#OnButtonClicked` | 选中变化 / 双击 / 单元格按钮 |
+
+### 6.3 尚未派发
+
+`OnRightDblClick(90)`、`OnMouseDblClick(141)`、`OnScrolled(188)`、`OnNodeClicked(15)`、
+拖放系列（172~177：`DragnDropBegin/AllowBegin/AllowDrop/FromControl/FromOther/ToAutoCAD`）、
+树节点展开/折叠、Tab 切换、ListView 列点击、表单 resize/scroll。
+
+这些事件在 `.odcl` 里能读到（属性表里有 `c:…#On…` 字符串），但界面动作不会触发回调。
+替代做法：用 FDCL 的 `on_clicked` 或 `fdcl:ui-on` 绑定（见 `FDCL-GUIDE.md`），
+或由 LISP 主动轮询控件状态。
+
+### 6.4 真实项目用到的事件（5 个 odcl / 106 控件统计）
+
+| 控件 | 事件 | 次数 | 覆盖 |
+| --- | --- | --- | --- |
+| TextButton | OnClicked | 26 | ✅ |
+| CheckBox | OnClicked | 8 | ✅ |
+| ComboBox | OnSelChanged | 7 | ✅ |
+| 表单 | OnInitialize | 5 | ✅ |
+| 表单 | OnClose | 4 | ✅ |
+| GraphicButton | OnClicked | 3 | ✅ |
+| OptionButton | OnClicked | 2 | ✅ |
+| ListBox | OnSelChanged | 2 | ✅ |
+| Grid | OnSelChanged | 1 | ✅ |
+| Grid | OnButtonClicked | 1 | ✅ |
+| 表单 | OnCancelClose | 1 | ⚠️ 通知 |
+
+即：**现有工程实际用到的事件 100% 有派发**，只有 `OnCancelClose` 是通知语义。
+
+### 6.5 键位绑定（FDCL 扩展，标准接口没有）
+
+标准接口只有表单属性 `shortcuts`（且只认 enter/escape），兼容层把它扩成通用键位表：
+键盘全键、`ctrl/alt/shift/win` 组合、鼠标左/中/右/侧键、滚轮上下、左键双击，
+统一映射到某个控件键；命中即"等于用户点了它"（按钮走 `ClickEvent`，其它控件派 `#OnClicked`）。
+
+| 入口 | 形态 | 说明 |
+| --- | --- | --- |
+| 表单属性 | `shortcuts="escape=cancel;mmb=ok;ctrl+s=save"` | 别名 `keys`/`keymap`/`hotkeys`/`accelerators`；`;` `,` 换行分隔 |
+| LISP | `(fdcl-Form-BindKey "P1/Main" "mmb" "ok" …)` | 运行期追加，返回 T/nil；别名 `fdcl:form-bindkey` |
+| LISP | `(fdcl-Form-Keys "P1/Main")` | 列出当前绑定 `("mmb=ok" …)`；别名 `fdcl:form-keys` |
+| LISP | `(fdcl:ui-key *dlg* "esc" "cancel" "mmb" "ok")` | 动态界面，任意组 `键 目标` |
+
+实现要点：
+
+- 解析与匹配在 `FdclKeyBinding`（`TryParse` / `ParsePairs` / `Matches` / `MatchesMouse` / `MatchesWheel`），
+  修饰键**严格相等**，数字键与 `NumPad` 互通；宿主只挂一次 `PreviewKeyDown` + `PreviewMouseDown` +
+  `PreviewMouseWheel`，绑定表按引用读，追加立即生效。
+- 表单宿主 `FdclFormHost.KeyBindings` 表 + `ActivateTile(键)`；`BindKey` 会校验目标控件存在。
+- **输入保护**：焦点在 `TextBox`/`RichTextBox`/`PasswordBox`/可编辑 `ComboBox` 时，
+  字母、数字、空格、退格、方向键等"打字键"不抢（带 Ctrl/Alt 的组合仍生效），
+  避免绑了单键导致输入框打不了字。
+- 实测（`UiPreview.exe keytest`，向真实窗口注入系统键盘/鼠标消息）：
+  `InitForm.odcl` 上 `escape`、`mmb`（中键）、`f5`、`ctrl+shift+z`、滚轮、双击各触发一次按钮点击；
+  `(fdcl:selftest)` 第 12 节 20/20 解析与匹配断言通过。
+
+---
+
+## 7. 项目与图片
+
+### 7.1 项目加载
+
+```
+(dcl-Project-Load "D:\\FreePress\\ODCL\\PowerCalcula.odcl" T "PowerCalcula")
+```
+
+- 二进制 `.odcl`（akz 容器）→ `OdclArchiveReader` 真解析 → 表单/控件/尺寸/颜色/图片表；
+- 解析失败 → 回退骨架（字符串抽取），并在命令行打印原因 + 三种旁路文件名；
+- 文本旁路优先级：同名 `.fdcl` > `.dcl` > `.xml` > `.lsp`（老项目零改码迁移）。
+
+akz 容器格式（实测，`OdclBinary` 双向支持）：
+
+```
+61 6B 7A | 03 | U32 解压后长度 | U32 Adler32(压缩并 XOR 后的字节)
+之后：zlib(78 9C + raw deflate + adler32 大端)，逐字节 XOR 0x7E
+```
+
+### 7.2 内嵌项目数据（LSP 里写死界面）
+
+标准接口没有"明文 odcl 文本"入口，内嵌方式是 **base64**：
+
+| 函数 | 语义 | 兼容层状态 |
+| --- | --- | --- |
+| `dcl-Project-Import data [password] [projectKey]` | data 为 base64 串或字符串列表，返回项目 key | ✅ 已实现（base64 或明文文本） |
+| `dcl-Project-Export project` | 返回 base64（裸 CArchive 流） | ✅ 已实现 |
+| `dcl-Project-SaveAs project file` | 另存为 `.odcl`（akz 容器） | ✅ 已实现 |
+| `dcl-Project-GetPictures project` | 图片 id 列表 | ✅ 已实现 |
+| `dcl-Project-GetPictureSize project id` | 返回 `(宽 高)` | ✅ 已实现 |
+| `dcl-Project-ExportPicture project id file` | 导出图片（PNG） | ✅ 已实现 |
+| `dcl-Project-SetPicture project id [file]` | 设置/删除图片（支持 ico/png/bmp/jpg） | ✅ 已实现 |
+
+导入支持三种输入：
+1. `.odcl` 的 akz 容器字节（自己的 Export 输出）；
+2. 裸 CArchive 流（对端 Export 直接输出的二进制流）；
+3. 明文文本（fdcl XML / DCL / LSP 内嵌 DCL）。
+
+**明文 `OpenDCL Project` v9 文本格式目前只识别、不解析**（实现方按格式规范重新解析，未移植对端代码），
+导入时会给出明确提示，引导改用 base64 或 fdcl/DCL 文本。
+
+用法示例（把项目数据写进 LSP）：
+
+```lisp
+(setq *proj* "YWt6AwAAAJCu...")          ; dcl-Project-Export 的结果
+(setq key (dcl-Project-Import *proj* nil "MyProj"))
+(dcl-Form-Show (strcat key "/MainForm"))
+```
+
+### 7.3 图片表与标题栏图标
+
+- 项目图片表位于容器流尾部（按字节结构逆向确认，未参考对端源码）：`U32 数量 + 每项 (版本, id, 类型, 数据)`；
+- 类型实测分两种：`bitmap`（type=1，变体流里嵌完整 BMP）与 `icon`（type=5，ImageList 流）；
+- 兼容层对 bitmap：在流里定位 `'BM'` 读 `bfSize` 精确切片 → WPF 解码 → PNG；
+  对 icon：`CreateStreamOnHGlobal + ImageList_Read + ImageList_GetIcon` → PNG；
+- 属性 135（`TitleBarIcon`）的 long 值 = 图片 id，加载时解出 PNG 落到 `%TEMP%\fdcl_icons\`，
+  表单显示时赋给 `Window.Icon`；
+- 标准接口没有 `dcl-Form-SetIcon`，要在 LISP 里改只能用 FDCL 扩展：
+
+```lisp
+(fdcl-Form-SetIcon "PowerCalcula/Power" "D:\\logo.ico")   ; 也认 (fdcl:form-seticon ...)
+```
+
+优先级：`IconFile`（odcl 属性 135 解出的图）> `Icon/TitleBarIcon`（fdcl 属性里的文件路径）> 系统默认。
+
+---
+
+## 8. 输入格式支持矩阵
+
+| 格式 | 识别 | 解析 | 说明 |
+| --- | --- | --- | --- |
+| `.odcl`（akz 二进制） | ✅ | ✅ 真实结构 | 106 控件回归通过 |
+| 裸 CArchive 流（Import/Export） | ✅ | ✅ | 内嵌项目数据 |
+| `OpenDCL Project` v9 明文 | ✅ | ❌ | 仅识别并报明确错误 |
+| `.fdcl`（XML） | ✅ | ✅ | Fdcl 设计器格式 |
+| OpenDCL XML | ✅ | ✅ | `OdclConverter` |
+| DCL 文本 | ✅ | ✅ | `FromDclText` |
+| LSP 内嵌 DCL | ✅ | ✅ | `ExtractDclFromLsp`（动态拼接行无法还原） |
+
+---
+
+## 9. 限制清单（明确不做的）
+
+> 本轮补齐（不再是空实现）：`Grid-GetColCount`、`Grid-GetRowCells`、`Grid-SelCurRow`
+> （真实返回列数 / 整行文本表 / 定位并滚动到该行）；`Tree-CancelLabelEdit`、
+> `ListView-CancelLabelEdit` 返回 `T`（本实现从不进入内联编辑，语义为“没有待取消的编辑”）。
+> `Grid-SetItemDropList` 仍然 `nil`：WPF DataGrid 的单元格下拉要按列建模板列，
+> 不能按单元格挂，硬做会破坏用户已有的列定义，故不做静默成功。
+
+1. **ActiveX(29)**：占位渲染，`dcl-AxControl-*` / `dcl-AxObject-*` 全部 `nil`。
+2. **DWG 实时预览**：`DwgPreview(25)`、`BlockView(22)`、`SlideView(23)`、`Hatch(35)` 只显示静态图片。
+3. **明文 odcl v9 反序列化**：未实现（见 7.2）。
+4. **事件缺口**：右双击、拖放、鼠标进出、树节点、Tab 切换、ListView 列点击、resize/scroll（见 6.3）。
+5. **`OnCancelClose` 无法取消关闭**：`SendStringToExecute` 是异步的，拿不到返回值。
+6. **滚动条控件(11)** 用 Slider 近似，不支持真正滚动条语义。
+7. **MetaFile/EMF 图片**（type=2/3）：能识别类型，不解析（无法安全跳过变长数据）。
+8. **项目图片表里 bitmap 之外的格式**：遇到就停止解析后续图片，并写 `PictureWarnings`。
+9. **主题**：只在 `.odcl` 没写颜色时生效；写死了颜色就按文件来（这是刻意行为）。
+
+---
+
+## 10. 自检
+
+CAD 里执行 `(fdcl:selftest)`，或命令行：
+
+```
+tools\ui-preview\bin\Release\net48\UiPreview.exe selftest
+```
+
+会依次打印 13 节：LISP 原语、DCL 解析、WPF 构建、主题、动态 API、dcl 覆盖（530，含
+`fdcl-* aliases=530/530`）、真实 odcl 解析、图片表与图标、项目导入导出、事件覆盖、
+键位绑定、自启动安装。
+
+第 13 节（自启动）依赖 CAD 宿主，在 `UiPreview.exe selftest` 下会打印 `skip：非 CAD 进程`；
+要在 CAD 里看真实值，命令行执行 `FDCLTEST` 或 `(fdcl:selftest)`。
+
+其他诊断命令：
+
+```
+UiPreview.exe odcldump <目录|文件> [trace]   # 每个文件的表单/控件/颜色/图片表
+UiPreview.exe events <目录>                  # 统计 odcl 里真实配置的事件
+UiPreview.exe projectio <file.odcl>          # 解包→重封→再解析 + base64 往返
+UiPreview.exe iconshot <ico|png> <out.png>   # 真实窗口截图，看标题栏图标
+```
+
+---
+
+## 11. 自启动注册（NETLOAD 自安装）
+
+`NETLOAD` 成功后由 `FdclInstaller` 自动完成，无需手点 `APPLOAD` 启动组。
+
+**注册表项**（`<ProductRoot>` = `HostApplicationServices.Current.UserRegistryProductRootKey`，
+本机实测为 `HKCU\Software\Autodesk\AutoCAD\R24.3\ACAD-7101:804`）：
+
+```
+<ProductRoot>\Applications\FreePress.Fdcl
+    DESCRIPTION  REG_SZ    "FreePress FDCL - ODCL/DCL 兼容层"
+    LOADER       REG_SZ    D:\FreePress\FreePressIde.Fdcl.dll
+    MANAGED      REG_DWORD 1
+    LOADCTRLS    REG_DWORD 14          ; 2=随CAD启动 4=开图 8=命令按需
+    AddedPaths   REG_SZ    D:\FreePress ; 卸载时的删除凭据，只记本插件新增的目录
+```
+
+**同步维护的两处路径**
+
+- 支持文件搜索路径：`Application.AcadApplication → Preferences → Files → SupportPath`
+  （COM 后期绑定，`Files` 是 `System.__ComObject`，必须 `InvokeMember` 读属性）
+- `TRUSTEDPATHS` 系统变量：CAD 2021+ 不写这条，启动组加载会被信任策略拦掉
+
+**命令**
+
+| 命令 | 说明 |
+| --- | --- |
+| `FDCLINSTALL` | 重装 / 修复，逐项输出 |
+| `FDCLUNINSTALL` / `FDCLUNINST` / `FREEPRESSFDCLUNINSTALL` | 删注册表项、按 `AddedPaths` 移除路径、删垫片 |
+| `FDCLINFO` | 含"自启动"段：注册表四项 + 两条路径是否就绪 |
+
+**时序坑**：`NETLOAD` 阶段 `Preferences` 与 `TRUSTEDPATHS` 常不可用，`Initialize()` 里只尽力写，
+失败的项挂 `Application.Idle` 首次回调补一次（`_pendingPaths`）。
+
+
+

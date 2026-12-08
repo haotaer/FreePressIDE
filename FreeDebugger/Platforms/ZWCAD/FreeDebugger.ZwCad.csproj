@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    中望 ZWCAD 版 FreeLispDebugger
+    ==================================================================
+    与 AutoCAD 版共用 ..\..\src 下同一份源码，平台命名空间换成 ZwSoft.ZwCAD.*
+    （见 src\AutoCAD\PlatformUsings.cs），由 CAD_ZWCAD 宏切换。
+    产物名保持 FreeDebugger.dll，CAD 侧 NETLOAD / 加载器不用改路径。
+
+    产物：..\..\bin\<配置>\ZWCAD\FreeDebugger.dll
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreeDebugger</AssemblyName>
+    <RootNamespace>FreePress.Debugger</RootNamespace>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+    <DefineConstants>$(DefineConstants);CAD_ZWCAD</DefineConstants>
+
+    <PackagesRoot Condition="'$(PackagesRoot)' == ''">D:\FreePressProjects\packages</PackagesRoot>
+    <ZwCadRoot Condition="'$(ZwCadRoot)' == ''">C:\Program Files\ZWSOFT\ZWCAD Mechanical 2026 Chs</ZwCadRoot>
+    <ZwApiDir Condition="Exists('$(ZwCadRoot)\ZwManaged.dll')">$(ZwCadRoot)</ZwApiDir>
+    <ZwApiDir Condition="'$(ZwApiDir)' == ''">$(PackagesRoot)\zwcad.netapi.20.20.0\lib\net46</ZwApiDir>
+
+    <OutputPath>D:\FreePressIDE\zwcad\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\**\*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\src\Core\Data\AutoLispFunctions.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.AutoLispFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\src\UI\Wpf\Resources\FreePress.ico">
+      <LogicalName>FreePress.Debugger.FreePress.ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="ZwManaged">
+      <HintPath>$(ZwApiDir)\ZwManaged.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="ZwDatabaseMgd">
+      <HintPath>$(ZwApiDir)\ZwDatabaseMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
+  </ItemGroup>
+
+</Project>

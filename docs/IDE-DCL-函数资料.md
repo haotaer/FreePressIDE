@@ -1,0 +1,70 @@
+# IDE 的 DCL 函数资料（补全 / 调用提示 / 参数检查）
+
+编辑器里所有 `dcl-*` 函数的补全、调用提示和参数个数检查，来自一份随 DLL 内嵌的资料表
+`src\Core\Data\OpenDclFunctions.tsv`。
+
+## 这份资料里有什么、没有什么
+
+**有什么**：函数名、完整签名、返回类型、参数名、最少/最多参数个数。
+这些都是接口事实——要让一段现成的 LISP 代码在兼容层上跑起来，就必须知道函数叫什么、收几个参数。
+
+**没有什么**：任何第三方帮助文档的正文、译文、示例段落。
+说明列（`description` / `descriptionZh`）由 `tools\opendcl-doc\sanitize-opendcl-tsv.ps1`
+按函数名的「族 + 动作」自动拼出，例如 `dcl-Animation-Close` → `动画 · 关闭（参数 ≥1）`。
+这类自动生成的短句只是把我们自己的词表套到标识符上，不含他人文字。
+
+> 早期版本曾经把在线帮助的英文原文整段抓进 `description` 列随 DLL 分发，属于复制他人文字作品，
+> 已在 2026-12-08 全量清除；生成脚本也已改造，重新抓取时会自动丢弃正文、只留接口事实。
+
+## 收录范围
+
+| 项目 | 数量 |
+|---|---|
+| 函数名（连字符写法，如 `dcl-Form-Show`） | 877 |
+| 资料条目（连字符 + 下划线两种写法各一条） | 1754 |
+| 其中有真实签名（非「对象 + 任意参数」兜底）的 | 741 |
+
+下划线写法（`dcl_Form_Show`）是兼容层接受的别名，补全和检查对它一样生效。
+函数名清单另有 `tools\opendcl-functions.tsv`（530 个），用于补齐资料页未单列的函数。
+
+每个函数记录 12 列：函数名、签名、返回类型、分类（`DCL · 表格` 这种）、最少/最多参数个数、
+英文说明、参数列表、中文说明、中文参数说明、示例、中文返回说明。
+属性函数的签名取自 `getprop` / `setprop` 两个入口，签名里已含对象参数。
+
+## 编辑器里的表现
+
+1. 输入 `dcl-` 或 `dcl_` 立刻列出候选，描述行前面带完整签名，例如
+   `(dcl-Form-Show <control> [PositionX] [PositionY])   表单 · 显示（参数 1~3）`
+2. 光标停在函数名上或输入左括号后，显示调用提示：签名、返回类型、各参数含义
+3. 参数给多了或给少了，报 **LSP101**：`dcl-Control-SetText 最多接受 2 个参数，当前有 4 个`
+4. 函数名拼错，报 **LSP104** 并给候选：`未知的 DCL 函数：dcl-Form-Shw —— 是否想写：dcl-Form-Show？`
+   （按编辑距离 ≤3 匹配，只对 `dcl-*` 前缀生效，不会干扰普通 AutoLISP 函数）
+5. 参数本身是列表的函数（如 `dcl-Grid-DrawArc` 这类 `List of Lists` 签名），不校验个数，
+   避免误报
+
+检查逻辑在 `src\Core\LispAnalyzer.cs`，资料加载与候选建议在 `src\Core\LispFunctionDatabase.cs`。
+`LispSyntaxChecker`（纯语法层）不含 DCL 逻辑，避免与语义层重复报错。
+
+## 重新生成资料
+
+```powershell
+cd D:\FreePressProjects\C#.netFreePressIDE\tools\opendcl-doc
+pwsh .\sanitize-opendcl-tsv.ps1           # 只清洗现有表（离线、幂等）
+pwsh .\build-opendcl-tsv.ps1 -Offline     # 用本地页面缓存重建签名，再自动清洗
+```
+
+- 页面缓存默认在 `%TEMP%\odcl_help\pages`，用 `-CacheDir` 可改；已下载的页面会跳过
+- `build-opendcl-tsv.ps1` 写完盘会立刻调用清洗脚本，即使抓到正文也不会留在产物里
+- 输出默认覆盖 `src\Core\Data\OpenDclFunctions.tsv`，用 `-Out` 可改
+- 生成后必须重新编译：`dotnet build FreePressIDE.csproj -c Release`
+- 部署：`.\BuildAndCopy.ps1 -Mode 2 -NoPause`（会重建 `D:\FreePressIDE`）
+
+## 回归验证
+
+```powershell
+cd D:\FreePressProjects\C#.netFreePressIDE\tools\odcl-ide-check
+dotnet run -c Release
+```
+
+输出函数库总数、DCL 条目数、几个代表函数的签名、补全命中数、LSP104/LSP101 触发情况，
+末行 `RESULT: PASS` 即全部正常。改了 TSV 或检查逻辑后跑一遍再发布。

@@ -1,0 +1,61 @@
+# 构建产物
+bin/
+obj/
+out/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+
+# 运行/回归日志与截图
+*.log
+*_shot.png
+autoshot.png
+ide_*.json
+smoke*.log
+
+# 本机临时分析与修复脚本（不进版本库）
+analyze*.ps1
+analyze*.py
+check_packages.ps1
+deep_analyze.py
+trace_*.py
+fix_*.py
+check_lines.py
+find_dupes.py
+file_analysis.txt
+errors*.txt
+build_out.txt
+build_result.txt
+剪贴板文本*.txt
+
+# NuGet 本地缓存包：只保留构建真正需要的 dll / exe
+packages/**/*.nupkg
+packages/**/*.zip
+
+# 编辑器/系统杂项
+.vs/
+.idea/
+Thumbs.db
+desktop.ini
+
+# 第三方参考源码不入库、不随包分发
+tools/opendcl-src/
+_ref/
+
+# 检查工具的调试输出（.err / 临时抓取 txt）
+tools/**/*.err
+tools/ide-selftest/*.txt
+tools/odcl-ide-check/*.txt
+tools/cpp-ide-check/*.txt
+
+# CAD 插件的历史产物目录（编译时会重新生成，不入库）
+cad/gstarcad/
+cad/zwcad/
+cad/acad/*.dll
+
+# 检查工具的调试输出
+*.err
+*.tmp
+smoke*.log

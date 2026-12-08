@@ -1,0 +1,88 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      AutoCAD 2025 起托管程序集是 .NET 8，2024 及更早是 .NET Framework 4.8，
+      所以这里双目标：同一个工程产出两份 FreePressIde.Fdcl.dll，按 CAD 版本各取一份。
+    -->
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <OutputType>Library</OutputType>
+    <UseWPF>true</UseWPF>
+    <!-- FolderPicker 用 System.Windows.Forms.FolderBrowserDialog；WPF+WinForms 可同工程共存 -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreePressIde.Fdcl</AssemblyName>
+    <RootNamespace>FreePressIde.Fdcl</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+
+    <!--
+      输出目录：本机装了 IDE 发布目录（D:\FreePressIDE）就直接落进去，替换调试方便；
+      没装（例如 GitHub Actions 的干净机器）就退回工程自己的 bin\，在线编译不会因盘符不存在而失败。
+      要指定别的目录时传 -p:FdclOutDir=... 覆盖。
+    -->
+    <FdclOutDir Condition="$(FdclOutDir) == '' AND Exists('D:\FreePressIDE')">D:\FreePressIDE</FdclOutDir>
+    <FdclOutDir Condition="$(FdclOutDir) == ''">$(MSBuildThisFileDirectory)bin\$(Configuration)</FdclOutDir>
+    <OutputPath Condition="$(TargetFramework) == 'net48'">$(FdclOutDir)\</OutputPath>
+    <OutputPath Condition="$(TargetFramework) == 'net8.0-windows'">$(FdclOutDir)\net8\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!--
+      Platforms\ 下是中望/浩辰两份独立工程（共用本目录 src 源码）。
+      它们各自的 obj/ 里会生成 AssemblyInfo.cs 等文件，必须排除，
+      否则本工程的默认通配会把它们当源码编进来 → CS0579 特性重复。
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Platforms\**\*</DefaultItemExcludes>
+
+    <!-- net48 目标：AutoCAD 2024（2016~2024 通用，换 ObjectARX 2015 也可以） -->
+    <!-- 换机后盘符会变：先按实际安装位置探测，都找不到才落到默认值 -->
+    <CadRoot Condition="'$(CadRoot)' == '' AND Exists('D:\Program Files\Autodesk\AutoCAD 2025\acmgd.dll')">D:\Program Files\Autodesk\AutoCAD 2025</CadRoot>
+    <CadRoot Condition="'$(CadRoot)' == '' AND Exists('C:\Program Files\Autodesk\AutoCAD 2025\acmgd.dll')">C:\Program Files\Autodesk\AutoCAD 2025</CadRoot>
+    <CadRoot Condition="'$(CadRoot)' == ''">D:\Program Files\Autodesk\AutoCAD 2025</CadRoot>
+
+    <CadRootNet48 Condition="'$(CadRootNet48)' == '' AND Exists('D:\Program Files\Autodesk\AutoCAD 2024\acmgd.dll')">D:\Program Files\Autodesk\AutoCAD 2024</CadRootNet48>
+    <CadRootNet48 Condition="'$(CadRootNet48)' == '' AND Exists('C:\Program Files\Autodesk\AutoCAD 2024\acmgd.dll')">C:\Program Files\Autodesk\AutoCAD 2024</CadRootNet48>
+    <CadRootNet48 Condition="'$(CadRootNet48)' == ''">D:\Program Files\Autodesk\AutoCAD 2024</CadRootNet48>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="src\AutoCAD\Fdcl.bootstrap.lsp">
+      <LogicalName>FreePressIde.Fdcl.Fdcl.bootstrap.lsp</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- AutoCAD 2025 / .NET 8 -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <Reference Include="AcMgd">
+      <HintPath>$(CadRoot)\acmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcDbMgd">
+      <HintPath>$(CadRoot)\acdbmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcCoreMgd">
+      <HintPath>$(CadRoot)\accoremgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- AutoCAD 2024 及更早 / .NET Framework 4.8 -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="AcMgd">
+      <HintPath>$(CadRootNet48)\acmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcDbMgd">
+      <HintPath>$(CadRootNet48)\acdbmgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcCoreMgd">
+      <HintPath>$(CadRootNet48)\accoremgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

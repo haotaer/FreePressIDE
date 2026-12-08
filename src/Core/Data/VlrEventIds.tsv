@@ -1,0 +1,122 @@
+name	description
+:vlr-abortattach	
+:vlr-abortdeepclone	
+:vlr-abortdxfin	
+:vlr-abortdxfout	
+:vlr-abortinsert	
+:vlr-abortrestore	
+:vlr-abortwblock	
+:vlr-acdb-reactor	
+:vlr-beginattach	
+:vlr-beginclose	
+:vlr-begindeepclone	
+:vlr-begindeepclonexlation	
+:vlr-begindoubleclick	双击开始
+:vlr-begindwgopen	
+:vlr-begindxfin	
+:vlr-begindxfout	
+:vlr-begininsert	
+:vlr-begininsertm	
+:vlr-beginrestore	
+:vlr-beginrightclick	
+:vlr-beginsave	开始保存图形
+:vlr-beginwblock	
+:vlr-beginwblockid	
+:vlr-beginwblockobjects	
+:vlr-beginwblockpt	
+:vlr-cancelled	
+:vlr-comandeered	
+:vlr-command-reactor	
+:vlr-commandcancelled	命令取消
+:vlr-commandended	命令结束
+:vlr-commandfailed	命令失败
+:vlr-commandwillstart	命令开始前
+:vlr-copied	
+:vlr-databaseconstructed	
+:vlr-databasetobedestroyed	
+:vlr-deepclone-reactor	
+:vlr-docframemovedorresized	
+:vlr-docmanager-reactor	
+:vlr-documentbecamecurrent	
+:vlr-documentcreated	
+:vlr-documentlockmodechanged	
+:vlr-documentlockmodechangevetoed	
+:vlr-documentlockmodewillchange	
+:vlr-documenttobeactivated	
+:vlr-documenttobedeactivated	
+:vlr-documenttobedestroyed	
+:vlr-dwg-reactor	
+:vlr-dwgfileopened	
+:vlr-dxf-reactor	
+:vlr-dxfincomplete	
+:vlr-dxfoutcomplete	
+:vlr-editor-reactor	
+:vlr-endattach	
+:vlr-enddeepclone	
+:vlr-enddwgopen	
+:vlr-endinsert	
+:vlr-endrestore	
+:vlr-endwblock	
+:vlr-erased	对象被删除
+:vlr-goodbye	
+:vlr-insert-reactor	
+:vlr-layoutswitched	
+:vlr-linker-reactor	
+:vlr-lisp-reactor	
+:vlr-lispcancelled	
+:vlr-lispended	LISP 求值结束
+:vlr-lispwillstart	
+:vlr-mainframemovedorresized	
+:vlr-miscellaneous-reactor	
+:vlr-modified	对象被修改
+:vlr-modifiedxdata	
+:vlr-modifyundone	
+:vlr-mouse-reactor	
+:vlr-object-reactor	
+:vlr-objectappended	
+:vlr-objectclosed	对象关闭
+:vlr-objecterased	
+:vlr-objectmodified	
+:vlr-objectopenedformodify	
+:vlr-objectreappended	
+:vlr-objectunappended	
+:vlr-objectunerased	
+:vlr-openedformodify	对象被打开编辑
+:vlr-otherattach	
+:vlr-otherinsert	
+:vlr-otherwblock	
+:vlr-pickfirstmodified	
+:vlr-reappended	
+:vlr-redirected	
+:vlr-rxapploaded	
+:vlr-rxappunloaded	
+:vlr-savecomplete	保存完成
+:vlr-subobjmodified	
+:vlr-sysvar-reactor	
+:vlr-sysvarchanged	
+:vlr-sysvarwillchange	
+:vlr-toolbar-reactor	
+:vlr-toolbarbitmapsizechanged	
+:vlr-toolbarbitmapsizewillchange	
+:vlr-unappended	
+:vlr-undo-reactor	
+:vlr-undosubcommandauto	
+:vlr-undosubcommandback	
+:vlr-undosubcommandbegin	
+:vlr-undosubcommandcontrol	
+:vlr-undosubcommandend	
+:vlr-undosubcommandmark	
+:vlr-undosubcommandnumber	
+:vlr-unerased	
+:vlr-unknowncommand	
+:vlr-wblock-reactor	
+:vlr-wblocknotice	
+:vlr-window-reactor	
+:vlr-xref-reactor	
+:vlr-xrefsubcommandattachitem	
+:vlr-xrefsubcommandbinditem	
+:vlr-xrefsubcommanddetachitem	
+:vlr-xrefsubcommandoverlayitem	
+:vlr-xrefsubcommandpathitem	
+:vlr-xrefsubcommandreloaditem	
+:vlr-xrefsubcommandunloaditem	

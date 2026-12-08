@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>CompatHarness</AssemblyName>
+    <RootNamespace>CompatHarness</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="acdbmgd"><HintPath>C:\Program Files\Autodesk\AutoCAD 2024\acdbmgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="acmgd"><HintPath>C:\Program Files\Autodesk\AutoCAD 2024\acmgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="accoremgd"><HintPath>C:\Program Files\Autodesk\AutoCAD 2024\accoremgd.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="FreePressIde.Fdcl"><HintPath>D:\FreePressProjects\C#.netFreePressIDE\FreeFdclRuntime\bin\Release\net48\FreePressIde.Fdcl.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

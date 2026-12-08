@@ -1,0 +1,410 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+// AcApp（Application）由 PlatformUsings.cs 统一映射。
+
+namespace FreePressIde.Fdcl.AutoCAD
+{
+    /// <summary>
+    /// Fdcl 兼容层会话：管理已加载项目、已显示表单，并把控件事件派发回 AutoLISP。
+    /// </summary>
+    internal static class FdclSession
+    {
+        private static readonly Dictionary<string, FdclProjectInfo> Projects =
+            new Dictionary<string, FdclProjectInfo>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly List<FdclFormHost> Forms = new List<FdclFormHost>();
+
+        private static readonly object Gate = new object();
+
+        public static FdclFormHost LastForm { get; private set; }
+
+        public static IEnumerable<FdclProjectInfo> LoadedProjects
+        {
+            get { return Projects.Values; }
+        }
+
+        public static IList<FdclFormHost> OpenForms
+        {
+            get { return Forms.AsReadOnly(); }
+        }
+
+        // ---------------- 项目 ----------------
+
+        public static FdclProjectInfo LoadProject(string path, string key, bool reload, out string error)
+        {
+            error = null;
+            FdclProjectInfo info = FdclProjectLoader.Load(path, key, out error);
+            if (info == null) return null;
+
+            lock (Gate)
+            {
+                FdclProjectInfo existing = null;
+                if (!reload && Projects.TryGetValue(info.Key, out existing))
+                    return existing;
+
+                if (existing != null) UnloadProject(info.Key);
+                Projects[info.Key] = info;
+            }
+
+            if (info.Warnings.Count > 0)
+            {
+                foreach (string warning in info.Warnings)
+                    Lisp.Write("[Fdcl] " + warning);
+            }
+
+            Lisp.Write(string.Format("[Fdcl] 项目 {0} 已加载：{1} 个对话框，格式 {2}",
+                info.Key, info.Doc.Dialogs.Count, info.Format ?? "未知"));
+            return info;
+        }
+
+        /// <summary>把内存里加载好的项目登记进会话（dcl-Project-Import 用）。同名项目会先卸载。</summary>
+        public static FdclProjectInfo RegisterProject(FdclProjectInfo info)
+        {
+            if (info == null || string.IsNullOrEmpty(info.Key)) return null;
+            lock (Gate)
+            {
+                FdclProjectInfo existing;
+                if (Projects.TryGetValue(info.Key, out existing) && existing != null)
+                    UnloadProject(info.Key);
+                Projects[info.Key] = info;
+            }
+            if (info.Warnings.Count > 0)
+            {
+                foreach (string warning in info.Warnings) Lisp.Write("[Fdcl] " + warning);
+            }
+            Lisp.Write(string.Format("[Fdcl] 项目 {0} 已导入：{1} 个对话框，格式 {2}",
+                info.Key, info.Doc == null ? 0 : info.Doc.Dialogs.Count, info.Format ?? "未知"));
+            return info;
+        }
+
+        public static bool UnloadProject(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+
+            lock (Gate)
+            {
+                // 先关掉属于该项目的表单
+                for (int i = Forms.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(Forms[i].ProjectKey, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Forms[i].Close("unload");
+                        Forms.RemoveAt(i);
+                    }
+                }
+                return Projects.Remove(key);
+            }
+        }
+
+        public static FdclProjectInfo FindProject(string keyOrPath)
+        {
+            if (string.IsNullOrEmpty(keyOrPath)) return null;
+
+            lock (Gate)
+            {
+                FdclProjectInfo info;
+                if (Projects.TryGetValue(keyOrPath, out info)) return info;
+
+                string name = Path.GetFileNameWithoutExtension(keyOrPath);
+                if (!string.IsNullOrEmpty(name) && Projects.TryGetValue(name, out info)) return info;
+
+                // 按路径匹配
+                foreach (FdclProjectInfo project in Projects.Values)
+                {
+                    if (string.Equals(project.LoadedPath, keyOrPath, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(project.RequestedPath, keyOrPath, StringComparison.OrdinalIgnoreCase))
+                        return project;
+                }
+                return null;
+            }
+        }
+
+        // ---------------- 表单 ----------------
+
+        public static FdclFormHost ShowForm(string formPath, out string error)
+        {
+            error = null;
+
+            string projectKey, formName;
+            if (!SplitFormPath(formPath, out projectKey, out formName))
+            {
+                error = "对话框标识无效：" + (formPath ?? "nil");
+                return null;
+            }
+
+            FdclProjectInfo project = null;
+            FdclControl dialog = null;
+
+            if (!string.IsNullOrEmpty(projectKey))
+                project = FindProject(projectKey);
+
+            if (project != null)
+            {
+                dialog = FindDialog(project, formName);
+                if (dialog == null)
+                {
+                    error = "项目 " + project.Key + " 里没有对话框：" + formName;
+                    return null;
+                }
+            }
+            else
+            {
+                // 只给了对话框名：在所有已加载项目里找
+                foreach (FdclProjectInfo candidate in Projects.Values)
+                {
+                    FdclControl found = FindDialog(candidate, formName);
+                    if (found != null)
+                    {
+                        project = candidate;
+                        dialog = found;
+                        break;
+                    }
+                }
+            }
+
+            if (project == null || dialog == null)
+            {
+                error = "找不到对话框：" + (formPath ?? "nil")
+                        + "（已加载项目：" + DescribeProjectKeys() + "）";
+                return null;
+            }
+
+            // 同一张表单已经显示 → 激活它
+            FdclFormHost opened = FindForm(project.Key + "/" + dialog.Name);
+            if (opened != null && opened.IsAlive)
+            {
+                try { opened.Window.Activate(); }
+                catch { }
+                LastForm = opened;
+                return opened;
+            }
+
+            FdclFormHost host = FdclFormHost.Show(project, dialog, out error);
+            if (host == null) return null;
+
+            lock (Gate) { Forms.Add(host); }
+            LastForm = host;
+
+            // 触发 #OnInitialize（垫片里以排队命令方式执行，不阻塞当前 LISP）
+            host.RaiseInitialize();
+            return host;
+        }
+
+        private static FdclControl FindDialog(FdclProjectInfo project, string formName)
+        {
+            if (project == null) return null;
+            if (string.IsNullOrEmpty(formName))
+                return project.Doc.Dialogs.Count > 0 ? project.Doc.Dialogs[0] : null;
+
+            foreach (FdclControl dialog in project.Doc.Dialogs)
+            {
+                if (string.Equals(dialog.Name, formName, StringComparison.OrdinalIgnoreCase))
+                    return dialog;
+            }
+            return null;
+        }
+
+        public static FdclFormHost FindForm(string formPath)
+        {
+            if (string.IsNullOrEmpty(formPath)) return LastForm;
+
+            string projectKey, formName;
+            if (!SplitFormPath(formPath, out projectKey, out formName)) return LastForm;
+
+            lock (Gate)
+            {
+                for (int i = 0; i < Forms.Count; i++)
+                {
+                    FdclFormHost host = Forms[i];
+                    if (!host.IsAlive) continue;
+                    if (!string.IsNullOrEmpty(projectKey))
+                    {
+                        if (string.Equals(host.ProjectKey, projectKey, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(host.FormName, formName, StringComparison.OrdinalIgnoreCase))
+                            return host;
+                    }
+                    else if (string.Equals(host.FormName, formName, StringComparison.OrdinalIgnoreCase))
+                        return host;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>把 "Proj/Form/Tile" 拆成表单与控件 key。</summary>
+        public static FdclFormHost FindFormAndTile(string tilePath, out string tileKey)
+        {
+            tileKey = null;
+            if (string.IsNullOrEmpty(tilePath)) return LastForm;
+
+            string[] parts = tilePath.Split('/');
+            for (int take = parts.Length - 1; take >= 1; take--)
+            {
+                var formBuilder = new StringBuilder();
+                for (int i = 0; i < take; i++)
+                {
+                    if (i > 0) formBuilder.Append('/');
+                    formBuilder.Append(parts[i]);
+                }
+                FdclFormHost host = FindForm(formBuilder.ToString());
+                if (host == null || !host.IsAlive) continue;
+
+                var tileBuilder = new StringBuilder();
+                for (int i = take; i < parts.Length; i++)
+                {
+                    if (i > take) tileBuilder.Append('/');
+                    tileBuilder.Append(parts[i]);
+                }
+                string candidate = tileBuilder.ToString();
+                if (host.Tiles.ContainsKey(candidate))
+                {
+                    tileKey = candidate;
+                    return host;
+                }
+            }
+
+            // 只给控件 key：先查当前表单
+            if (LastForm != null && LastForm.Tiles.ContainsKey(tilePath))
+            {
+                tileKey = tilePath;
+                return LastForm;
+            }
+            lock (Gate)
+            {
+                for (int i = Forms.Count - 1; i >= 0; i--)
+                {
+                    if (Forms[i].Tiles.ContainsKey(tilePath))
+                    {
+                        tileKey = tilePath;
+                        return Forms[i];
+                    }
+                }
+            }
+            return null;
+        }
+
+        public static void RemoveForm(FdclFormHost host)
+        {
+            lock (Gate) { Forms.Remove(host); }
+            if (LastForm == host)
+            {
+                LastForm = null;
+                for (int i = Forms.Count - 1; i >= 0; i--)
+                {
+                    if (Forms[i].IsAlive) { LastForm = Forms[i]; break; }
+                }
+            }
+        }
+
+        public static void CloseAll()
+        {
+            lock (Gate)
+            {
+                for (int i = Forms.Count - 1; i >= 0; i--)
+                {
+                    try { Forms[i].Close("shutdown"); } catch { }
+                }
+                Forms.Clear();
+            }
+            LastForm = null;
+        }
+
+        // ---------------- 事件派发 ----------------
+
+        public static void DispatchEvent(string handler, string formPath, string closeReason)
+        {
+            if (string.IsNullOrEmpty(handler)) return;
+            Document doc;
+            try
+            {
+                doc = AcApp.DocumentManager.MdiActiveDocument;
+            }
+            catch (Exception ex)
+            {
+                // 没有文档集合（CAD 启动早期 / 非 CAD 宿主）时不能把异常抛回 UI 线程
+                Log("派发事件跳过（无文档上下文）" + handler + "：" + ex.Message);
+                return;
+            }
+            if (doc == null) return;
+
+            string command;
+            if (string.IsNullOrEmpty(closeReason))
+                command = "(fdcl:_ev \"" + Escape(handler) + "\") ";
+            else
+                command = "(fdcl:_evbtn \"" + Escape(handler) + "\" \"" + Escape(formPath) + "\") ";
+
+            try
+            {
+                doc.SendStringToExecute(command + "\n", true, false, false);
+            }
+            catch (Exception ex)
+            {
+                Log("派发事件失败 " + handler + "：" + ex.Message);
+            }
+        }
+
+        private static string Escape(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            return text.Replace("\\", "/").Replace("\"", "");
+        }
+
+        // ---------------- 路径拆分 ----------------
+
+        public static bool SplitFormPath(string path, out string projectKey, out string formName)
+        {
+            projectKey = null;
+            formName = null;
+            if (string.IsNullOrEmpty(path)) return false;
+
+            string text = path.Trim();
+            int slash = text.IndexOf('/');
+            if (slash < 0)
+            {
+                formName = text;
+                return true;
+            }
+
+            projectKey = text.Substring(0, slash);
+            formName = text.Substring(slash + 1);
+            return true;
+        }
+
+        private static string DescribeProjectKeys()
+        {
+            if (Projects.Count == 0) return "无";
+            var builder = new StringBuilder();
+            foreach (string key in Projects.Keys)
+            {
+                if (builder.Length > 0) builder.Append("、");
+                builder.Append(key);
+            }
+            return builder.ToString();
+        }
+
+        // ---------------- 日志 ----------------
+
+        public static string LogPath
+        {
+            get
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreePress");
+                try { Directory.CreateDirectory(dir); } catch { }
+                return Path.Combine(dir, "Fdcl.log");
+            }
+        }
+
+        public static void Log(string message)
+        {
+            try
+            {
+                File.AppendAllText(LogPath,
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine,
+                    Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+}

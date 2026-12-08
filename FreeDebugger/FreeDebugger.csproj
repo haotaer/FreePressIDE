@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>FreeDebugger</AssemblyName>
+    <RootNamespace>FreePress.Debugger</RootNamespace>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>x64</PlatformTarget>
+    <ObjectArxRoot Condition="'$(ObjectArxRoot)' == ''">D:\ObjectARX\ObjectARX 2015</ObjectArxRoot>
+
+    <!--
+      直接产出到 IDE 发布目录根：AutoCAD 侧 NETLOAD 的就是 <IDE目录>\FreeLispDebugger.dll，
+      不再编译到 bin 再拷贝一次。
+    -->
+    <OutputPath>D:\FreePressIDE\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!--
+      Platforms\ 下是中望/浩辰两份独立工程（共用本目录 src 源码）。
+      它们各自的 obj\ 会生成 AssemblyInfo.cs，必须从本工程的默认通配里排除，
+      否则会 CS0579「特性重复」。
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Platforms\**\*</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- SDK 自动包含 src 下全部代码文件；bin/obj 由 SDK 默认排除 -->
+
+  <ItemGroup>
+    <EmbeddedResource Include="src\Core\Data\AutoLispFunctions.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.AutoLispFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="src\UI\Wpf\Resources\FreePress.ico">
+      <LogicalName>FreePress.Debugger.FreePress.ico</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="AcMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcDbMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcDbMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="AcCoreMgd">
+      <HintPath>$(ObjectArxRoot)\inc\AcCoreMgd.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      只编译引用，不把包里的 net46 版 System.Data.SQLite.dll 复制到输出目录：
+      IDE 根目录已经有同一版本（1.0.118）的 netstandard 版，net4.8 也能用它，
+      覆盖会让 IDE 自己加载失败。native 的 SQLite.Interop.dll 单独放到 x64\。
+    -->
+    <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- net4.8 运行时需要的 native 库：CAD 进程按 <dll目录>\x64\ 找 -->
+  <ItemGroup Condition="Exists('..\cad\acad\x64\SQLite.Interop.dll')">
+    <None Include="..\cad\acad\x64\SQLite.Interop.dll">
+      <Link>x64\SQLite.Interop.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

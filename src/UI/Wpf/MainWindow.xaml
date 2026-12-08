@@ -1,0 +1,541 @@
+    <Window x:Class="FreePressIde.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FreePress IDE — AutoLISP / C#.NET 工程编辑器与调试器"
+        Height="880" Width="1360"
+        Background="{DynamicResource IdeBackgroundBrush}"
+        Foreground="{DynamicResource IdeForegroundBrush}"
+        UseLayoutRounding="True"
+        WindowStartupLocation="CenterScreen">
+    <!-- 主题色板不再在这里定义：
+         以前这里有 7 个浅色默认值（#FFFFFF / #F5F5F5…），窗口资源优先级高于应用资源，
+         于是"还没切主题的那一瞬间"整屏就是白的 —— 用户看到的就是"刚进入时一片空白白色"。
+         现在所有颜色都来自 Themes/IdePalette.cs 的单实例画刷（应用级），
+         窗口一出生就是正确颜色，切主题也不需要重建资源。 -->
+    <DockPanel>
+        <Menu x:Name="mainMenu" DockPanel.Dock="Top" Style="{x:Null}"
+              Background="{DynamicResource IdeSectionBrush}"
+              Foreground="{DynamicResource IdeForegroundBrush}"
+              Padding="2,0">
+            <MenuItem Header="文件(_F)">
+                <MenuItem Header="新建文件..." x:Name="miNewFile" InputGestureText="Ctrl+N"/>
+                <MenuItem Header="打开文件..." x:Name="miOpenFile" InputGestureText="Ctrl+O"/>
+                <MenuItem Header="打开最近" x:Name="miRecent"/>
+                <Separator/>
+                <MenuItem Header="保存" x:Name="miSave" InputGestureText="Ctrl+S"/>
+                <MenuItem Header="保存全部" x:Name="miSaveAll" InputGestureText="Ctrl+Shift+S"/>
+                <MenuItem Header="另存为..." x:Name="miSaveAs"/>
+                <Separator/>
+                <!-- 标签页的关闭/切换不再放菜单里：选项卡本身的 ✕、中键、右键菜单和
+                     Ctrl+W / Ctrl+F4 / Ctrl+Tab / Ctrl+PageUp·Down 已经覆盖同一批操作，
+                     菜单里再列一遍只是重复入口。快捷键仍在窗口 PreviewKeyDown 里实现。 -->
+                <MenuItem Header="退出" x:Name="miExit"/>
+            </MenuItem>
+            <MenuItem Header="编辑(_E)">
+                <MenuItem Header="撤销" x:Name="miUndo" InputGestureText="Ctrl+Z"/>
+                <MenuItem Header="重做" x:Name="miRedo" InputGestureText="Ctrl+Y"/>
+                <Separator/>
+                <MenuItem Header="查找 / 替换" x:Name="miFind" InputGestureText="Ctrl+F"/>
+                <MenuItem Header="转到定义" x:Name="miGoToDef" InputGestureText="F12"/>
+                <MenuItem Header="查找引用" x:Name="miFindRefs" InputGestureText="Shift+F12"/>
+                <MenuItem Header="重命名符号..." x:Name="miRename" InputGestureText="F2"/>
+                <MenuItem Header="转到行..." x:Name="miGoToLine" InputGestureText="Ctrl+G"/>
+                <Separator/>
+                <MenuItem Header="格式化文档（窄风格）" x:Name="miFormat" InputGestureText="Shift+Alt+F"/>
+                <MenuItem Header="格式化文档（宽风格）" x:Name="miFormatWide"/>
+                <MenuItem Header="切换行注释" x:Name="miToggleComment" InputGestureText="Ctrl+/"/>
+                <Separator/>
+                <MenuItem Header="自动换行" x:Name="miWordWrap" IsCheckable="True" InputGestureText="Alt+Z"/>
+                <MenuItem Header="放大字号" x:Name="miZoomIn" InputGestureText="Ctrl+="/>
+                <MenuItem Header="缩小字号" x:Name="miZoomOut" InputGestureText="Ctrl+-"/>
+                <MenuItem Header="重置字号" x:Name="miZoomReset" InputGestureText="Ctrl+0"/>
+                <Separator/>
+                <MenuItem Header="上移当前行 / 选中行" x:Name="miMoveLineUp" InputGestureText="Alt+↑"/>
+                <MenuItem Header="下移当前行 / 选中行" x:Name="miMoveLineDown" InputGestureText="Alt+↓"/>
+                <MenuItem Header="向下复制当前行" x:Name="miDuplicateLine" InputGestureText="Shift+Alt+↓"/>
+                <MenuItem Header="删除当前行" x:Name="miDeleteLine" InputGestureText="Ctrl+Shift+K"/>
+                <MenuItem Header="选中当前行" x:Name="miSelectLine" InputGestureText="Ctrl+L"/>
+                <MenuItem Header="在下方插入一行" x:Name="miInsertLineBelow" InputGestureText="Ctrl+Shift+Enter"/>
+                <Separator/>
+                <MenuItem Header="切换书签" x:Name="miToggleBookmark" InputGestureText="Ctrl+F2"/>
+                <MenuItem Header="下一个书签" x:Name="miNextBookmark" InputGestureText="Shift+F2"/>
+                <MenuItem Header="上一个书签" x:Name="miPrevBookmark" InputGestureText="Ctrl+Shift+F2"/>
+                <Separator/>
+                <MenuItem Header="折叠全部" x:Name="miFoldAll" InputGestureText="Ctrl+Alt+["/>
+                <MenuItem Header="展开全部" x:Name="miUnfoldAll" InputGestureText="Ctrl+Alt+]"/>
+                <Separator/>
+                <MenuItem Header="插入代码区域 (#region)" x:Name="miInsertRegion"/>
+                <MenuItem Header="为函数生成文档注释" x:Name="miGenDoc"/>
+                <MenuItem Header="在线帮助（当前符号）" x:Name="miOnlineHelp"/>
+            </MenuItem>
+            <MenuItem Header="工程(_P)">
+                <MenuItem Header="打开解决方案/工程..." x:Name="miOpenProject"/>
+                <MenuItem Header="打开文件夹 (LISP/混合)..." x:Name="miOpenFolder"/>
+                <MenuItem Header="已打开的工程" x:Name="miOpenProjects"/>
+                <Separator/>
+                <MenuItem Header="新建 C# 工程..." x:Name="miNewProject"/>
+                <MenuItem Header="新建 LISP 工程..." x:Name="miNewLispProject"/>
+                <MenuItem Header="从 CAD / UG 模板新建工程..." x:Name="miNewFromTemplate"/>
+                <MenuItem Header="保存为 LISP 工程..." x:Name="miSaveLispProject"/>
+                <Separator/>
+                <MenuItem Header="工程属性" x:Name="miProjectProps"/>
+                <MenuItem Header="刷新工程树" x:Name="miRefreshProject"/>
+                <MenuItem Header="关闭工程" x:Name="miCloseProject"/>
+                <MenuItem Header="重建符号索引" x:Name="miReindex"/>
+                <Separator/>
+                <MenuItem Header="添加当前文件到工程" x:Name="miAddFileToProject"/>
+                <MenuItem Header="从工程移除当前文件" x:Name="miRemoveFileFromProject"/>
+                <Separator/>
+                <MenuItem Header="在工程中查找..." x:Name="miFindInProject" InputGestureText="Ctrl+Shift+F"/>
+                <MenuItem Header="在工程中替换..." x:Name="miReplaceInProject" InputGestureText="Ctrl+Shift+H"/>
+            </MenuItem>
+            <MenuItem Header="构建(_B)">
+                <MenuItem Header="构建 / 检查" x:Name="miBuild" InputGestureText="Ctrl+B / F7"/>
+                <MenuItem Header="编译为 VLX（AutoLISP）..." x:Name="miBuildVlx" InputGestureText="Ctrl+Shift+B"/>
+                <MenuItem Header="扫描编译型 LISP（.vlx / .fas）" x:Name="miScanCompiledLisp"/>
+                <MenuItem Header="按依赖排序 LISP 加载顺序" x:Name="miLispLoadOrder"/>
+                <MenuItem Header="运行" x:Name="miRun" InputGestureText="Ctrl+F5"/>
+                <MenuItem Header="在 CAD 中打开当前文件" x:Name="miOpenInCad"/>
+            </MenuItem>
+            <MenuItem Header="C++(_C)">
+                <MenuItem Header="新建 ObjectARX 工程（AutoCAD）..." x:Name="miCppNewArx"/>
+                <MenuItem Header="新建 NX Open 工程（UG）..." x:Name="miCppNewNx"/>
+                <MenuItem Header="打开 C++ 工程（.vcxproj）..." x:Name="miCppOpen"/>
+                <Separator/>
+                <MenuItem Header="编译当前 C++ 工程" x:Name="miCppBuild" InputGestureText="Ctrl+F7"/>
+                <MenuItem Header="部署产物到 CAD（含加载命令）" x:Name="miCppDeploy"/>
+                <MenuItem Header="用 VS 启动调试（宿主 = CAD）" x:Name="miCppDebug"/>
+                <MenuItem Header="附加到运行中的 CAD 进程" x:Name="miCppAttach"/>
+                <Separator/>
+                <MenuItem Header="开发环境自检（VS / SDK / CAD 版本）" x:Name="miCppEnv"/>
+                <MenuItem Header="API 索引状态" x:Name="miCppApiStatus"/>
+                <MenuItem Header="重建 API 索引" x:Name="miCppApiRebuild"/>
+                <MenuItem Header="当前文件 API 使用报告" x:Name="miCppApiReport"/>
+            </MenuItem>
+            <MenuItem Header="调试(_D)">
+                <MenuItem Header="开始调试 / 继续" x:Name="miStartDebug" InputGestureText="F5"/>
+                <MenuItem Header="步过" x:Name="miStepDebug" InputGestureText="F10"/>
+                <MenuItem Header="步入" x:Name="miStepIn" InputGestureText="F11"/>
+                <MenuItem Header="步出" x:Name="miStepOut" InputGestureText="Shift+F11"/>
+                <MenuItem Header="停止调试" x:Name="miStopDebug" InputGestureText="Shift+F5"/>
+                <Separator/>
+                <MenuItem Header="在 CAD 中调试运行（断点生效）" x:Name="miDebugInCad" InputGestureText="Ctrl+Shift+F5"/>
+                <MenuItem Header="运行期错误" x:Name="miRuntimeErrors"/>
+                <MenuItem Header="清除运行期错误" x:Name="miClearRuntimeErrors"/>
+                <Separator/>
+                <MenuItem Header="切换断点" x:Name="miToggleBreakpoint" InputGestureText="F9"/>
+                <MenuItem Header="编辑断点条件..." x:Name="miEditBreakpoint"/>
+                <MenuItem Header="出错时中断 (Break on Error)" x:Name="miBreakOnError" IsCheckable="True"/>
+                <MenuItem Header="附加到 AutoCAD（说明）..." x:Name="miAttach"/>
+                <Separator/>
+                <MenuItem Header="求值选中 / 当前行" x:Name="miEval" InputGestureText="Ctrl+Enter"/>
+                <MenuItem Header="添加监视..." x:Name="miAddWatch"/>
+                <MenuItem Header="清空监视" x:Name="miClearWatch"/>
+            </MenuItem>
+            <MenuItem Header="视图(_V)">
+                <MenuItem Header="命令面板" x:Name="miCommandPalette" InputGestureText="Ctrl+Shift+P"/>
+                <MenuItem Header="Zen 模式（专注编辑）" x:Name="miZenMode" InputGestureText="Ctrl+K Z"/>
+                <MenuItem Header="关闭底部面板" x:Name="miToggleBottomPanel" InputGestureText="Ctrl+J"/>
+                <MenuItem Header="快速打开文件" x:Name="miQuickOpen" InputGestureText="Ctrl+P"/>
+                <MenuItem Header="大纲" x:Name="miOutline" InputGestureText="Ctrl+Shift+O"/>
+                <MenuItem Header="函数库" x:Name="miFunctionLibrary" InputGestureText="Ctrl+Alt+F"/>
+                <MenuItem Header="代码片段" x:Name="miSnippets"/>
+                <Separator/>
+                <MenuItem Header="XAML 预览" x:Name="miXamlPreview"/>
+                <MenuItem Header="XAML 设计器" x:Name="miDesigner"/>
+                <Separator/>
+                <MenuItem Header="DCL 设计器" x:Name="miDclDesigner" InputGestureText="Ctrl+Alt+D"/>
+                <MenuItem Header="DCL 预览（当前文件 / 内嵌）" x:Name="miDclPreview" InputGestureText="Ctrl+Alt+P"/>
+                <MenuItem Header="从当前 LISP 提取内嵌 DCL..." x:Name="miDclExtract"/>
+                <Separator/>
+                <MenuItem Header="Fdcl 界面设计器" x:Name="miFdclDesigner" InputGestureText="Ctrl+Alt+W"/>
+                <MenuItem Header="UG BlockStyler (DLX) 设计器" x:Name="miDlxDesigner" InputGestureText="Ctrl+Alt+X"/>
+                <Separator/>
+                <MenuItem Header="主题" x:Name="miTheme">
+                    <MenuItem Header="深色 (VS Code Dark+)" x:Name="miThemeDark" IsCheckable="True"/>
+                    <MenuItem Header="浅色 (VS Code Light+)" x:Name="miThemeLight" IsCheckable="True"/>
+                    <Separator/>
+                    <MenuItem Header="从 VS Code 主题文件导入..." x:Name="miThemeImport"/>
+                    <MenuItem Header="打开主题目录" x:Name="miThemeFolder"/>
+                </MenuItem>
+                <MenuItem Header="LISP 语法高亮来源" x:Name="miLispGrammar">
+                    <MenuItem Header="内置高亮（默认）" x:Name="miLispGrammarBuiltin" IsCheckable="True" IsChecked="True"/>
+                    <MenuItem Header="AutoCAD 官方扩展 (tmLanguage)" x:Name="miLispGrammarExtension" IsCheckable="True"/>
+                </MenuItem>
+            </MenuItem>
+            <MenuItem Header="工具(_T)">
+                <MenuItem Header="AutoCAD 连接" x:Name="miCadMenu">
+                    <MenuItem Header="加载到 CAD（选版本 / 新开或附加，自动 NETLOAD）..." x:Name="miCadLoad" InputGestureText="Ctrl+Alt+F5"/>
+                    <Separator/>
+                    <MenuItem Header="检查 CAD 连接" x:Name="miCadCheck"/>
+                    <MenuItem Header="启动 AutoCAD 并连接" x:Name="miCadLaunch"/>
+                    <MenuItem Header="登记自动加载（下次启动生效）" x:Name="miCadAutoLoad"/>
+                    <Separator/>
+                    <MenuItem Header="复制 NETLOAD 命令" x:Name="miCadNetload"/>
+                </MenuItem>
+                <Separator/>
+                <MenuItem Header="NX Open API 查询..." x:Name="miNxApi"/>
+                <MenuItem Header="几何计算（距离 / 角度 / 中点）..." x:Name="miGeometry"/>
+                <MenuItem Header="ODCL 扩展控件检测" x:Name="miOpenDclCheck"/>
+                <MenuItem Header="实用组件接入自检" x:Name="miWiringAudit"/>
+                <MenuItem Header="组件工具台（公差 / BOM / 表达式 / 坐标 / XAML 校验）..." x:Name="miComponentHub"/>
+                <MenuItem Header="表达式交互窗口..." x:Name="miInteractive" InputGestureText="Ctrl+Alt+I"/>
+                <Separator/>
+                <MenuItem Header="加密与混淆（.NET / AutoLISP）..." x:Name="miObfuscation"/>
+                <Separator/>
+                <MenuItem Header="本机 AI 软件探测与配置..." x:Name="miAiDiscovery"/>
+                <MenuItem Header="扩展管理..." x:Name="miExtensionManager"/>
+                <Separator/>
+                <MenuItem Header="打开设置文件目录" x:Name="miOpenSettingsFolder"/>
+                <MenuItem Header="打开日志目录" x:Name="miOpenLogFolder" ToolTip="日志与离屏截图都写在 %LOCALAPPDATA%\FreePressIde 下，不再污染源码根目录"/>
+            </MenuItem>
+            <MenuItem Header="扩展(_X)">
+                <MenuItem Header="扩展管理（启用 / 设置）..." x:Name="miExtensionManager2"/>
+                <MenuItem Header="已加载扩展" x:Name="miExtensions"/>
+                <MenuItem Header="重新加载扩展" x:Name="miReloadExtensions"/>
+                <MenuItem Header="扩展提供的命令（仅查看）" x:Name="miExtensionCommands"/>
+                <MenuItem Header="打开扩展目录" x:Name="miExtensionFolder"/>
+            </MenuItem>
+            <MenuItem Header="Git(_G)">
+                <MenuItem Header="源代码管理面板" x:Name="miGitPanel" InputGestureText="Ctrl+Alt+G"/>
+                <Separator/>
+                <MenuItem Header="暂存当前文件" x:Name="miGitStageFile"/>
+                <MenuItem Header="当前文件历史" x:Name="miGitFileHistory"/>
+                <MenuItem Header="当前文件逐行责问（blame）" x:Name="miGitBlame"/>
+                <Separator/>
+                <MenuItem Header="刷新状态" x:Name="miGitRefresh"/>
+                <MenuItem Header="技能（Skill）..." x:Name="miSkills"/>
+            </MenuItem>
+            <MenuItem Header="AI(_A)">
+                <MenuItem Header="AI 助手面板" x:Name="miAiChat" InputGestureText="Ctrl+Alt+A"/>
+                <MenuItem Header="问 AI（用当前选中内容）" x:Name="miAiAsk"/>
+                <MenuItem Header="解释选中代码" x:Name="miAiExplain" InputGestureText="Ctrl+Alt+E"/>
+                <MenuItem Header="改写选中代码" x:Name="miAiRewrite"/>
+                <MenuItem Header="给选中代码加注释" x:Name="miAiComment"/>
+                <Separator/>
+                <MenuItem Header="AI 设置（endpoint / 模型 / Key）..." x:Name="miAiSettings"/>
+                <Separator/>
+                <MenuItem Header="MCP 服务器接入说明..." x:Name="miMcpHelp"/>
+                <MenuItem Header="LSP 服务器接入说明..." x:Name="miLspHelp"/>
+                <MenuItem Header="HTTP API 接入说明..." x:Name="miApiHelp"/>
+                <MenuItem Header="打开 AI 接入文档" x:Name="miAiDocs"/>
+            </MenuItem>
+            <MenuItem Header="帮助(_H)">
+                <MenuItem Header="使用说明（完整操作流程）" x:Name="miUserGuide" InputGestureText="F1"/>
+                <MenuItem Header="快捷键一览" x:Name="miShortcuts"/>
+                <Separator/>
+                <MenuItem Header="性能报告（内存 / 线程 / 句柄）..." x:Name="miPerfReport"/>
+                <MenuItem Header="报告问题..." x:Name="miIssueReporter"/>
+                <MenuItem Header="关于" x:Name="miAbout"/>
+            </MenuItem>
+        </Menu>
+
+        <!-- 工具栏：不能用 ToolBar/ToolBarTray —— 窗口变窄时它是"裁剪"而不是滚动，
+             最右边的按钮会被窗口边缘切掉一半。这里改成横向 ScrollViewer，
+             窄窗口自动出横向滚动条，按钮始终能点到。 -->
+        <Border DockPanel.Dock="Top" Background="{DynamicResource IdePanelBrush}"
+                BorderBrush="{DynamicResource IdeBorderBrush}" BorderThickness="0,0,0,1">
+            <ScrollViewer x:Name="toolBarHost" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Disabled"
+                          HorizontalAlignment="Stretch" Padding="4,2">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="btnNewFile" Content="新建" Margin="0,0,4,0" ToolTip="新建文件（AutoLISP / C# / XAML / 其他模板）"/>
+                    <Button x:Name="btnOpenFile" Content="打开" Margin="0,0,4,0"/>
+                    <Button x:Name="btnSave" Content="保存" Margin="0,0,4,0"/>
+                    <Separator Margin="2,2,6,2" Width="1" Background="{DynamicResource IdeBorderBrush}"/>
+                    <Button x:Name="btnOpenProject" Content="打开工程" Margin="0,0,4,0"/>
+                    <Button x:Name="btnOpenFolder" Content="打开文件夹" Margin="0,0,4,0"/>
+                    <Button x:Name="btnRefresh" Content="刷新树" Margin="0,0,4,0"/>
+                    <Separator Margin="2,2,6,2" Width="1" Background="{DynamicResource IdeBorderBrush}"/>
+                    <Button x:Name="btnBuild" Content="构建" Margin="0,0,4,0"/>
+                    <Button x:Name="btnRun" Content="运行" Margin="0,0,4,0"/>
+                    <Button x:Name="btnDebug" Content="调试" Margin="0,0,4,0"/>
+                    <Button x:Name="btnStep" Content="单步" Margin="0,0,4,0"/>
+                    <Button x:Name="btnStop" Content="停止" Margin="0,0,4,0"/>
+                    <Separator Margin="2,2,6,2" Width="1" Background="{DynamicResource IdeBorderBrush}"/>
+                    <Button x:Name="btnXamlPreview" Content="XAML预览" Margin="0,0,4,0"/>
+                    <Button x:Name="btnDclPreview" Content="DCL预览" Margin="0,0,4,0" ToolTip="预览当前 .dcl 文件，或 LISP 里 (write-line ...) 拼出的内嵌 DCL"/>
+                    <Button x:Name="btnDclDesigner" Content="DCL设计器" Margin="0,0,4,0" ToolTip="可视化编辑 DCL 界面；打开 .lsp 时保存会写回文件内嵌段（Ctrl+Alt+D）"/>
+                    <Button x:Name="btnFdclDesigner" Content="FDCL设计器" Margin="0,0,4,0" ToolTip="打开 Fdcl 界面设计器（.fdcl/.odcl/.dcl/.lsp）Ctrl+Alt+W"/>
+                    <Button x:Name="btnAi" Content="AI 助手" Margin="0,0,4,0" ToolTip="AI 助手（可读写工程 / 检查 LISP / 渲染 DCL）Ctrl+Alt+A"/>
+                    <Button x:Name="btnPalette" Content="命令" Margin="0,0,4,0"/>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <StatusBar x:Name="mainStatusBar" DockPanel.Dock="Bottom" Style="{x:Null}">
+            <StatusBarItem x:Name="sbStatus" Content="就绪"/>
+            <Separator/>
+            <StatusBarItem x:Name="sbProject" Content="未打开工程"/>
+            <Separator/>
+            <!-- 构建/运行/调试到底作用在"工程"还是"单个文件"上，必须一眼能看出来，
+                 否则同一排按钮在不同上下文里做的事完全不同（用户完全无法预期）。 -->
+            <StatusBarItem>
+                <TextBlock x:Name="sbTarget" Text="目标：—"
+                           ToolTip="当前「构建 / 运行 / 调试」按钮的作用对象"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="sbCad" Text="CAD：未连接" ToolTip="AutoCAD 连接状态（点「工具 &gt; AutoCAD 连接」启动或检查）"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="sbPosition" Text="行 1，列 1"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="sbLanguage" Text="纯文本"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock x:Name="sbFormat" Text="UTF-8  CRLF  空格:4"/>
+            </StatusBarItem>
+        </StatusBar>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <!-- 活动栏（VS Code 那种窄图标条）：内置入口 + 扩展注册的视图容器 -->
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition x:Name="leftPanelColumn" Width="300" MinWidth="180"/>
+                <ColumnDefinition x:Name="leftSplitterColumn" Width="6"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 活动栏：新旧并存 — 旧的 activityItems（逐步退役），新的 workbenchActivityBar（Views 架构） -->
+            <Grid Grid.Column="0">
+                <!-- 旧活动栏（逐步替换为新的） -->
+                <Border x:Name="activityBar" Width="48"
+                        Background="{DynamicResource IdeSectionBrush}"
+                        BorderBrush="{DynamicResource IdeBorderBrush}" BorderThickness="0,0,1,0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="activityItems" Orientation="Vertical"/>
+                    </ScrollViewer>
+                </Border>
+                <!-- 新活动栏（Views 架构）：初始隐藏，InitializeWorkbench 启用后覆盖旧的 -->
+                <ContentControl x:Name="workbenchActivityBarHost" Visibility="Collapsed"/>
+            </Grid>
+
+            <!-- 左侧面板：旧的 pageProject/pageOutline/pageExtension + 新的 workbenchSidebarHost -->
+            <Grid Grid.Column="1" x:Name="leftPanel"
+                  Background="{DynamicResource IdePanelBrush}">
+                <!-- 工程 -->
+                <Grid x:Name="pageProject" Background="{DynamicResource IdePanelBrush}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" x:Name="treeHeader" Text="解决方案/工程"
+                               FontWeight="Bold" Padding="6"
+                               Background="{DynamicResource IdeSectionBrush}"
+                               Foreground="{DynamicResource IdeForegroundBrush}"/>
+                    <TreeView Grid.Row="1" x:Name="projectTree" BorderThickness="0" Background="Transparent"
+                              Foreground="{DynamicResource IdePanelTextBrush}"/>
+                    <TextBlock Grid.Row="1" x:Name="treeEmptyHint" Panel.ZIndex="5"
+                               IsHitTestVisible="False" VerticalAlignment="Top" HorizontalAlignment="Left"
+                               Margin="10,10,10,0" FontSize="12" TextWrapping="Wrap" Opacity="0.65"
+                               Foreground="{DynamicResource IdePanelTextBrush}"
+                               Text="还没有打开工程。&#x0a;「工程 → 打开工程」可选 .sln / .csproj / .fplisp，也能直接选文件夹；&#x0a;只想看单个文件按 Ctrl+O 就行。"/>
+                </Grid>
+                <!-- 大纲 -->
+                <Grid x:Name="pageOutline" Background="{DynamicResource IdePanelBrush}" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" x:Name="outlineHeader" Text="当前文件大纲"
+                               FontWeight="Bold" Padding="6"
+                               Background="{DynamicResource IdeSectionBrush}"
+                               Foreground="{DynamicResource IdeForegroundBrush}"/>
+                    <ListBox Grid.Row="1" x:Name="outlineList" BorderThickness="0" Background="Transparent"
+                             Foreground="{DynamicResource IdePanelTextBrush}"
+                             MouseDoubleClick="OutlineList_MouseDoubleClick"
+                             KeyDown="OutlineList_KeyDown"/>
+                    <TextBlock Grid.Row="1" x:Name="outlineEmptyHint" Panel.ZIndex="5"
+                               IsHitTestVisible="False" VerticalAlignment="Top" HorizontalAlignment="Left"
+                               Margin="10,10,10,0" FontSize="12" TextWrapping="Wrap" Opacity="0.65"
+                               Foreground="{DynamicResource IdePanelTextBrush}"
+                               Text="当前文件没有可列出的大纲项。&#x0a;.lsp 里的 defun / 命令、(defun c:xxx) 会按名字列在这里，双击跳到定义。"/>
+                </Grid>
+                <!-- 扩展面板容器（动态添加，由活动栏切换） -->
+                <ContentControl x:Name="pageExtension" Background="{DynamicResource IdePanelBrush}" Visibility="Collapsed"/>
+                <!-- 新侧边栏面板（Views 架构）：初始隐藏，InitializeWorkbench 启用后覆盖 -->
+                <ContentControl x:Name="workbenchSidebarHost" Visibility="Collapsed"/>
+            </Grid>
+
+            <GridSplitter Grid.Column="2" Width="6" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Background="{DynamicResource IdeBorderBrush}"/>
+
+            <!-- 右侧：编辑器 + 底部面板
+                 ⚠ 这里必须用 Grid 而不是 DockPanel：DockPanel 会给 Top/Bottom 停靠的子元素
+                 只分配它自己的 DesiredSize，空的 TabControl 期望高度只有 8px，
+                 结果编辑器区被压成一条 8px 的细线，右侧看起来一片空白。 -->
+            <Grid x:Name="workAreaGrid" Grid.Column="3">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition x:Name="bottomPanelRow" Height="220" MinHeight="90"/>
+                </Grid.RowDefinitions>
+
+                <TabControl x:Name="editorTabs" Grid.Row="0" Style="{x:Null}" ItemContainerStyle="{StaticResource IdeFlatTabItem}"/>
+
+                <!-- 没有打开文件时的引导文字（有标签页时在代码里隐藏） -->
+                <TextBlock x:Name="welcomeHint" Grid.Row="0"
+                           Panel.ZIndex="10" IsHitTestVisible="False"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           FontSize="15" Opacity="0.6"
+                           Foreground="{DynamicResource IdeForegroundBrush}" TextAlignment="Center"
+                           Text="Ctrl+N 新建（AutoLISP / C# / XAML 模板）　Ctrl+O 打开文件　Ctrl+Shift+P 命令面板&#x0a;从「工程」菜单打开 sln / csproj / fplisp / 文件夹"/>
+
+                <!-- VS Code 风格注册制底部面板（PanelPartControl）。
+                     旧的 bottomTabs 保持可见（大量代码引用了它的 SelectedIndex），
+                     PanelPartControl 作为注册制基础设施供扩展添加新面板。 -->
+                <TabControl x:Name="bottomTabs" Grid.Row="1" Style="{x:Null}" ItemContainerStyle="{StaticResource IdeFlatTabItem}"
+                            Background="{DynamicResource IdeBackgroundBrush}"
+                            Foreground="{DynamicResource IdeForegroundBrush}">
+                    <TabItem Header="构建输出" x:Name="tabBuildOutput">
+                        <ListBox x:Name="buildOutput" FontFamily="Consolas" FontSize="12"
+                                 MouseDoubleClick="BuildOutput_MouseDoubleClick"/>
+                    </TabItem>
+                    <TabItem Header="运行输出" x:Name="tabRunOutput">
+                        <TextBox x:Name="runOutput" IsReadOnly="True" TextWrapping="NoWrap" VerticalContentAlignment="Top" Padding="4,2"
+                                 FontFamily="Consolas" FontSize="12"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                 MouseDoubleClick="RunOutput_MouseDoubleClick"/>
+                    </TabItem>
+                    <TabItem Header="查找引用" x:Name="tabRefResults">
+                        <ListBox x:Name="refResults" FontFamily="Consolas" FontSize="12"
+                                 MouseDoubleClick="RefResults_MouseDoubleClick"/>
+                    </TabItem>
+                    <TabItem Header="调试" x:Name="tabDebug">
+                      <Grid x:Name="debugPanelGrid">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <!-- 怎么调试：以前这一页三栏全空，第一次用的人根本不知道该从哪下手。
+                             现在常驻一条一行式操作提示，开始调试后自动换成"单步/停止"的按键。 -->
+                        <Border x:Name="debugHowTo" Grid.Row="0" Padding="8,5"
+                                Background="{DynamicResource IdeSectionBrush}"
+                                BorderBrush="{DynamicResource IdeBorderBrush}" BorderThickness="0,0,0,1">
+                            <TextBlock x:Name="debugHowToText" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource IdeForegroundBrush}"
+                                       Text="调试怎么用：1) 打开 .lsp 或 .cs　2) 在行号左侧点一下设断点（或按 F9）　3) 按 F5 开始，F10 单步，Shift+F5 停止。没设断点也能调试，会从头跑到结束。"/>
+                        </Border>
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <DockPanel Grid.Column="0">
+                                <TextBlock DockPanel.Dock="Top" Text="局部变量" FontWeight="Bold" Padding="4,2"
+                                           Background="{DynamicResource IdeSectionBrush}"
+                                           Foreground="{DynamicResource IdeForegroundBrush}"/>
+                                <Grid>
+                                    <TextBox x:Name="debugLocals" IsReadOnly="True" TextWrapping="NoWrap"
+                                             VerticalContentAlignment="Top" Padding="4,2"
+                                             FontFamily="Consolas" FontSize="12"
+                                             VerticalScrollBarVisibility="Auto"/>
+                                    <TextBlock x:Name="debugLocalsHint" Margin="8,8,8,0" FontSize="12"
+                                               VerticalAlignment="Top" TextWrapping="Wrap"
+                                               IsHitTestVisible="False" Opacity="0.62"
+                                               Foreground="{DynamicResource IdeForegroundBrush}"
+                                               Text="还没有变量。按 F5 开始调试，程序停在断点（或执行结束）时这里会列出当前行的局部变量和值。"/>
+                                </Grid>
+                            </DockPanel>
+                            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch" Background="{DynamicResource IdeBorderBrush}"/>
+                            <DockPanel Grid.Column="2">
+                                <TextBlock DockPanel.Dock="Top" Text="调用栈" FontWeight="Bold" Padding="4,2"
+                                           Background="{DynamicResource IdeSectionBrush}"
+                                           Foreground="{DynamicResource IdeForegroundBrush}"/>
+                                <Grid>
+                                    <TextBox x:Name="debugStack" IsReadOnly="True" TextWrapping="NoWrap"
+                                             VerticalContentAlignment="Top" Padding="4,2"
+                                             FontFamily="Consolas" FontSize="12"
+                                             VerticalScrollBarVisibility="Auto"/>
+                                    <TextBlock x:Name="debugStackHint" Margin="8,8,8,0" FontSize="12"
+                                               VerticalAlignment="Top" TextWrapping="Wrap"
+                                               IsHitTestVisible="False" Opacity="0.62"
+                                               Foreground="{DynamicResource IdeForegroundBrush}"
+                                               Text="还没有调用栈。调试暂停时会显示「谁调用了谁」，第一行是当前位置。"/>
+                                </Grid>
+                            </DockPanel>
+                            <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch" Background="{DynamicResource IdeBorderBrush}"/>
+                            <DockPanel Grid.Column="4">
+                                <TextBlock DockPanel.Dock="Top" Text="监视（Ctrl+Enter 求值选中）" FontWeight="Bold" Padding="4,2"
+                                           Background="{DynamicResource IdeSectionBrush}"
+                                           Foreground="{DynamicResource IdeForegroundBrush}"/>
+                                <Grid>
+                                    <ListBox x:Name="watchList" FontFamily="Consolas" FontSize="12"
+                                             MouseDoubleClick="WatchList_MouseDoubleClick"/>
+                                    <TextBlock x:Name="watchEmptyHint" Margin="8,8,8,0" FontSize="12"
+                                               VerticalAlignment="Top" TextWrapping="Wrap"
+                                               IsHitTestVisible="False" Opacity="0.62"
+                                               Foreground="{DynamicResource IdeForegroundBrush}"
+                                               Text="监视是空的。两条路：① 在编辑器里选中一个表达式，按 Ctrl+Enter 求值并加入；② 右键编辑器 →「添加监视...」。双击已加入的项可重新求值。"/>
+                                </Grid>
+                            </DockPanel>
+                        </Grid>
+                      </Grid>
+                    </TabItem>
+                    <TabItem Header="状态/日志" x:Name="tabLogOutput">
+                        <TextBox x:Name="logOutput" IsReadOnly="True" FontFamily="Consolas" FontSize="12" VerticalContentAlignment="Top" Padding="4,2"
+                                 VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"/>
+                    </TabItem>
+                    <!-- 运行期错误：CAD 里跑 LISP 时出错，命令行只闪一句红字，切走就没了。
+                         这里把错误的文件/行号/命令/调用栈都留下来，双击直接跳到出错行。 -->
+                    <TabItem Header="运行期错误" x:Name="tabRuntimeErrors">
+                        <DockPanel>
+                            <Border DockPanel.Dock="Top" Padding="6,4"
+                                    Background="{DynamicResource IdeSectionBrush}"
+                                    BorderBrush="{DynamicResource IdeBorderBrush}" BorderThickness="0,0,0,1">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="btnRuntimeErrorClear" Content="清除" Padding="8,1" Margin="0,0,6,0"
+                                            ToolTip="清空本页记录（不影响 CAD 里的代码与图纸）"/>
+                                    <Button x:Name="btnRuntimeErrorCopy" Content="复制详情" Padding="8,1" Margin="0,0,6,0"
+                                            ToolTip="复制选中错误的完整信息，包含调用栈与修复建议"/>
+                                    <Button x:Name="btnRuntimeErrorJump" Content="跳到出错行" Padding="8,1" Margin="0,0,12,0"/>
+                                    <TextBlock x:Name="runtimeErrorSummary" VerticalAlignment="Center" FontSize="12"
+                                               Text="还没有运行期错误。"
+                                               Foreground="{DynamicResource IdeForegroundBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <Grid>
+                                <ListBox x:Name="runtimeErrorList" FontFamily="Consolas" FontSize="12"
+                                         MouseDoubleClick="RuntimeErrorList_MouseDoubleClick"
+                                         HorizontalContentAlignment="Stretch"/>
+                                <TextBlock x:Name="runtimeErrorHint" Margin="10,10,10,0" FontSize="12"
+                                           VerticalAlignment="Top" TextWrapping="Wrap"
+                                           IsHitTestVisible="False" Opacity="0.6"
+                                           Foreground="{DynamicResource IdeForegroundBrush}"
+                                           Text="这里收集 AutoCAD 里 LISP 的运行期错误。&#x0a;用法：先在「调试 → 在 CAD 中调试运行」里跑一遍，出错时这条记录会带上文件、行号、命令和调用栈；双击任意一条即可跳到出错行。&#x0a;CAD 命令行里闪过的错误同样会被收集（需在 CAD 中加载 FreeLispDebugger 插件）。"/>
+                            </Grid>
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+
+                <!-- 注册制底部面板宿主：扩展注册的面板通过 PanelPartControl 显示。
+                     内置面板（构建/运行/引用/调试/日志）仍由上面的 bottomTabs 显示，
+                     扩展面板在 panelPartHost 中附加到 bottomTabs。初始隐藏。 -->
+                <ContentControl x:Name="panelPartHost" Grid.Row="1" Visibility="Collapsed" />
+            </Grid>
+
+            <!-- 启动遮罩：窗口一出来、工程/扩展/主题还在加载的那一两秒，
+                 以前露出来的是 WPF 的默认白底（"标题栏以下全白"）。
+                 现在盖一块跟主题同色的底 + 一句"正在加载"，加载完再淡出。 -->
+            <Border x:Name="loadingVeil" Grid.ColumnSpan="3" Panel.ZIndex="100"
+                    Background="{DynamicResource IdeBackgroundBrush}">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="正在加载 FreePress IDE…" FontSize="15" Opacity="0.85"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource IdeForegroundBrush}"/>
+                    <TextBlock Text="恢复上次的工程、扩展与主题" FontSize="12" Opacity="0.5" Margin="0,6,0,0"
+                               HorizontalAlignment="Center"
+                               Foreground="{DynamicResource IdeForegroundBrush}"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </DockPanel>
+</Window>
+

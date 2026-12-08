@@ -1,0 +1,81 @@
+
+
+   由于 Exception.ToString() 失败，因此无法打印异常字符串。
+=== Fdcl compatibility self test ===
+1) LISP primitives: 134
+   dcl-ComboBox-AddString, dcl-ComboBox-Clear, dcl-ComboBox-InsertString, dcl-ComboBox-SetCurSel, dcl-Control-Enable, dcl-Control-SetBackColor, dcl-Control-SetFocus, dcl-Control-SetText, dcl-Control-SetValue, dcl-Control-Visible, dcl-Form-Close, dcl-Form-Hide, dcl-Form-SetTitle, dcl-Form-Show, dcl-Grid-AddRow, dcl-Grid-Clear, dcl-Grid-SetCellCheckState, dcl-Grid-SetCellStyle, dcl-Grid-SetCellText, dcl-HideErrorMsgBox, dcl-ListBox-AddList, dcl-ListBox-AddString, dcl-ListBox-Clear, dcl-ListBox-DeleteString, dcl-ListBox-SetCurSel, dcl-Project-Load, dcl-Project-Unload, dcl-ShowErrorMsgBox, dcl-SuppressMessages, dcl_ComboBox_AddString, dcl_ComboBox_Clear, dcl_ComboBox_InsertString, dcl_ComboBox_SetCurSel, dcl_Control_Enable, dcl_Control_SetBackColor, dcl_Control_SetFocus, dcl_Control_SetText, dcl_Control_SetValue, dcl_Control_Visible, dcl_Form_Close, dcl_Form_Hide, dcl_Form_SetTitle, dcl_Form_Show, dcl_Grid_AddRow, dcl_Grid_Clear, dcl_Grid_SetCellCheckState, dcl_Grid_SetCellStyle, dcl_Grid_SetCellText, dcl_HideErrorMsgBox, dcl_ListBox_AddList, dcl_ListBox_AddString, dcl_ListBox_Clear, dcl_ListBox_DeleteString, dcl_ListBox_SetCurSel, dcl_Project_Load, dcl_Project_Unload, dcl_ShowErrorMsgBox, dcl_SuppressMessages, fdcl-Form-BindKey, fdcl-Form-Keys, fdcl-Form-SetIcon, fdcl:combo-addstring, fdcl:combo-clear, fdcl:combo-findstring, fdcl:combo-getcursel, fdcl:combo-getebtext, fdcl:combo-insertstring, fdcl:combo-setcursel, fdcl:compat-info, fdcl:control-backcolor, fdcl:control-enable, fdcl:control-enabled-p, fdcl:control-exists-p, fdcl:control-focus, fdcl:control-gettext, fdcl:control-getvalue, fdcl:control-settext, fdcl:control-setvalue, fdcl:control-visible, fdcl:control-visible-p, fdcl:dcl, fdcl:form-active, fdcl:form-bindkey, fdcl:form-close, fdcl:form-hide, fdcl:form-keys, fdcl:form-list, fdcl:form-seticon, fdcl:form-show, fdcl:form-title, fdcl:grid-addrow, fdcl:grid-clear, fdcl:grid-getcell, fdcl:grid-getcheck, fdcl:grid-rowcount, fdcl:grid-setcell, fdcl:grid-setcheck, fdcl:grid-setstyle, fdcl:info, fdcl:list-add, fdcl:list-addstring, fdcl:list-clear, fdcl:list-deletestring, fdcl:list-getcount, fdcl:list-getcursel, fdcl:list-setcursel, fdcl:log, fdcl:probe, fdcl:project-list, fdcl:project-load, fdcl:project-symbols, fdcl:project-unload, fdcl:selftest, fdcl:ui-add, fdcl:ui-close, fdcl:ui-defaults, fdcl:ui-get, fdcl:ui-grid, fdcl:ui-input, fdcl:ui-items, fdcl:ui-key, fdcl:ui-list, fdcl:ui-message, fdcl:ui-new, fdcl:ui-on, fdcl:ui-progress, fdcl:ui-set, fdcl:ui-show, fdcl:ui-theme, fdcl:ui-toast, fdcl:ui-tree, fdcl:ui-value, fdcl:ui-wait, fdcl:ui-wait-end
+2) DCL parse: dialogs=1
+   form=SelfTest, controls=2
+3) WPF build: OK, mapped tiles=2, root=Grid
+4) odcl binary probe:
+   (sample not found, skipped)
+5) ODCL argument semantics:
+   text(CHS): FDCL 参数处理异常！\n\n错误: 参数太多\n函数: dcl-Form-Show\n参数: 2
+   kind=参数太多 -> OK
+   func/arg -> OK
+   str(nil)->empty: OK
+   int(1.5)->invalid: OK
+   int(2.0)->ok: OK
+   bool("X")->wrongtype: OK
+   bool(T)->true: OK
+   outofargs(extra)->too many: OK
+   path("P/F"): OK(P/F)
+   path("P") single->not enough: OK(nil)
+   official function names: 530
+6) theme & layout:
+   classic font=MS Shell Dlg/10 radius=0 (ODCL MS Shell Dlg/10/0) -> OK
+   themes: light=True dark=True classic=True
+   absolute layout -> root=Grid (Canvas)
+   ok button at 180,150 -> OK
+   explicit colors: bg#000->text#FFFFFF(21.0:1) bg#FFF+fg#CC0000->text#CC0000 group-NO-bleed=OK => OK
+   scrollbar: style=True thumb=#7A7A7A themeThumb=#7A7A7A -> OK
+   scrollbar png: C:\Users\ksxb\AppData\Local\Temp\fdcl_scrollbar.png
+   theme styles: Button,ButtonSecondary,CheckBox,ComboBox,DataGrid,DataGridCell,DataGridColumnHeader,DataGridRow,GridViewColumnHeader,ListBox,ProgressBar,RadioButton,ScrollBar,Slider,TabItem,TextBox -> OK
+   dynamic api: ui-new=True ui-add=True ui-show=True ui-on=True ui-theme=True
+   defaults(专有参数缺省): corner_radius=-1 variant=primary gap=6 resizable=0
+   theme by format: dcl->Classic fdcl->Light odcl->Shared:深色 -> OK
+   theme source: root=D:\FreePress ini=yes name=深色 theme=yes
+   odcl theme colors: bg=#1E1E1E fg=#FFFFFF button=#2A2A2E/#FFFFFF contrast(bg,fg)=16.7
+   data api: ui-items=True ui-grid=True ui-tree=True ui-progress=True ui-input=True ui-toast=True ui-key=True ui-defaults=True
+7) dcl coverage:
+   table=530/530 -> OK
+   shim=501 baseline(LISP)=26 native(.NET)=58
+   covered=530/530 -> OK
+   entry fdcl:dcl=True
+   missing entry: none -> OK
+   unsupported hits so far=0
+   fdcl-* aliases=543（官方 530 + 额外手写名） -> OK
+8) odcl binary parse:
+   FilterConverter.odcl -> 1 form, 18 controls, 解析成功：表单 1 个
+   HZQB.odcl -> 1 form, 24 controls, 解析成功：表单 1 个
+   InitForm.odcl -> 1 form, 12 controls, 解析成功：表单 1 个
+   PowerCalcula.odcl -> 1 form, 36 controls, 解析成功：表单 1 个
+   RYCalcula.odcl -> 1 form, 16 controls, 解析成功：表单 1 个
+   parsed=5 failed=0 controls=106 -> OK
+9) odcl pictures / titlebar icon:
+   FilterConverter.odcl pictures=0 declared=0
+   HZQB.odcl pictures=3 declared=3
+   InitForm.odcl pictures=0 declared=0
+   PowerCalcula.odcl pictures=0 declared=0
+   RYCalcula.odcl pictures=1 declared=1
+   files=5 pictures=4 usable=4 formsWithIcon135=0
+   picture decode -> OK
+   SetWindowIcon(fdcl_selftest_icon.png)=True Window.Icon=130.018142700195x130.018142700195 -> OK
+   LISP: (fdcl-Form-SetIcon "Proj/Form" "x.ico") / (fdcl:form-seticon ...)
+10) project import/export (embedded project data):
+   decode(FilterConverter.odcl)=True payload=17462
+   encode container=True size=2037
+   re-read=True forms=1 -> OK
+   import(base64 23284 chars)=True key=SelfTestIO dialogs=1 pictures=0 format=odcl-binary(carchive)
+11) control events vs lisp callbacks:
+   dispatched: form #OnInitialize/#OnClose/#OnCancelClose(通知), button #OnClicked, check/radio #OnClicked, combo/list #OnSelChanged, list #OnDblClicked, textbox #OnEditChanged, slider #OnScroll, grid #OnSelChanged/#OnDblClicked/#OnButtonClicked
+   callback form: c:<ProjectKey>/<Form>[/<Tile>]#On<Event>, 由 fdcl:_ev 派发到 LISP
+   not dispatched: right-dblclick, drag&drop(*), mouse move/enter/leave, tree node events, tab change, listview column click, form resize/scroll
+12) key bindings (keyboard + mouse):
+   parsed 20/20 -> OK
+   forms: shortcuts/keys/keymap/hotkeys/accelerators 同义；运行期 fdcl-Form-BindKey / fdcl:ui-key 任意组 键=控件
+   text-input 保护: 焦点在文本框时可打字键(字母/数字/空格/退格)不抢，ctrl/alt 组合仍生效
+13) self-install (startup suite + support paths):
+   skip：非 CAD 进程（UiPreview），注册表与 Preferences 需宿主
+=== done ===
+

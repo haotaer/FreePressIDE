@@ -1,0 +1,40 @@
+# 统一换行与二进制判定
+# 只声明需要固定的类型，不做全仓库 text=auto，避免历史文件被批量重写
+
+# Windows 专用：固定 CRLF
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.sln   text eol=crlf
+*.csproj text eol=crlf
+*.vcxproj text eol=crlf
+*.props  text eol=crlf
+*.targets text eol=crlf
+
+# 跨平台脚本：LF
+*.sh    text eol=lf
+
+# 二进制：不做换行与文本合并
+*.dll   binary
+*.exe   binary
+*.pdb   binary
+*.lib   binary
+*.so    binary
+*.nupkg binary
+*.zip   binary
+*.7z    binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.bmp   binary
+*.cur   binary
+*.db    binary
+*.sqlite binary
+*.tlb   binary
+
+# 语言统计：这些不参与 GitHub 的语言占比
+packages/** linguist-vendored
+docs/**     linguist-documentation
+examples/** linguist-documentation

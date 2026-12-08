@@ -1,0 +1,124 @@
+C++ 二开自检  工作目录: D:\Temp\fp-cpp-check-20261206-191738
+==================================================================
+
+--- 1. Visual Studio C++ 工具链
+  PASS  MSBuild 存在  : D:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe
+  PASS  字段齐全（Root/Toolsets）  : root=D:\Program Files\Microsoft Visual Studio\18\Community toolsets=v141,v142,v143,v145
+  PASS  有 v142/v143/v145 工具集  : v141,v142,v143,v145
+  MSBuild  : D:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe
+  devenv   : D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\devenv.exe
+  工具集   : v141, v142, v143, v145
+
+--- 2. SDK API 索引（真实扫描头文件）
+  C++ API 索引：21062 条（ObjectARX 1685 · UF 2628 · NXOpen 16749）（新扫描），用时 4376 ms
+  PASS  ARX 符号 >= 500  : 实际 1685
+  PASS  UF 符号 >= 800  : 实际 2628
+  PASS  NXOpen 符号 >= 5000  : 实际 16749
+  PASS  索引含 acedRegCmds  : #define acedRegCmds AcEdCommandStack::cast(acrxSysRegistry()->at(ACRX_COMMAND_DOCK))
+  PASS  索引含 acutPrintf  : int acutPrintf(const ACHAR *format, ...)
+  PASS  索引含 acrxEntryPoint  : AcRx::AppRetCode acrxEntryPoint(AcRx::AppMsgCode msg, void *pkt)
+  PASS  索引含 acdbEntGet  : struct resbuf * acdbEntGet(const ads_name ent)
+  PASS  索引含 UF_initialize  : int UF_initialize(void)
+  PASS  索引含 UF_MODL_create_block1  : int UF_MODL_create_block1(UF_FEATURE_SIGN sign ,double corner_pt[3] ,char * edge_len[3] ,tag_t * blk_obj_id)
+  PASS  索引含 UF_terminate  : int UF_terminate(void)
+  PASS  UF 签名含返回类型和参数  : int UF_MODL_create_block1(UF_FEATURE_SIGN sign ,double corner_pt[3] ,char * edge_len[3] ,tag_t * blk_obj_id)
+  PASS  UF 头文件名可追溯  : uf_modl_primitives.h
+  PASS  前缀补全 acedReg → 有候选  : 候选 12
+  PASS  悬停签名可读  : int acutPrintf(const ACHAR *format, ...) 
+
+--- 3. C++ 语言服务（识别 / 诊断 / 入口）
+  PASS  入口点识别 → ObjectARX  : ObjectARX (acrxEntryPoint)
+  PASS  大纲识别出 acrxEntryPoint  : acrxEntryPoint,myCommand
+  PASS  大纲识别出 myCommand  : acrxEntryPoint,myCommand
+  PASS  未知 API 被标记（acedNotARealFunction）  : 未知 API 'acedNotARealFunction'：SDK 索引里没有这个名字，检查拼写或对应的 include
+  PASS  已知 API 不误报  : acedRegCmds 被误报
+  PASS  括号不配对能报出来  : C1003:括号不匹配：'(' 与 '}' | C1004:括号 '{' 没有闭合
+  PASS  入口点识别 → NX Open  : NX Open (ufusr)
+C++ / CAD 二次开发 API 使用报告
+文件：sample.cpp
+入口点：ObjectARX (acrxEntryPoint)
+
+C++ API 索引：21062 条（ObjectARX 1685 · UF 2628 · NXOpen 16749）（新扫描），用时 4376 ms
+
+用到 API：4 个（已知 3，未知 1）
+
+[已知]
+  acedRegCmds   ← ObjectARX · accmd.h
+  acrxEntryPoint   ← ObjectARX · dbxEntryPoint.h
+  acutPrintf   ← ObjectARX · acutads.h
+
+[未知]（拼写错误、或 SDK 版本差异）
+  acedNotARealFunction
+
+[本文件结构] 2 项
+  function  acrxEntryPoint   (行 4)
+  function  myCommand   (行 11)
+
+  PASS  API 使用报告含已知/未知两段  : 20 行
+  PASS  IsCppFile(.cpp/.hxx/.h)  : 扩展名判定错误
+
+--- 4. 工程模板（生成 + 解析）
+  已创建 ObjectARX 工程：D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj
+  ! SDK 版本不匹配：ObjectARX 2015（acdb20.lib）vs 本机 AutoCAD 2025。编译可以过，但 .arx 在 2025 里加载会失败。
+  PASS  ARX 工程生成成功  : 已创建 ObjectARX 工程：D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj
+  PASS  ARX 工程可解析  : OK
+  PASS  识别为 ObjectARX  : ObjectARX
+  PASS  源文件列表含 .cpp  : D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.cpp
+  PASS  Include 指向 ObjectARX\inc  : D:\ObjectARX\ObjectARX 2015\inc;D:\ObjectARX\ObjectARX 2015\inc-x64;%(AdditionalIncludeDirectories)
+  PASS  依赖库含 acad.lib  : acad.lib;accore.lib;acapp.lib;rxapi.lib;acdb20.lib;%(AdditionalDependencies)
+  PASS  .def 已声明  : ArxDemo.def
+  PASS  .def 文件导出 acrxEntryPoint  : def 缺失导出
+  PASS  模板源码含 acrxEntryPoint 与 acedRegCmds  : 模板内容不含入口/注册
+  已创建 NX Open 工程：D:\Temp\fp-cpp-check-20261206-191738\NxDemo\NxDemo.vcxproj
+  PASS  NX 工程生成成功  : 已创建 NX Open 工程：D:\Temp\fp-cpp-check-20261206-191738\NxDemo\NxDemo.vcxproj
+  PASS  NX 工程可解析  : OK
+  PASS  识别为 NX Open  : NX Open
+  PASS  Include 指向 UGOPEN  : D:\Program Files\Siemens\NX 10.0\UGOPEN;D:\Program Files\Siemens\NX 10.0\UGOPEN\NXOpen;%(AdditionalIncludeDirectories)
+  PASS  依赖库含 libufun.lib  : libufun.lib;libnxopencpp.lib;%(AdditionalDependencies)
+  PASS  .def 导出 ufusr  : def 缺失导出
+
+--- 5. MSVC / MSBuild 输出解析
+  PASS  普通编译错误（文件+行+列+码）  : D:\p\ArxDemo.cpp(42,7): error C2065: "x": 未声明的标识符
+  PASS  链接错误（无文件位置）  : error LNK1181: 无法打开输入文件“acdb99.lib”
+  PASS  MSBuild 级错误（工具集缺失）  : error MSB8020: The build tools for v142 (Platform Toolset = 'v142') cannot be found.
+  PASS  警告不是错误  : ArxDemo.cpp(12,1): warning C4996: 'sprintf': deprecated
+  PASS  普通输出不误判  : 误判为 
+
+--- 6. 调试配置（VS 附加 / 宿主进程）
+  已写入调试配置：D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj.user
+  PASS  ARX .vcxproj.user 已生成  : D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj.user
+  PASS  宿主进程是 acad.exe  : <?xml version="1.0" encoding="utf-8"?>  <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">    <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">      <Debugg...
+  PASS  DebuggerFlavor=WindowsLocalDebugger  : <?xml version="1.0" encoding="utf-8"?>  <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">    <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">      <Debugg...
+  已写入调试配置：D:\Temp\fp-cpp-check-20261206-191738\NxDemo\NxDemo.vcxproj.user
+  PASS  NX .vcxproj.user 已生成  : D:\Temp\fp-cpp-check-20261206-191738\NxDemo\NxDemo.vcxproj.user
+  PASS  宿主进程是 ugraf.exe  : <?xml version="1.0" encoding="utf-8"?>  <Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">    <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">      <Debugg...
+  PASS  环境自检有输出  : notes=7
+  ✓ MSBuild：D:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe
+  ✓ 工具集：v141, v142, v143, v145（默认用 v145）
+  ✓ devenv.exe：D:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\devenv.exe
+  ✓ ObjectARX SDK：D:\ObjectARX\ObjectARX 2015
+    SDK 版本：acdb20（≈2015）
+    已装 AutoCAD：2025
+    ⚠ 版本不匹配：ARX 必须与 CAD 主版本一致，否则 .arx 无法加载。
+
+--- 7. 真编译（MSBuild + VS C++ 工具链）
+  [NX] MSBuild 退出码 0，用时 1.7s，错误 0 条
+  PASS  NX Open Release 编译成功  : exit=0
+  PASS  产出 DLL 存在  : D:\Temp\fp-cpp-check-20261206-191738\NxDemo\x64\Release\NxDemo.dll
+  产物: D:\Temp\fp-cpp-check-20261206-191738\NxDemo\x64\Release\NxDemo.dll  (35328 字节)
+  PASS  DLL 体积合理（>8KB）  : 35328 字节
+  PASS  部署成功  : 已部署到 D:\Temp\fp-cpp-check-20261206-191738\NxDemo\deploy\NxDemo.dll
+  部署: D:\Temp\fp-cpp-check-20261206-191738\NxDemo\deploy\NxDemo.dll
+  加载: NX 启动时自动加载：D:\Temp\fp-cpp-check-20261206-191738\NxDemo\deploy\NxDemo.dll | （放在 %UGII_USER_DIR%\startup；若没有 UGII_USER_DIR，手动复制到 NX 的 startup 目录）
+  ! ObjectARX SDK 是 2015（acdb20.lib），本机 AutoCAD 是 2025；ARX 必须与 CAD 主版本严格一致，编译出的 .arx 在 2025 里加载会失败。请换成对应版本的 ObjectARX SDK。
+  [ARX/cl] MSBuild 退出码 0，用时 2.1s，错误 0 条
+  PASS  ARX 源码编译通过（include + 语法）  : exit=0
+  [ARX] error LNK2019: 无法解析的外部符号 "__declspec(dllimport) public: bool __cdecl AcRxClass::isDerivedFrom(class AcRxClass const *)const " (__imp_?isDerivedFrom@AcRxClass@@QEBA_NPEBV1@@Z)，函数 acrxEntryPoint 中引用了该符号 [D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj]
+  [ARX] error LNK2019: 无法解析的外部符号 __imp_acrxSysRegistry，函数 acrxEntryPoint 中引用了该符号 [D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj]
+  [ARX] MSBuild 退出码 1，用时 1.3s，错误 2 条
+    ArxDemo.obj : error LNK2019: 无法解析的外部符号 "__declspec(dllimport) public: bool __cdecl AcRxClass::isDerivedFrom(class AcRxClass const *)const " (__imp_?isDerivedFrom@AcRxClass@@QEBA_NPEBV1@@Z)，函数 acrxEntryPoint 中引用了该符号 [D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj]
+    ArxDemo.obj : error LNK2019: 无法解析的外部符号 __imp_acrxSysRegistry，函数 acrxEntryPoint 中引用了该符号 [D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj]
+    D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\x64\Release\ArxDemo.dll : fatal error LNK1120: 2 个无法解析的外部命令 [D:\Temp\fp-cpp-check-20261206-191738\ArxDemo\ArxDemo.vcxproj]
+  SKIP  ARX 链接  : SDK 与 AutoCAD 版本不匹配（ObjectARX SDK 是 2015（acdb20.lib），本机 AutoCAD 是 2025；ARX 必须与 CAD 主版本严格一致，编译出的 .arx 在 2025 里加载会失败。请换成对应版本的 ObjectARX SDK。）；编译链路已验证，链接失败属于 SDK 版本问题
+==================================================================
+RESULT: PASS    通过 57 / 失败 0 / 跳过 1

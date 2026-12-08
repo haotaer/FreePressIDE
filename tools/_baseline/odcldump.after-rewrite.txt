@@ -1,0 +1,130 @@
+== FilterConverter.odcl -> True 解析成功：表单 1 个
+  pictures=0 declared=0
+  form b23a18a0-a841-4b3a-8cf5-51d9517e8dc6 type=1 0,0 0x0 title= iconId=-1
+    ctl FilterForm type=1 0,0 1200x700 text= title=按过滤器批量转换图层-FreePress
+    ctl btnCancel type=3 616,656 560x40 text= title=取消
+    ctl btnOK type=3 16,656 580x40 text= title=确定
+    ctl btnhelp type=3 696,625 120x25 text= title=帮助
+    ctl debugmode type=7 580,625 90x25 text= title=调试模式
+    ctl linetypebylayer type=7 285,625 280x25 text= title=线型随层(谨慎勾选,会导致线型改变)
+    ctl colorbylayer type=7 180,625 85x25 text= title=颜色随层
+    ctl btnDeselectAll type=3 96,625 60x25 text= title=全不选
+    ctl btnSelectAll type=3 8,625 64x25 text= title=全选
+    ctl gridux type=10 16,35 1170x575 text= title=
+    ctl rulesgrid type=33 16,36 1170x576 text= title=
+    ctl Label1 type=2 8,10 110x25 text= title=请选择csv文件
+    ctl FilterCSV type=9 115,10 350x24 text= title=
+    ctl btnSave type=3 470,10 50x25 text= title=保存
+    ctl btnSaveAs type=3 530,10 60x25 text= title=另存为
+    ctl btnDelete type=3 600,10 60x25 text= title=删除
+    ctl btnEdit type=3 670,10 48x25 text= title=编辑
+    ctl btnOpenFolder type=3 728,10 100x25 text= title=打开文件夹
+    ctl btnRefresh type=3 840,10 150x25 text= title=刷新csv文件列表
+== HZQB.odcl -> True 解析成功：表单 1 个
+  pictures=3 declared=3
+    pic id=100 type=1 130x130 png=8265B
+    pic id=101 type=1 130x130 png=4477B
+    pic id=102 type=1 130x130 png=4332B
+  form 462d2aad-aec1-491b-8053-c2137a742c87 type=1 0,0 0x0 title= iconId=-1
+    ctl qbbhform type=1 0,0 430x400 text= title=绘制球标-FreePress
+    ctl WZCComboBox type=9 296,200 120x28 text= title=
+    ctl Label11 type=2 88,200 40x25 text= title=颜色:
+    ctl EXITButton type=3 32,352 360x40 text= title=退出
+    ctl OptionButtonJ1 type=8 250,320 40x25 text= title=+1
+    ctl Label10 type=2 8,320 40x25 text= title=起始:
+    ctl J1OptionButton type=8 296,320 40x25 text= title=-1
+    ctl CCComboBox type=9 80,260 120x28 text=ComboBox1 title=ComboBox1
+    ctl TextHBox type=6 50,200 35x25 text=3 title=3
+    ctl Label9 type=2 8,296 130x25 text= title=起始编号
+    ctl Label8 type=2 10,230 130x25 text= title=圆圈和引线设置
+    ctl Label7 type=2 10,260 70x25 text= title=圆圈颜色:
+    ctl NOComboBox type=9 112,320 60x28 text=ComboBox1 title=ComboBox1
+    ctl Label5 type=2 176,320 70x25 text= title=递增模式:
+    ctl YCComboBox1 type=9 285,260 120x28 text=ComboBox1 title=ComboBox1
+    ctl Label6 type=2 210,260 70x25 text= title=引线颜色:
+    ctl textCComboBox type=9 128,200 120x28 text= title=
+    ctl Label4 type=2 256,200 40x25 text= title=样式:
+    ctl TextNOBox type=6 56,320 50x25 text=1 title=1
+    ctl Label3 type=2 10,200 36x25 text= title=高度:
+    ctl Label2 type=2 10,175 72x25 text= title=文字设置
+    ctl Label1 type=2 16,5 250x30 text= title=点击下方图片开始绘制球标
+    ctl qb3Button type=4 290,35 130x130 text= title=
+    ctl qb2Button type=4 150,35 130x130 text= title=
+    ctl qb1Button type=4 10,35 130x130 text= title=
+== InitForm.odcl -> True 解析成功：表单 1 个
+  pictures=0 declared=0
+  form 1fc098f0-25af-4687-ab85-102f414c3ce5 type=1 0,0 0x0 title= iconId=-1
+    ctl Initodcl type=1 0,0 480x200 text= title=FreePress绘图环境初始化
+    ctl OpenUerLayerFiles type=3 200,130 180x25 text= title=打开自定义图层文件
+    ctl ExportDimStyles type=3 320,70 150x25 text= title=导出当前标注样式
+    ctl ImportDimStyles type=3 200,70 110x25 text= title=导入标注样式
+    ctl btnHelp type=3 272,160 70x35 text= title=帮助
+    ctl btnCancel type=3 144,160 70x35 text= title=取消
+    ctl btnOK type=3 32,160 70x35 text= title=确定
+    ctl UpdateIniFromCADVars type=3 200,10 260x25 text= title=保存当前绘图环境为预设环境
+    ctl CreateUserLayer type=7 10,130 160x25 text= title=建立自定义图层
+    ctl CreateMLeaderStyles type=7 10,100 170x25 text= title=多重引线样式初始化
+    ctl CreateDimStyles type=7 10,70 160x25 text= title=标注样式初始化
+    ctl CreateTextStyles type=7 10,40 160x25 text= title=文字样式初始化
+    ctl SetCADVarsFromIni type=7 10,10 160x25 text= title=绘图环境初始化
+== PowerCalcula.odcl -> True 解析成功：表单 1 个
+  pictures=0 declared=0
+  form 899aadca-07a5-4861-9a42-f905b7d93673 type=1 0,0 0x0 title= iconId=-1
+    ctl PowerCalForm type=1 0,0 730x420 text= title=冲裁力脱料力弹簧压缩量计算-FreePress
+    ctl GetTButton type=3 144,35 40x25 text= title=测量
+    ctl shuchuListBox type=10 480,30 248x320 text= title=
+    ctl ColourListBox1 type=10 216,32 72x240 text= title=
+    ctl xingchengBox type=6 250,340 40x24 text=2 title=2
+    ctl Label18 type=2 176,340 72x24 text= title=弹簧行程:
+    ctl yuyaTextBox type=6 250,310 40x25 text=2 title=2
+    ctl Label17 type=2 175,310 72x25 text= title=预压长度:
+    ctl Label16 type=2 496,5 136x25 text= title=弹簧信息
+    ctl guigeList type=10 304,30 160x320 text= title=
+    ctl Label15 type=2 320,5 88x25 text= title=弹 簧 规 格
+    ctl Label14 type=2 216,5 64x25 text= title=弹簧颜色
+    ctl TextButton1 type=3 360,375 264x40 text= title=关    闭
+    ctl JSTextButton type=3 48,375 260x40 text= title=计    算
+    ctl NOTextBox type=6 88,340 80x25 text= title=
+    ctl Label13 type=2 8,340 70x25 text= title=弹簧个数:
+    ctl PSTextBox type=6 88,310 80x25 text= title=
+    ctl Label12 type=2 8,310 64x25 text= title=脱 料 力 :
+    ctl PRESSTextBox type=6 88,280 80x25 text= title=
+    ctl Label11 type=2 8,280 70x25 text= title=冲床吨位:
+    ctl Label10 type=2 10,250 72x25 text= title=计算结果
+    ctl SAFETextBox type=6 104,210 48x25 text=1.3 title=1.3
+    ctl Label9 type=2 12,210 90x25 text= title=安 全 系 数:
+    ctl StripCoefBox type=6 104,185 48x25 text=0.045 title=0.045
+    ctl Label8 type=2 8,185 90x25 text= title=脱料力系数:
+    ctl Label7 type=2 10,160 64x25 text= title=系数设置
+    ctl MComboBox type=9 50,95 104x24 text=ComboBox1 title=ComboBox1
+    ctl Label6 type=2 8,95 40x25 text= title=材质:
+    ctl Label5 type=2 148,125 35x24 text= title=MPa
+    ctl MPaBox1 type=6 80,125 64x25 text= title=
+    ctl Label4 type=2 5,125 70x25 text= title=抗剪强度:
+    ctl GetLongButton type=3 144,65 40x25 text= title=获取
+    ctl Long type=6 50,65 90x25 text= title=
+    ctl ThickBox type=6 50,35 90x25 text= title=
+    ctl Label3 type=2 10,65 40x25 text= title=线长:
+    ctl Label2 type=2 10,35 40x25 text= title=料厚:
+    ctl Label1 type=2 10,10 80x25 text= title=冲材设置
+== RYCalcula.odcl -> True 解析成功：表单 1 个
+  pictures=1 declared=1
+    pic id=100 type=1 400x180 png=29369B
+  form c5f0c8c6-57f4-4277-9294-fa16638036e0 type=1 0,0 0x0 title= iconId=-1
+    ctl RYForm type=1 0,0 450x480 text= title=抽芽高度和预冲孔计算-FreePress
+    ctl CButton type=3 256,305 168x40 text= title=关闭
+    ctl DButton type=3 256,255 168x40 text= title=计算预冲孔径D
+    ctl hButton type=3 256,208 168x40 text= title=计算抽芽高度H
+    ctl Label7 type=2 24,445 408x30 text= title=本程序是按体积不变的原理计算,结果仅供参考!
+    ctl Label6 type=2 24,400 408x45 text= title=输入料厚,抽芽内外径,根据预冲孔直径计算出抽芽高度;或根据抽芽高度计算出预冲孔直径.
+    ctl Label5 type=2 20,340 105x30 text= title=抽芽高度H
+    ctl Label4 type=2 20,305 105x30 text= title=预冲孔径D:
+    ctl Label3 type=2 20,270 105x30 text= title=抽芽外径D2:
+    ctl Label2 type=2 20,235 105x30 text= title=抽芽内径D1:
+    ctl Label1 type=2 20,200 105x30 text= title=材料厚度T:
+    ctl editheightyh type=6 136,340 96x30 text= title=
+    ctl editheightyd type=6 136,305 96x30 text= title=
+    ctl editheightyD2 type=6 136,270 96x30 text= title=
+    ctl editheightyD1 type=6 136,235 96x30 text= title=
+    ctl editheightyt type=6 136,200 96x30 text= title=
+    ctl PictureBox1 type=13 25,8 400x180 text= title=

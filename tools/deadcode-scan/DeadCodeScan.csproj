@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>DeadCodeScan</AssemblyName>
+    <RootNamespace>DeadCodeScan</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <!-- 用 .NET SDK 自带的 Roslyn（与编译器同版本，能解析最新语法） -->
+    <SdkRoslynDir Condition="'$(SdkRoslynDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildBinPath)/Roslyn/bincore'))</SdkRoslynDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CodeAnalysis">
+      <HintPath>$(SdkRoslynDir)/Microsoft.CodeAnalysis.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp">
+      <HintPath>$(SdkRoslynDir)/Microsoft.CodeAnalysis.CSharp.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
