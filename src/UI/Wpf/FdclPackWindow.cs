@@ -18,6 +18,9 @@ namespace FreePressIde.UI.Wpf
         private readonly PasswordBox _password = new PasswordBox();
         private readonly CheckBox _compress = new CheckBox { Content = "压缩（Deflate）", IsChecked = true };
         private readonly CheckBox _embedPassword = new CheckBox { Content = "把密码写进 LSP（仅内部调试）", IsChecked = false };
+        private readonly TextBox _licenseDays = new TextBox { Width = 60, Text = "0", ToolTip = "到期天数：0 = 永久" };
+        private readonly CheckBox _bindMachine = new CheckBox { Content = "绑定本机", IsChecked = false };
+        private readonly TextBox _licenseNote = new TextBox { Width = 180, ToolTip = "许可证备注（可空）" };
         private readonly TextBox _log = new TextBox();
         private readonly TextBlock _summary = new TextBlock();
 
@@ -57,6 +60,15 @@ namespace FreePressIde.UI.Wpf
             _embedPassword.Margin = new Thickness(12, 0, 0, 0);
             options.Children.Add(_embedPassword);
             top.Children.Add(options);
+
+            StackPanel licenseRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            licenseRow.Children.Add(new TextBlock { Text = "许可证：到期天数", VerticalAlignment = VerticalAlignment.Center });
+            _licenseDays.Margin = new Thickness(4, 0, 12, 0);
+            licenseRow.Children.Add(_licenseDays);
+            licenseRow.Children.Add(_bindMachine);
+            licenseRow.Children.Add(new TextBlock { Text = "备注", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 4, 0) });
+            licenseRow.Children.Add(_licenseNote);
+            top.Children.Add(licenseRow);
             Grid.SetRow(top, 0);
             root.Children.Add(top);
 
@@ -136,17 +148,53 @@ namespace FreePressIde.UI.Wpf
             return FdclSerializer.Serialize(doc);
         }
 
+        private FdclLicense BuildLicense()
+        {
+            int days;
+            if (!int.TryParse(_licenseDays.Text.Trim(), out days) || days < 0) days = 0;
+            bool bound = _bindMachine.IsChecked == true;
+            string note = _licenseNote.Text.Trim();
+            if (days == 0 && !bound && string.IsNullOrEmpty(note)) return null;
+            DateTime? expires = days > 0 ? DateTime.UtcNow.AddDays(days) : (DateTime?)null;
+            FdclLicense license = new FdclLicense
+            {
+                ExpiresUtc = expires,
+                MachineId = bound ? FdclBinary.CurrentMachineId() : string.Empty,
+                Note = note
+            };
+            return license;
+        }
+
         private void Compile()
         {
             try
             {
                 string json = SourceJson();
                 if (json == null) return;
-                byte[] data = FdclBinary.Compile(json, _password.Password, _compress.IsChecked == true);
+                FdclLicense license = BuildLicense();
+                if (license != null && string.IsNullOrEmpty(_password.Password))
+                {
+                    MessageBox.Show(this, "许可证必须配合密码签名，请先输入密码。", "FDCL", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
                 string output = ResolveOutput(".fdb");
-                File.WriteAllBytes(output, data);
-                _log.AppendText("已生成 " + output + "（" + data.Length + " 字节）" + Environment.NewLine);
-                _log.AppendText("  " + FdclBinary.Describe(data) + Environment.NewLine);
+                FdclCompileResult result = FdclIncrementalCompiler.Compile(new FdclCompileRequest
+                {
+                    SourcePath = _sourcePath,
+                    OutputPath = output,
+                    Password = _password.Password,
+                    Compress = _compress.IsChecked == true,
+                    License = license
+                });
+                if (!result.Success)
+                {
+                    MessageBox.Show(this, result.Message, "FDCL", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                _log.AppendText((result.Skipped ? "跳过：" : "已生成 ") + output + "（" + result.BinarySize + " 字节）" + Environment.NewLine);
+                _log.AppendText("  " + result.Message + Environment.NewLine);
+                _log.AppendText("  " + FdclBinary.Describe(File.ReadAllBytes(output)) + Environment.NewLine);
+                if (license != null) _log.AppendText("  许可证：" + license.Describe() + Environment.NewLine);
                 _log.AppendText("  加密时请设置 FREEPRESS_FDCL_KEY=" + (_password.Password.Length > 0 ? "***" : "（未加密）") + Environment.NewLine);
             }
             catch (Exception ex)
@@ -161,7 +209,13 @@ namespace FreePressIde.UI.Wpf
             {
                 string json = SourceJson();
                 if (json == null) return;
-                byte[] data = FdclBinary.Compile(json, _password.Password, _compress.IsChecked == true);
+                FdclLicense license = BuildLicense();
+                if (license != null && string.IsNullOrEmpty(_password.Password))
+                {
+                    MessageBox.Show(this, "许可证必须配合密码签名，请先输入密码。", "FDCL", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                byte[] data = FdclBinary.Compile(json, _password.Password, _compress.IsChecked == true, license);
                 FdclDocument doc = FdclSerializer.Deserialize(json);
                 string form = doc.Dialogs.Count > 0 ? doc.Dialogs[0].Name : string.Empty;
                 if (string.IsNullOrEmpty(form) && doc.Dialogs.Count > 0)

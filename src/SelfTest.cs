@@ -63,6 +63,8 @@ namespace FreePressIde
             Try("模板能力清单与 AI 工程工具", TestTemplateGuidesAndTools);
             Try("工作区持久化（已打开工程恢复）", TestWorkspaceSettings);
             Try("FDCL 二进制编译/读取/加密（FDB1）", TestFdclBinary);
+            Try("FDCL 许可证（到期/机器绑定/签名）", TestFdclLicense);
+            Try("FDCL 增量编译（未变跳过/只报变化对话框）", TestFdclIncremental);
             Try("FDCL JSON 读取器（CAD 运行时同款）", TestFdclJsonReader);
             Try("FDCL 内嵌 LSP（base64 往返）", TestFdclLispEmbed);
             Try("工程调试方案（CAD/UG 宿主 + FDCL 联动）", TestProjectDebugPlan);
@@ -1396,6 +1398,111 @@ namespace FreePressIde
             }
         }
 
+        private static void TestFdclLicense()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressFdbLic_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string json = FreePressIde.Fdcl.FdclSerializer.Serialize(BuildFdclFixture());
+                string machine = FreePressIde.Fdcl.FdclBinary.CurrentMachineId();
+                Check(!string.IsNullOrEmpty(machine), "机器码为空");
+
+                var license = new FreePressIde.Fdcl.FdclLicense
+                {
+                    ExpiresUtc = DateTime.UtcNow.AddDays(7),
+                    MachineId = machine,
+                    Note = "自测"
+                };
+                byte[] bin = FreePressIde.Fdcl.FdclBinary.Compile(json, "licpw", true, license);
+                string text, error;
+                FreePressIde.Fdcl.FdclLicense read;
+                Check(FreePressIde.Fdcl.FdclBinary.TryRead(bin, "licpw", out text, out read, out error), "许可证包读取失败：" + error);
+                Check(read != null && read.Note == "自测", "许可证备注没有还原");
+                Check(read != null && read.MatchesMachine(machine), "许可证机器码不匹配");
+
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(bin,
+                        new FreePressIde.Fdcl.FdclReadOptions { Password = "licpw", MachineId = "OTHER" },
+                        out text, out read, out error), "换机器后许可证仍被接受");
+
+                var expired = new FreePressIde.Fdcl.FdclLicense
+                {
+                    ExpiresUtc = DateTime.UtcNow.AddDays(-1),
+                    MachineId = machine
+                };
+                byte[] expiredBin = FreePressIde.Fdcl.FdclBinary.Compile(json, "licpw", true, expired);
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(expiredBin, "licpw", out text, out read, out error), "过期许可证仍被接受");
+                Check(FreePressIde.Fdcl.FdclBinary.TryRead(expiredBin,
+                        new FreePressIde.Fdcl.FdclReadOptions { Password = "licpw", EnforceLicense = false },
+                        out text, out read, out error), "关闭强制后仍读不了过期包：" + error);
+
+                byte[] tampered = (byte[])bin.Clone();
+                tampered[tampered.Length - 1] ^= 0x5A;
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(tampered, "licpw", out text, out read, out error), "篡改许可证段没有被拦");
+
+                bool threw = false;
+                try { FreePressIde.Fdcl.FdclBinary.Compile(json, string.Empty, true, license); }
+                catch (ArgumentException) { threw = true; }
+                Check(threw, "无密码时不应允许写许可证");
+                Note("许可证可往返；跨机器/过期/篡改均拒绝；关闭强制可只读内容");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestFdclIncremental()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressFdbInc_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                FreePressIde.Fdcl.FdclDocument doc = BuildFdclFixture();
+                var second = new FreePressIde.Fdcl.FdclControl(FreePressIde.Fdcl.FdclControlType.Dialog)
+                {
+                    Name = "SecondDlg",
+                    Key = "dlg2"
+                };
+                second.Properties.Add(new FreePressIde.Fdcl.FdclProperty("Title", "第二个"));
+                doc.Dialogs.Add(second);
+
+                string source = Path.Combine(dir, "panel.fdcl");
+                string output = Path.Combine(dir, "panel.fdb");
+                File.WriteAllText(source, FreePressIde.Fdcl.FdclSerializer.Serialize(doc));
+
+                var request = new FreePressIde.Fdcl.FdclCompileRequest
+                {
+                    SourcePath = source,
+                    OutputPath = output,
+                    Password = "incremental",
+                    Compress = true
+                };
+                FreePressIde.Fdcl.FdclCompileResult first = FreePressIde.Fdcl.FdclIncrementalCompiler.Compile(request);
+                Check(first.Success && !first.Skipped, "首次编译没有产出：" + first.Message);
+                Check(first.ChangedDialogs.Count == 2, "首次应报告 2 个对话框，实际 " + first.ChangedDialogs.Count);
+
+                FreePressIde.Fdcl.FdclCompileResult secondRun = FreePressIde.Fdcl.FdclIncrementalCompiler.Compile(request);
+                Check(secondRun.Success && secondRun.Skipped, "源文件未变时应跳过编译：" + secondRun.Message);
+
+                doc.Dialogs[0].Properties.Add(new FreePressIde.Fdcl.FdclProperty("Height", 333));
+                File.WriteAllText(source, FreePressIde.Fdcl.FdclSerializer.Serialize(doc));
+                FreePressIde.Fdcl.FdclCompileResult third = FreePressIde.Fdcl.FdclIncrementalCompiler.Compile(request);
+                Check(third.Success && !third.Skipped, "修改后应重新编译：" + third.Message);
+                Check(third.ChangedDialogs.Count == 1 && third.ChangedDialogs[0].Contains("TestDlg"),
+                    "应只报告 TestDlg 变化，实际：" + string.Join("、", third.ChangedDialogs));
+
+                string text, error;
+                Check(FreePressIde.Fdcl.FdclBinary.TryReadFile(output, "incremental", out text, out error), "增量产物读不回：" + error);
+                Check(text.Contains("SecondDlg") && text.Contains("333"), "增量产物缺少对话框或修改");
+                Note("首次全编、二次跳过、改一个窗体只报告该窗体；产物仍可读");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
         private static void TestFdclJsonReader()
         {
             string json = FreePressIde.Fdcl.FdclSerializer.Serialize(BuildFdclFixture());
@@ -1468,6 +1575,20 @@ namespace FreePressIde
                 Check(plan.HostExe.EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase), "没有采用工程属性里的宿主");
                 Check(plan.LoadCommands.Any(c => c.Contains("fdcl:project-load")), "调试方案没有 FDCL 加载命令");
                 Check(plan.LoadCommands.Any(c => c.Contains("(c:cadtest)")), "调试方案没有启动命令");
+
+                string script = Path.Combine(dir, "debug.scr");
+                string report = Path.Combine(dir, "debug.report.txt");
+                string scriptError = ProjectDebugPlanner.WriteAutoCadScript(plan, script, report);
+                Check(string.IsNullOrEmpty(scriptError), "生成 .scr 失败：" + scriptError);
+                string scriptText = File.ReadAllText(script);
+                Check(scriptText.Contains("FILEDIA") && scriptText.Contains("CMDDIA"), ".scr 缺少 FILEDIA/CMDDIA");
+                Check(scriptText.Contains("fdcl:project-load"), ".scr 缺少 FDCL 加载");
+                Check(scriptText.Contains("FREEPRESS-SCRIPT-OK"), ".scr 缺少完成报告");
+                Check(ProjectDebugPlanner.BuildAutoCadCommandLine(plan, script).Contains("/b"), "acad /b 命令行不正确");
+                var netloadPlan = new DebugProjectPlan { HostKind = "AutoCAD", HostExe = "acad.exe" };
+                netloadPlan.LoadCommands.Add("NETLOAD \"C:\\demo\\Plugin.dll\"");
+                string netloadScript = ProjectDebugPlanner.BuildAutoCadScript(netloadPlan, report);
+                Check(netloadScript.Contains("(command \"_.NETLOAD\" \"C:\\\\demo\\\\Plugin.dll\")"), "NETLOAD 没有转换成脚本调用");
 
                 string prj = Path.Combine(dir, "LispDemo.prj");
                 File.WriteAllText(prj, "# test\nfile=a.lsp\n");

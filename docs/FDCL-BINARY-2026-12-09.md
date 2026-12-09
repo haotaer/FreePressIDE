@@ -96,9 +96,53 @@ IDE `--selftest` 新增 4 条，合计 42 条全通过：
 - 加密保护的是“随手改包/明文拷走”，不是强 DRM：密码最终要交给运行时，能调试进程的人仍可截获。
 - `.fdb` 目前不参与 LSP 工程的编译依赖图；改名/删除时由工程引用编辑层按普通文件处理。
 
-## 七、下一步
+## 七、扩展项落实（2026-12-09 第二轮）
 
-1. 给 `.fdb` 增加许可证绑定（机器码/到期时间），在 HMAC 之后追加签名段。
-2. FDCL 增量编译：设计器保存时只重编变化的对话框。
-3. 调试方案直接生成 AutoCAD `.scr` 启动脚本，减少手工粘贴。
-4. 运行时把 `fdcl:embed-load` 的临时文件做成进程内缓存，重复加载不再写盘。
+下面四项已在同一分支实现并自测，不再列为“下一步”。
+
+### 7.1 许可证段（FDB2）
+
+- 头部版本升为 `2`，主 MAC 之后追加 `FDL1` 许可证段：
+  `FDL1 | flags(1) | reserved(3) | expiresTicks(8, UTC) | machineLen(4)+机器码 | noteLen(4)+备注 | HMAC-SHA256(32)`。
+- 许可证段的 HMAC 用主密钥派生的 `macKey` 覆盖“FDL1 到备注”整段；改一个字节即失败。
+- 必须同时设置密码：未加密包不能带许可证（`Compile` 抛 `ArgumentException`），因为签名密钥来自 PBKDF2。
+- 读取时 `FdclReadOptions` 默认 `EnforceLicense=true`：过期、机器码不符都拒绝；调试/排障可置 `false` 只读内容。
+- 机器码：`MachineName + OSVersion + 系统盘卷序列号` 的 SHA-256 前 16 位（`GetVolumeInformationW`，失败回退机器名）。
+- 打包窗口新增“许可证：到期天数 / 绑定本机 / 备注”，0 天表示永久；`FdclLicense.Describe()` 会写进日志。
+
+### 7.2 FDCL 增量编译
+
+- `FdclIncrementalCompiler` 以“对话框”为单位缓存：`<output>.fdb.cache` 保存每个 dialog 的 SHA-256 与 JSON。
+- 源文件、密码、压缩开关、许可证都没变、产物存在 → 直接跳过，不写盘。
+- 只改一个窗体时，未变化对话框复用缓存 JSON，不重新序列化；返回 `ChangedDialogs`，打包日志显示“已重编 N 个变化项：…”。
+- 最终 `.fdb` 仍是完整 FDB1/2 容器，运行时不需要改；缓存只影响编译过程。
+- 换密码/压缩/许可证会自动视为整体变化，避免拿到旧产物。
+
+### 7.3 AutoCAD `.scr` 启动脚本
+
+- `ProjectDebugPlanner.BuildAutoCadScript(plan, reportPath)` 生成：
+  `FILEDIA 0`、`CMDDIA 0`、`EXPERT 5`、`CMDECHO 0`，随后把方案里的命令逐条转成脚本行。
+- `NETLOAD "x.dll"` 转成 `(command "_.NETLOAD" "x.dll")`；`arxload`/`(load …)`/`fdcl:project-load` 原样保留；`NX:` 行跳过。
+- 末尾写 `FREEPRESS-SCRIPT-OK` 到报告文件，并 `princ` 完成标记，便于无人值守判断脚本是否跑到。
+- 调试窗口新增“生成 .scr”，输出 `FreePressDebug.scr` 与 `FreePressDebug.report.txt`，并显示 `acad.exe /b "script"` 命令行。
+- 限制不变：真实桌面 AutoCAD 的脚本执行仍需人工/COM 触发；无头 `accoreconsole` 不可用。
+
+### 7.4 `fdcl:embed-load` 进程内缓存
+
+- `FdclLispApi.ResolveEmbedFile(bytes, key, out reused)`：按“key + 数据 SHA-256 前 16 位”缓存临时文件路径。
+- 同一 CAD 进程重复 `(fdcl:embed-load …)` 时命中缓存，不再重写 `%TEMP%\FreePress\fdcl-embed\*.fdb`，日志打印“复用缓存 …”。
+- 缓存只活在进程内，退出即失效；不同数据/不同 key 不会串包。
+
+### 7.5 本轮自测
+
+- IDE `--selftest` 新增 2 条（许可证、增量编译），合计 44 条全通过。
+- 运行时 `FdclSelfTest` 新增第 15 节（embed 缓存复用，文件时间不变）与第 16 节（许可证往返/跨机器/过期）。
+- `.scr` 在“工程调试方案”自测里校验：FILEDIA/CMDDIA、FDCL 加载、完成报告、`/b` 命令行、NETLOAD 转换。
+- `ProjectMgmtCheck` 仍 `ALL PASSED`；`--menutest` 仍 `ALL PASSED`；runtime net48/net8 与宿主构建通过。
+
+## 八、仍存在的边界
+
+- 许可证不是强 DRM：能调试进程的人仍可截获密码与明文 JSON；它的作用是阻止改包、复制到别的机器、过期继续用。
+- 增量缓存不监控“引用的图片/脚本资源”变化；这类外部资源变更请删 `.fdb.cache` 或改一次窗体强制重编。
+- `.scr` 的 `NETLOAD` 依赖 `FILEDIA=0` 的 CAD 版本行为；个别版本仍弹选择框时，改用 `arxload` 或手工 NETLOAD。
+

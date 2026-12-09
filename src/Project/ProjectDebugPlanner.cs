@@ -164,6 +164,81 @@ namespace FreePressIde.Project
             return plan;
         }
 
+        /// <summary>
+        /// 生成 AutoCAD 启动脚本（.scr）：关掉文件对话框，依次 NETLOAD/ARXLOAD/加载 LISP/FDCL，
+        /// 最后写一份“脚本跑到了”的报告文件，便于无人值守自测。
+        /// 这是给 acad.exe /b script.scr 用的，不依赖手点。
+        /// </summary>
+        public static string BuildAutoCadScript(DebugProjectPlan plan, string reportPath)
+        {
+            if (plan == null) return string.Empty;
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("; FreePressIDE 调试脚本 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("; 工程：" + plan.ProjectPath);
+            sb.AppendLine("FILEDIA");
+            sb.AppendLine("0");
+            sb.AppendLine("CMDDIA");
+            sb.AppendLine("0");
+            sb.AppendLine("EXPERT");
+            sb.AppendLine("5");
+            sb.AppendLine("(setvar \"CMDECHO\" 0)");
+            foreach (string command in plan.LoadCommands)
+            {
+                string line = ToScriptLine(command);
+                if (!string.IsNullOrEmpty(line)) sb.AppendLine(line);
+            }
+            if (!string.IsNullOrEmpty(reportPath))
+            {
+                string escaped = reportPath.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                sb.AppendLine("(progn (setq __fp_f (open \"" + escaped + "\" \"w\")) (write-line \"FREEPRESS-SCRIPT-OK\" __fp_f) (close __fp_f) (princ))");
+            }
+            sb.AppendLine("(princ \"\\nFREEPRESS-SCRIPT-DONE\\n\")");
+            sb.AppendLine("(princ)");
+            return sb.ToString();
+        }
+
+        public static string WriteAutoCadScript(DebugProjectPlan plan, string scriptPath, string reportPath)
+        {
+            if (plan == null) return "没有调试方案。";
+            if (string.IsNullOrEmpty(scriptPath)) return "脚本路径为空。";
+            if (!string.Equals(plan.HostKind, "AutoCAD", StringComparison.OrdinalIgnoreCase))
+                return "当前工程的宿主不是 AutoCAD（" + plan.HostKind + "），不生成 .scr。";
+            try
+            {
+                string dir = Path.GetDirectoryName(scriptPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(scriptPath, BuildAutoCadScript(plan, reportPath), new System.Text.UTF8Encoding(false));
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return "写脚本失败：" + ex.Message;
+            }
+        }
+
+        /// <summary>acad.exe /b 的命令行，供界面显示或直接启动。</summary>
+        public static string BuildAutoCadCommandLine(DebugProjectPlan plan, string scriptPath)
+        {
+            if (plan == null || string.IsNullOrEmpty(plan.HostExe) || string.IsNullOrEmpty(scriptPath)) return string.Empty;
+            return "\"" + plan.HostExe + "\" /b \"" + scriptPath + "\"";
+        }
+
+        private static string ToScriptLine(string command)
+        {
+            if (string.IsNullOrEmpty(command)) return string.Empty;
+            string trimmed = command.Trim();
+            if (trimmed.StartsWith("(", StringComparison.Ordinal)) return trimmed;
+            if (trimmed.StartsWith("NX:", StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            if (trimmed.StartsWith("NETLOAD", StringComparison.OrdinalIgnoreCase))
+            {
+                string path = trimmed.Substring("NETLOAD".Length).Trim().Trim('"');
+                return "(command \"_.NETLOAD\" \"" + path.Replace("\\", "\\\\") + "\")";
+            }
+            if (trimmed.StartsWith("arxload", StringComparison.OrdinalIgnoreCase)) return trimmed;
+            if (trimmed.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) return "(command \"_.NETLOAD\" \"" + trimmed.Trim('"') + "\")";
+            return trimmed;
+        }
+
         /// <summary>启动宿主（带环境变量/参数），返回 pid；失败返回 0 并给出原因。</summary>
         public static int Launch(DebugProjectPlan plan, Action<string> log, out string message)
         {

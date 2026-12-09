@@ -57,6 +57,7 @@ namespace FreePressIde.UI.Wpf
             buttons.Children.Add(Button("构建", DoBuild));
             buttons.Children.Add(Button("启动宿主", DoLaunch));
             buttons.Children.Add(Button("复制加载命令", CopyCommands));
+            buttons.Children.Add(Button("生成 .scr", DoScript));
             buttons.Children.Add(Button("关闭", Close));
             Grid.SetRow(buttons, 2);
             root.Children.Add(buttons);
@@ -99,6 +100,32 @@ namespace FreePressIde.UI.Wpf
             {
                 _output.AppendText("宿主起来后逐条执行：" + Environment.NewLine);
                 foreach (string cmd in _plan.LoadCommands) _output.AppendText("  " + cmd + Environment.NewLine);
+            }
+        }
+
+        private void DoScript()
+        {
+            try
+            {
+                string dir = string.IsNullOrEmpty(_plan.WorkingDir)
+                    ? System.IO.Path.GetDirectoryName(_plan.ProjectPath)
+                    : _plan.WorkingDir;
+                if (string.IsNullOrEmpty(dir)) dir = System.IO.Path.GetTempPath();
+                string script = System.IO.Path.Combine(dir, "FreePressDebug.scr");
+                string report = System.IO.Path.Combine(dir, "FreePressDebug.report.txt");
+                string error = ProjectDebugPlanner.WriteAutoCadScript(_plan, script, report);
+                if (!string.IsNullOrEmpty(error))
+                {
+                    _output.AppendText(error + Environment.NewLine);
+                    return;
+                }
+                _output.AppendText("已生成脚本：" + script + Environment.NewLine);
+                _output.AppendText("报告文件：" + report + Environment.NewLine);
+                _output.AppendText("启动：" + ProjectDebugPlanner.BuildAutoCadCommandLine(_plan, script) + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                _output.AppendText("生成脚本失败：" + ex.Message + Environment.NewLine);
             }
         }
 

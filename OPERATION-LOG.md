@@ -338,3 +338,26 @@ ps1 脚本实测运行通过（退出码 0，均输出"构建完成"）。
 ### 已知限制
 - 无头 `accoreconsole` 无法 NETLOAD 带 WPF 的 FDCL 插件，真实 CAD 内弹窗仍需桌面 AutoCAD 手工验证一次。
 - 加密是防改包/防明文拷走，不是强 DRM。
+## 十四、FDCL 扩展项落实（2026-12-09 第二轮）
+
+### 新增
+- `src/Fdcl/FdclBinary.cs`：`FdclLicense` / `FdclReadOptions`、FDB2 许可证段（FDL1 + HMAC）、`CurrentMachineId()`、`BuildLicenseSection` / `ParseLicenseSection`。
+- `src/Fdcl/FdclIncrementalCompiler.cs`：按对话框 SHA-256 + JSON 的增量编译缓存（`.fdb.cache`）。
+- `src/Project/ProjectDebugPlanner.cs`：`BuildAutoCadScript` / `WriteAutoCadScript` / `BuildAutoCadCommandLine`。
+- `FreeFdclRuntime/FdclLispApi.cs`：`ResolveEmbedFile` 进程内缓存（key + hash，重复加载不写盘）。
+
+### 修改
+- `FdclBinary.Compile/TryRead/TryReadFile`：版本 1/2 兼容；许可证强制校验到期与机器码；无密码禁止写许可证。
+- `FdclPackWindow`：许可证行（到期天数/绑定本机/备注）；编译改走增量器并显示变化对话框。
+- `ProjectDebugWindow`：新增“生成 .scr”（脚本+报告+`acad /b` 命令行）。
+- `FdclSelfTest`：新增第 15 节 embed 缓存、第 16 节许可证。
+- `SelfTest`：新增许可证、增量编译、`.scr` 校验。
+- `docs/FDCL-BINARY-2026-12-09.md` 第七章改写为“已落实”；`FDCL-GUIDE.md`、`README.md` 同步。
+
+### 自测
+- IDE `--selftest` 44 条全通过。
+- `ProjectMgmtCheck` `ALL PASSED`；`--menutest` `ALL PASSED`。
+- `FreeFdclRuntime` net48/net8 构建通过。
+
+### 边界
+- 许可证/加密不是强 DRM；增量缓存不跟踪外部图片/脚本资源；`.scr` 的 NETLOAD 依赖 FILEDIA=0 的版本行为。

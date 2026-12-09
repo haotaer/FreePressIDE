@@ -90,6 +90,10 @@ namespace FreePressIde.Fdcl.AutoCAD
         ///   (fdcl:embed-load base64 "key" "Form" ["password"])
         /// 返回 key（加载成功但没指定 Form）或 T；失败 nil。
         /// </summary>
+        private static readonly object EmbedCacheLock = new object();
+        private static readonly System.Collections.Generic.Dictionary<string, string> EmbedCache =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         [LispFunction("fdcl:embed-load")]
         public static ResultBuffer EmbedLoad(ResultBuffer args)
         {
@@ -120,15 +124,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                     return Lisp.ToNil();
                 }
 
-                string dir = Path.Combine(Path.GetTempPath(), "FreePress", "fdcl-embed");
-                Directory.CreateDirectory(dir);
-                string hash;
-                using (SHA256 sha = SHA256.Create())
-                {
-                    hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", string.Empty).Substring(0, 16);
-                }
-                string path = Path.Combine(dir, (string.IsNullOrEmpty(key) ? "embed" : SanitizeFileName(key)) + "-" + hash + ".fdb");
-                File.WriteAllBytes(path, bytes);
+                string path;
+                bool reused;
+                path = ResolveEmbedFile(bytes, key, out reused);
+                FdclSession.Log((reused ? "embed-load：复用缓存 " : "embed-load：写入临时文件 ") + path);
 
                 string error;
                 FdclProjectInfo info = FdclSession.LoadProject(path, key, true, out error);
@@ -151,6 +150,37 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
                 return Lisp.ToT();
             });
+        }
+
+        /// <summary>
+        /// 把内嵌 FDB1 落到进程临时目录；同一进程里相同数据+key 只写一次，
+        /// 重复 (fdcl:embed-load ...) 直接复用已有文件，返回 reused=true。
+        /// </summary>
+        public static string ResolveEmbedFile(byte[] bytes, string key, out bool reused)
+        {
+            reused = false;
+            if (bytes == null || bytes.Length == 0) return string.Empty;
+            string dir = Path.Combine(Path.GetTempPath(), "FreePress", "fdcl-embed");
+            Directory.CreateDirectory(dir);
+            string hash;
+            using (SHA256 sha = SHA256.Create())
+            {
+                hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", string.Empty).Substring(0, 16);
+            }
+            string cacheKey = (string.IsNullOrEmpty(key) ? "embed" : SanitizeFileName(key)) + "-" + hash;
+            lock (EmbedCacheLock)
+            {
+                string cached;
+                if (EmbedCache.TryGetValue(cacheKey, out cached) && File.Exists(cached))
+                {
+                    reused = true;
+                    return cached;
+                }
+                string path = Path.Combine(dir, cacheKey + ".fdb");
+                File.WriteAllBytes(path, bytes);
+                EmbedCache[cacheKey] = path;
+                return path;
+            }
         }
 
         private static string SanitizeFileName(string name)

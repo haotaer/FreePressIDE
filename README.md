@@ -578,14 +578,16 @@ FDCL 不再只能是明文 `.fdcl`：
 
 - **FDB1 二进制**：Deflate + 可选 AES-256-CBC，HMAC-SHA256 先验后解；密码来自参数或 `FREEPRESS_FDCL_KEY`。
 - **CAD 运行时直接读**：`FdclProjectLoader` 识别 `.fdb`，`FdclJsonReader` 在 net48 下也能解析设计器 JSON（以前读 `.fdcl` 是 0 个对话框）。
-- **内嵌 LSP**：`工具 > FDCL 打包 > 导出内嵌 LSP`，生成 `(fdcl:embed-load base64 key form)`，不用再单独分发文件；运行时落到临时目录后走正常加载，事件/断点一致。
+- **内嵌 LSP**：`工具 > FDCL 打包 > 导出内嵌 LSP`，生成 `(fdcl:embed-load base64 key form)`，不用再单独分发文件；运行时落到临时目录后走正常加载，事件/断点一致；同一进程重复加载复用缓存，不重复写盘。
+- **许可证（FDB2）**：可选到期天数、绑定本机、备注，签名段跟在主 MAC 之后；过期/换机拒绝加载，`FdclReadOptions.EnforceLicense=false` 仅供排障。
+- **增量编译**：`.fdb.cache` 按对话框记 SHA-256，源文件没变直接跳过；改一个窗体只报告并复用其余 JSON。
 - **入口**：`工具 > FDCL 打包`、工程树双击 `.fdb`、命令 `fdcl.pack`。
 
 ## 工程调试（CAD / UG 联动）
 
 工程属性新增“调试（CAD / UG 联动）”：宿主 exe、启动命令、联动 FDCL、FDCL 键、环境变量、启动参数。
 
-- `工具 > 工程调试方案`（`project.debugPlan`）按工程类型给出宿主、构建步骤、`NETLOAD`/`arxload`/`(load)`/`NX Open` 命令和 FDCL 加载命令，可一键构建/启动宿主/复制命令。
+- `工具 > 工程调试方案`（`project.debugPlan`）按工程类型给出宿主、构建步骤、`NETLOAD`/`arxload`/`(load)`/`NX Open` 命令和 FDCL 加载命令，可一键构建/启动宿主/复制命令，并可生成 AutoCAD `.scr` 启动脚本+报告文件。
 - F5 插件调试会采用工程属性里的宿主与环境变量，不再只存不用。
 
 详见 `docs/FDCL-BINARY-2026-12-09.md`。

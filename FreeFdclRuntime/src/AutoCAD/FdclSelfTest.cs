@@ -668,6 +668,48 @@ namespace FreePressIde.Fdcl.AutoCAD
                 report.AppendLine("14) FDB1 FAILED " + ex.Message);
             }
 
+            // 15) 内嵌 FDCL 的进程内缓存：同样的字节第二次不再写临时文件
+            try
+            {
+                byte[] cacheBytes = FdclBinary.Compile("{\"dialogs\":[]}", string.Empty, false);
+                bool reused1, reused2;
+                string p1 = FdclLispApi.ResolveEmbedFile(cacheBytes, "cachetest", out reused1);
+                DateTime t1 = System.IO.File.GetLastWriteTimeUtc(p1);
+                System.Threading.Thread.Sleep(30);
+                string p2 = FdclLispApi.ResolveEmbedFile(cacheBytes, "cachetest", out reused2);
+                bool same = p1 == p2 && System.IO.File.Exists(p2) && reused2 && !reused1
+                            && System.IO.File.GetLastWriteTimeUtc(p2) == t1;
+                report.AppendLine("15) embed cache: " + (same ? "OK (second load reused " + p2 + ")" : "FAILED"));
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("15) embed cache FAILED " + ex.Message);
+            }
+
+            // 16) 许可证段：到期/机器绑定/签名
+            try
+            {
+                string machine = FdclBinary.CurrentMachineId();
+                var license = new FdclLicense { ExpiresUtc = DateTime.UtcNow.AddDays(1), MachineId = machine };
+                byte[] licensed = FdclBinary.Compile("{\"dialogs\":[]}", "pw", true, license);
+                string text;
+                FdclLicense read;
+                string why;
+                bool ok = FdclBinary.TryRead(licensed, "pw", out text, out read, out why);
+                bool wrongMachine = !FdclBinary.TryRead(licensed,
+                    new FdclReadOptions { Password = "pw", MachineId = "OTHER" }, out text, out read, out why);
+                byte[] expired = FdclBinary.Compile("{\"dialogs\":[]}", "pw", true,
+                    new FdclLicense { ExpiresUtc = DateTime.UtcNow.AddDays(-1), MachineId = machine });
+                bool expiredRejected = !FdclBinary.TryRead(expired, "pw", out text, out read, out why);
+                report.AppendLine("16) license: " + (ok && read != null && wrongMachine && expiredRejected
+                    ? "OK, machine=" + machine
+                    : "FAILED ok=" + ok + " wrongMachineRejected=" + wrongMachine + " expiredRejected=" + expiredRejected));
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("16) license FAILED " + ex.Message);
+            }
+
             report.AppendLine("=== done ===");
             return report.ToString();
         }
