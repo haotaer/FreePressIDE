@@ -31,6 +31,8 @@ namespace FreePressIde
         /// <summary>创建成功后的工程根目录；取消或失败时为 null。</summary>
         public string CreatedDirectory { get; private set; }
 
+        /// <summary>创建时选中的模板 id（用于显示"下一步"清单）。</summary>
+        public string CreatedTemplateId { get; private set; }
         /// <summary>创建成功后的文件列表。</summary>
         public IList<string> CreatedFiles { get; private set; }
 
@@ -226,16 +228,22 @@ namespace FreePressIde
             }
 
             _cadVersion.IsEnabled = template.NeedsCadVersion;
+            DevTemplateGuide guide = DevTemplateGuides.For(template.Id,
+                (_projectName.Text ?? string.Empty).Trim());
             _languageText.Text = template.Description + "\n\n语言：" + template.Language
                 + (template.NeedsCadVersion ? "\n编译：按所选版本及 build-multi.ps1 循环多版本" : string.Empty)
+                + "\n\n" + guide.Describe()
                 + "\n工程名：" + (_projectName.Text ?? string.Empty);
 
             var lines = new List<string>();
-            lines.Add("将生成到：" + Path.Combine(_folder.Text ?? string.Empty, template.DefaultProjectName));
+            string entered = (_projectName.Text ?? string.Empty).Trim();
+            string safeName = DevProjectTemplates.DirectoryNameFor(
+                entered.Length > 0 ? entered : template.DefaultProjectName);
+            lines.Add("将生成到：" + Path.Combine(_folder.Text ?? string.Empty, safeName));
             lines.Add(string.Empty);
             foreach (string file in template.Files)
             {
-                lines.Add("  " + file);
+                lines.Add("  " + file.Replace(template.DefaultProjectName, safeName));
             }
             _filePreview.Text = string.Join(Environment.NewLine, lines.ToArray());
         }
@@ -272,6 +280,7 @@ namespace FreePressIde
                 string dir = DevProjectTemplates.Create(template.Id, folder, name, version, out created);
                 CreatedDirectory = dir;
                 CreatedFiles = created;
+                CreatedTemplateId = template.Id;
                 DialogResult = true;
                 Close();
             }

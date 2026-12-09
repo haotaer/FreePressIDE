@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
+using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Windows.Controls;
 // 平台命名空间（Autodesk.AutoCAD / ZwSoft.ZwCAD / Gssoft.Gscad）由 PlatformUsings.cs 统一映射。
@@ -83,8 +85,84 @@ namespace FreePressIde.Fdcl.AutoCAD
             });
         }
 
-        [LispFunction("fdcl:project-symbols")]
-        public static ResultBuffer ProjectSymbols(ResultBuffer args)
+        /// <summary>
+        /// 内嵌 FDCL：LSP 里带 base64 的 FDB1 数据，不需要单独分发 .fdb。
+        ///   (fdcl:embed-load base64 "key" "Form" ["password"])
+        /// 返回 key（加载成功但没指定 Form）或 T；失败 nil。
+        /// </summary>
+        [LispFunction("fdcl:embed-load")]
+        public static ResultBuffer EmbedLoad(ResultBuffer args)
+        {
+            return Guard("fdcl:embed-load", delegate
+            {
+                string base64 = Lisp.Text(args, 0);
+                string key = Lisp.Text(args, 1);
+                string form = Lisp.Text(args, 2);
+                string password = Lisp.Text(args, 3);
+                if (string.IsNullOrEmpty(base64))
+                {
+                    FdclSession.Log("embed-load：base64 数据为空");
+                    return Lisp.ToNil();
+                }
+                byte[] bytes;
+                try { bytes = Convert.FromBase64String(base64); }
+                catch (FormatException)
+                {
+                    FdclSession.Log("embed-load：base64 数据损坏");
+                    return Lisp.ToNil();
+                }
+
+                string json;
+                string why;
+                if (!FdclBinary.TryRead(bytes, password, out json, out why))
+                {
+                    FdclSession.Log("embed-load：解码失败 " + why);
+                    return Lisp.ToNil();
+                }
+
+                string dir = Path.Combine(Path.GetTempPath(), "FreePress", "fdcl-embed");
+                Directory.CreateDirectory(dir);
+                string hash;
+                using (SHA256 sha = SHA256.Create())
+                {
+                    hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", string.Empty).Substring(0, 16);
+                }
+                string path = Path.Combine(dir, (string.IsNullOrEmpty(key) ? "embed" : SanitizeFileName(key)) + "-" + hash + ".fdb");
+                File.WriteAllBytes(path, bytes);
+
+                string error;
+                FdclProjectInfo info = FdclSession.LoadProject(path, key, true, out error);
+                if (info == null)
+                {
+                    FdclSession.Log("embed-load：加载失败 " + error);
+                    return Lisp.ToNil();
+                }
+                BindSymbols(info);
+                if (string.IsNullOrEmpty(form))
+                {
+                    return Lisp.ToStr(info.Key);
+                }
+                string formPath = form.IndexOf('/') >= 0 ? form : info.Key + "/" + form;
+                FdclFormHost host = FdclSession.ShowForm(formPath, out error);
+                if (host == null)
+                {
+                    FdclSession.Log("embed-load：form-show 失败 " + formPath + "：" + error);
+                    return Lisp.ToNil();
+                }
+                return Lisp.ToT();
+            });
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            foreach (char c in Path.GetInvalidFileNameChars())
+            {
+                name = name.Replace(c, '_');
+            }
+            return name;
+        }
+
+        [LispFunction("fdcl:project-symbols")]        public static ResultBuffer ProjectSymbols(ResultBuffer args)
         {
             return Guard("fdcl:project-symbols", delegate
             {

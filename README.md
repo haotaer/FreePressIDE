@@ -532,6 +532,65 @@ SDK 原文「无法继续进行项目……当前 OutputType 为 'Library'」。
 
 回归入口：`FreePressIde.exe <工程> --runcheck`，结论写 `%LOCALAPPDATA%\FreePressIde\logs\ide_runcheck.log`。
 
+## 二次开发工程模板（CAD / UG）
+
+「工程 > 新建工程 > 二次开发工程模板」按下面的类型建工程。模板不只是生成文件：建完会**自动打开工程和首个源码/设计器**，目录识别、工程树、构建按钮都按对应类型工作。
+
+| 平台 | 类型 | 工程文件 | 构建方式 |
+|---|---|---|---|
+| CAD | AutoLISP（可带 DCL/FDCL 对话框） | `.prj` / `.fplisp` | `Ctrl+B` 全工程 LISP 语法检查，`F5` 送 CAD 调试 |
+| CAD | DCL 对话框 | `.prj` | 不需要编译，运行时由 AutoLISP 加载 `dcl` |
+| CAD | OpenDCL | `.prj` | 不需要编译；`.odcl` 用 OpenDCL Studio 建（IDE 只读/预览/转 FDCL） |
+| CAD | FDCL | `.prj` | 不需要编译，IDE 内可视化编辑 `.fdcl` |
+| CAD | ObjectARX C++ | `.vcxproj` | MSBuild x64，需 `AcadSdkRoot`；产出 `.arx` |
+| CAD | C# .NET（AutoCAD 插件） | `.csproj` | `dotnet build`，按 `AcadVersion` 输出到 `bin\Release\<版本>\` |
+| UG/NX | GRIP / GRX | 无（目录工程） | 由 `gripnc` 编译；IDE 执行目录里的 `build*.ps1`，没有则给出说明 |
+| UG/NX | NXOpen C# | `.csproj` | `dotnet build`，`NXOpen` 从 `NXBIN\managed` / `UGII\managed` / `UGOPEN` 自动探测 |
+| UG/NX | NXOpen C++（UFUN） | `.vcxproj` | MSBuild x64，`UgRoot` 指向 NX 根，链接 `libufun/libnxopencpp/libugopenint` |
+| UG/NX | BlockStyler | `.csproj` + `.dlx` | `dotnet build` 后把 dll + dlx 复制到 `application`（NX 2306+ API） |
+
+几条容易踩的：CAD C# 要选 `AcadVersion`（2015–2026），工程会去 `AcadSdkRoot` 找对应 `AcCoreMgd/AcDbMgd/AcMgd`；ARX/UG C++ 直接用工程文件也能单独 `msbuild`（不再依赖脚本传参）；GRIP 目录没有工程文件，构建按钮走目录脚本而不是报"没有可构建目标"。
+
+自测：`tools\project-mgmt-check\ProjectMgmtCheck.exe` 会把 10 个模板全建一遍并做真编译，输出 `PROJECT-MGMT: ALL PASSED`；IDE 内置 `--selftest` 也含同一条链路。
+
+## 工程文件管理（改文件不再只动磁盘）
+
+以前在工程树里新建/改名/删除，只改磁盘，工程文件（`.prj`、`.csproj`、`.vcxproj`）里的 `file=` / `<Compile Include>` / `<ClCompile Include>` 不会跟着变，下次构建就少文件。现在所有入口（工程树右键、新建文件、命令面板、AI 工具）都走同一层 `ProjectFileEditor`：
+
+- **加文件**：`.prj` 写 `file=相对路径`；老式 csproj 写 `<Compile Include>`；vcxproj 按扩展名落到 `ClCompile`/`ClInclude`/`None`；SDK 风格 csproj 自动包含，只提示不重复写。
+- **改名/移动**：同时改所有已打开工程里的引用；跨盘保留绝对路径，同盘写相对路径。
+- **删除**：先摘掉工程文件里的引用，再送回收站，不留“指向不存在文件”的条目。
+- **规范路径**：`工程 > 规范工程文件路径` 把绝对路径批量改成相对路径，工程可整目录拷贝。
+- **工程体检**：`工程 > 工程体检`（`PreflightWindow`）检查失效引用、CAD 各版本 SDK、`AcadSdkRoot` 声明、ARX inc/lib、NX 托管程序集、`UGOPEN\uf.h`、GRIP 编译器、MSBuild，并支持一键修复（清引用 / 切到本机已装 CAD 版本 / 补 SDK 路径）。
+- **多版本构建**：工程属性里勾选的 CAD 版本会真正展开成多条 `dotnet build -p:AcadVersion=... -p:AcadSdkRoot=...`，逐版本统计成功/失败；没勾选时回退 csproj 里的 `AcadVersion`。
+- **构建失败诊断**：MSB4019/1006、LNK1104/2019、C2664、C4819、CS0246 等直接给“改哪里”的建议，输出在构建日志对应错误行下面。
+- **工作区恢复**：退出时记住已打开工程与活动工程，下次启动自动恢复；工程目录用 `FileSystemWatcher` 监听（700ms 节流，忽略 bin/obj/.git/.vs），外部改名/新增会自动刷树。
+- **模板下一步**：建完模板弹出“需要什么 / 产出什么 / 怎么加载 / 下一步”，并可一键构建或打开目录；CAD 目标列表直接显示本机 SDK 有没有。
+- **AI 工具**：`ide_project_add_files` / `ide_project_remove_files` / `ide_project_rename_file` / `ide_project_preflight`，AI 改工程结构和人点右键走同一套逻辑。
+
+已知边界：`.odcl` 仍是 OpenDCL Studio 私有格式（不伪造）；GRIP 本机没有 `gripnc.exe` 时只能验证模板与脚本；DCL/OpenDCL/FDCL 未做宿主 CAD 内的 UI 级自动化。
+
+详见 `docs/PROJECT-MGMT-2.0-2026-12-09.md`。
+
+## FDCL 二进制 / 加密 / 内嵌 LSP
+
+FDCL 不再只能是明文 `.fdcl`：
+
+- **FDB1 二进制**：Deflate + 可选 AES-256-CBC，HMAC-SHA256 先验后解；密码来自参数或 `FREEPRESS_FDCL_KEY`。
+- **CAD 运行时直接读**：`FdclProjectLoader` 识别 `.fdb`，`FdclJsonReader` 在 net48 下也能解析设计器 JSON（以前读 `.fdcl` 是 0 个对话框）。
+- **内嵌 LSP**：`工具 > FDCL 打包 > 导出内嵌 LSP`，生成 `(fdcl:embed-load base64 key form)`，不用再单独分发文件；运行时落到临时目录后走正常加载，事件/断点一致。
+- **入口**：`工具 > FDCL 打包`、工程树双击 `.fdb`、命令 `fdcl.pack`。
+
+## 工程调试（CAD / UG 联动）
+
+工程属性新增“调试（CAD / UG 联动）”：宿主 exe、启动命令、联动 FDCL、FDCL 键、环境变量、启动参数。
+
+- `工具 > 工程调试方案`（`project.debugPlan`）按工程类型给出宿主、构建步骤、`NETLOAD`/`arxload`/`(load)`/`NX Open` 命令和 FDCL 加载命令，可一键构建/启动宿主/复制命令。
+- F5 插件调试会采用工程属性里的宿主与环境变量，不再只存不用。
+
+详见 `docs/FDCL-BINARY-2026-12-09.md`。
+
+
 ## 编辑器能力（对标 LispDebugger 的迁入清单）
 
 LispDebugger 里的编辑能力已全部并入 `src/Editing/CodeEditor.cs`，语法高亮与补全链路保持原样

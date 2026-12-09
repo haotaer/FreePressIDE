@@ -120,7 +120,20 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static void TestCommand()
         {
             var doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (doc != null) doc.Editor.WriteMessage("\n" + FdclSelfTest.Run());
+            string report = FdclSelfTest.Run();
+            if (doc != null) doc.Editor.WriteMessage("\n" + report);
+            try
+            {
+                // 无头回归：accoreconsole 抓不到命令行时，把报告落到文件
+                string file = Environment.GetEnvironmentVariable("FREEPRESS_FDCL_SELFTEST_FILE");
+                if (!string.IsNullOrEmpty(file))
+                {
+                    System.IO.File.WriteAllText(file, report, new UTF8Encoding(false));
+                }
+            }
+            catch
+            {
+            }
         }
 
         /// <summary>

@@ -186,6 +186,9 @@ namespace FreePress.Debugger.Core
             LispProject project = new LispProject();
             project.ProjectPath = Path.GetFullPath(path);
             project.Name = Path.GetFileNameWithoutExtension(path);
+            // 相对路径必须相对工程文件所在目录解析，不能靠进程当前目录 ——
+            // 从命令行 / 关联双击打开时 CWD 往往不是工程目录，会把文件解析到别处。
+            string projectDir = Path.GetDirectoryName(project.ProjectPath) ?? string.Empty;
 
             string[] lines = File.ReadAllLines(path, Encoding.UTF8);
             for (int i = 0; i < lines.Length; i++)
@@ -225,7 +228,7 @@ namespace FreePress.Debugger.Core
                 }
                 else if (string.Equals(key, "file", StringComparison.OrdinalIgnoreCase))
                 {
-                    project.AddFile(value);
+                    project.AddFile(ResolveProjectPath(value, projectDir));
                 }
             }
 
@@ -236,6 +239,28 @@ namespace FreePress.Debugger.Core
             }
 
             return project;
+        }
+
+        /// <summary>工程文件里的路径：绝对路径原样，相对路径相对工程目录。</summary>
+        private static string ResolveProjectPath(string value, string projectDir)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+            try
+            {
+                string v = value.Trim();
+                if (Path.IsPathRooted(v) || string.IsNullOrEmpty(projectDir))
+                {
+                    return v;
+                }
+                return Path.Combine(projectDir, v);
+            }
+            catch
+            {
+                return value;
+            }
         }
 
         /// <summary>

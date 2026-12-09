@@ -1,4 +1,4 @@
-﻿﻿using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -81,6 +81,8 @@ namespace FreePressIde.Ai
         public static Func<string, bool> OpenFileInIde;
         public static Action<string> InsertIntoEditor;
         public static Func<string> GetSelection;
+        /// <summary>工程文件被工具改动后通知 IDE 刷新（仅 IDE 界面内赋值）。</summary>
+        public static Action<string> ProjectFilesChanged;
 
         private static List<IdeTool> _tools;
 
@@ -930,6 +932,86 @@ namespace FreePressIde.Ai
                         }, JsonOut));
                     }),
 
+                Tool("ide_project_add_files", "把文件加入工程",
+                    "把文件写进工程的工程文件（.prj/.fplisp 的 file=、csproj 的 Compile、vcxproj 的 ClCompile），不是只放磁盘。",
+                    "{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\",\"description\":\"工程文件或工程目录\"},\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"project\",\"files\"]}",
+                    args =>
+                    {
+                        string projectFile = ResolveProjectFile(Str(args, "project", null));
+                        if (projectFile == null)
+                        {
+                            return IdeToolResult.Error("工程文件不可编辑（目录工程会自动包含文件）。");
+                        }
+                        List<string> files = StrList(args, "files", IdeToolRegistry.WorkspaceRoot);
+                        if (files.Count == 0)
+                        {
+                            return IdeToolResult.Error("缺少 files");
+                        }
+                        files = files.Select(IdeToolRegistry.ResolvePath).ToList();
+                        ProjectEditResult result = ProjectFileEditor.AddFiles(projectFile, files);
+                        NotifyProjectChanged(projectFile);
+                        return IdeToolResult.Ok(result.Message + "\n" + string.Join("\n", result.Details));
+                    }),
+
+                Tool("ide_project_remove_files", "从工程移除文件",
+                    "从工程文件里删掉文件引用（磁盘文件保留）。",
+                    "{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\"},\"files\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"project\",\"files\"]}",
+                    args =>
+                    {
+                        string projectFile = ResolveProjectFile(Str(args, "project", null));
+                        if (projectFile == null)
+                        {
+                            return IdeToolResult.Error("工程文件不可编辑。");
+                        }
+                        List<string> files = StrList(args, "files", IdeToolRegistry.WorkspaceRoot);
+                        ProjectEditResult result = ProjectFileEditor.RemoveFiles(projectFile, files);
+                        NotifyProjectChanged(projectFile);
+                        return IdeToolResult.Ok(result.Message + "\n" + string.Join("\n", result.Details));
+                    }),
+
+                Tool("ide_project_rename_file", "重命名工程里的文件",
+                    "移动磁盘文件并同步所有工程引用（.prj / csproj / vcxproj），避免改名后构建少文件。",
+                    "{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\"},\"oldPath\":{\"type\":\"string\"},\"newPath\":{\"type\":\"string\"}},\"required\":[\"project\",\"oldPath\",\"newPath\"]}",
+                    args =>
+                    {
+                        string projectFile = ResolveProjectFile(Str(args, "project", null));
+                        string oldPath = IdeToolRegistry.ResolvePath(Str(args, "oldPath", null));
+                        string newPath = IdeToolRegistry.ResolvePath(Str(args, "newPath", null));
+                        if (projectFile == null || string.IsNullOrEmpty(oldPath) || string.IsNullOrEmpty(newPath))
+                        {
+                            return IdeToolResult.Error("参数不完整。");
+                        }
+                        if (!File.Exists(oldPath))
+                        {
+                            return IdeToolResult.Error("源文件不存在: " + oldPath);
+                        }
+                        if (File.Exists(newPath))
+                        {
+                            return IdeToolResult.Error("目标已存在: " + newPath);
+                        }
+                        File.Move(oldPath, newPath);
+                        ProjectEditResult result = ProjectFileEditor.ReplacePath(projectFile, oldPath, newPath);
+                        NotifyProjectChanged(projectFile);
+                        return IdeToolResult.Ok("已重命名并同步引用。\n" + result.Message);
+                    }),
+
+                Tool("ide_project_preflight", "工程体检",
+                    "检查 SDK / 工具链 / 工程引用，返回错误、警告与可一键修复项。",
+                    "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}",
+                    args =>
+                    {
+                        string path = IdeToolRegistry.ResolvePath(Str(args, "path", IdeToolRegistry.WorkspaceRoot));
+                        List<PreflightIssue> issues = ProjectPreflight.Check(path);
+                        StringBuilder sb = new StringBuilder();
+                        sb.AppendLine("工程体检: " + path);
+                        foreach (PreflightIssue issue in issues)
+                        {
+                            sb.AppendLine(issue.ToString()
+                                + (string.IsNullOrEmpty(issue.FixId) ? string.Empty : "  [可修复：" + issue.FixLabel + "]"));
+                        }
+                        return IdeToolResult.Ok(sb.ToString());
+                    }),
+
                 Tool("ide_build", "构建 / 检查工程",
                     "对 LISP 工程做一次完整语法检查，返回错误数、警告数与问题清单。",
                     "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}",
@@ -1608,6 +1690,53 @@ namespace FreePressIde.Ai
                 list.Add(RelPath(root, value.GetString()));
             }
             return list;
+        }
+
+        /// <summary>把"工程目录 / .sln / 工程文件"统一解析成可编辑的工程文件；目录工程返回 null。</summary>
+        internal static string ResolveProjectFile(string path)
+        {
+            path = IdeToolRegistry.ResolvePath(path);
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+            try
+            {
+                if (Directory.Exists(path))
+                {
+                    string error;
+                    IdeProjectInfo info = IdeProjectInfo.Detect(path, out error);
+                    if (info != null && !string.IsNullOrEmpty(info.CsprojPath) && File.Exists(info.CsprojPath))
+                    {
+                        return info.CsprojPath;
+                    }
+                    return null;
+                }
+                if (path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase))
+                {
+                    string error;
+                    IdeProjectInfo info = IdeProjectInfo.Detect(path, out error);
+                    return info != null && !string.IsNullOrEmpty(info.CsprojPath) && File.Exists(info.CsprojPath)
+                        ? info.CsprojPath
+                        : null;
+                }
+                return ProjectFileEditor.IsSupported(path) ? path : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static void NotifyProjectChanged(string projectFile)
+        {
+            try
+            {
+                IdeToolRegistry.ProjectFilesChanged?.Invoke(projectFile);
+            }
+            catch
+            {
+            }
         }
 
         // ------------------------------------------------------------------

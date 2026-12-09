@@ -109,6 +109,27 @@ namespace FreePressIde.Editing
                     Write(root, "build-vlx.ps1", LspBuildScript(file), createdFiles);
                     break;
 
+                case "cad.dcl":
+                    Write(root, file + ".dcl", DclDialog(file), createdFiles);
+                    Write(root, file + ".lsp", DclLoader(file), createdFiles);
+                    Write(root, file + ".prj", LispProjectWith(file, file + ".lsp"), createdFiles);
+                    Write(root, "build-vlx.ps1", LspBuildScript(file), createdFiles);
+                    break;
+
+                case "cad.opendcl":
+                    Write(root, file + ".lsp", OdclLoader(file), createdFiles);
+                    Write(root, file + ".prj", LispProjectWith(file, file + ".lsp"), createdFiles);
+                    Write(root, "README.md", OdclReadme(file), createdFiles);
+                    Write(root, "build-vlx.ps1", LspBuildScript(file), createdFiles);
+                    break;
+
+                case "cad.fdcl":
+                    Write(root, file + ".fdcl", FdclDocument(file), createdFiles);
+                    Write(root, file + ".lsp", FdclLoader(file), createdFiles);
+                    Write(root, file + ".prj", LispProjectWith(file, file + ".lsp"), createdFiles);
+                    Write(root, "build-vlx.ps1", LspBuildScript(file), createdFiles);
+                    break;
+
                 case "ug.nxopen.csharp":
                     Write(root, file + ".csproj", UgCSharpProject(file, cls), createdFiles);
                     Write(root, "Program.cs", UgCSharpProgram(cls, file), createdFiles);
@@ -123,12 +144,14 @@ namespace FreePressIde.Editing
 
                 case "ug.grip":
                     Write(root, file + ".grip", UgGripSource(file), createdFiles);
+                    Write(root, "README.md", UgGripReadme(file), createdFiles);
                     Write(root, "build-grip.ps1", UgGripBuildScript(file), createdFiles);
                     break;
 
                 case "ug.blockstyler":
                     Write(root, file + ".dlx", UgDlx(file, cls), createdFiles);
                     Write(root, file + ".cs", UgDlxCode(cls, file), createdFiles);
+                    Write(root, file + ".csproj", UgCSharpProject(file, cls), createdFiles);
                     Write(root, "build.ps1", UgDlxBuildScript(file), createdFiles);
                     break;
 
@@ -155,6 +178,7 @@ namespace FreePressIde.Editing
 "    <Platforms>x64</Platforms>\n" +
 "    <PlatformTarget>x64</PlatformTarget>\n" +
 "    <LangVersion>latest</LangVersion>\n" +
+"    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>\n" +
 "    <!-- 多版本：build-multi.ps1 会按 CAD 版本覆盖这两个属性 -->\n" +
 "    <AcadVersion Condition=\"'$(AcadVersion)' == ''\">" + cadVersion + "</AcadVersion>\n" +
 "    <AcadSdkRoot Condition=\"'$(AcadSdkRoot)' == ''\">D:\\ObjectARX\\ObjectARX " + cadVersion + "</AcadSdkRoot>\n" +
@@ -209,7 +233,7 @@ namespace FreePressIde.Editing
         {
             return
 "# " + file + " —— 一次开发多版本编译（AutoCAD .NET）\n" +
-"param([string[]]$Versions = @('2018','2020','2022','2024','2025','2026'),\n" +
+"param([string[]]$Versions = @('2015','2016','2017','2018','2020','2022','2024','2025','2026'),\n" +
 "      [string]$SdkRoot = 'D:\\ObjectARX',\n" +
 "      [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
@@ -241,9 +265,10 @@ namespace FreePressIde.Editing
 "#include <acutads.h>\n" +
 "\n" +
 "// " + file + " —— ObjectARX 多版本入口（同一份源码适配 AutoCAD 2013+）\n" +
+"// 用 ACRX_T 而不是 _T：不依赖工程的 UNICODE 宏，和 ACHAR 宽度始终一致\n" +
 "static void " + cls + "_command()\n" +
 "{\n" +
-"    acutPrintf(_T(\"\\n" + file + " 已加载。\"));\n" +
+"    acutPrintf(ACRX_T(\"\\n" + file + " 已加载。\"));\n" +
 "}\n" +
 "\n" +
 "extern \"C\" AcRx::AppRetCode\n" +
@@ -254,11 +279,11 @@ namespace FreePressIde.Editing
 "    case AcRx::kInitAppMsg:\n" +
 "        acrxUnlockApplication(pkt);\n" +
 "        acrxRegisterAppMDIAware(pkt);\n" +
-"        acedRegCmds->addCommand(_T(\"" + upper + "\"), _T(\"" + upper + "\"), _T(\"" + upper + "\"),\n" +
+"        acedRegCmds->addCommand(ACRX_T(\"" + upper + "\"), ACRX_T(\"" + upper + "\"), ACRX_T(\"" + upper + "\"),\n" +
 "            ACRX_CMD_MODAL, " + cls + "_command);\n" +
 "        break;\n" +
 "    case AcRx::kUnloadAppMsg:\n" +
-"        acedRegCmds->removeGroup(_T(\"" + upper + "\"));\n" +
+"        acedRegCmds->removeGroup(ACRX_T(\"" + upper + "\"));\n" +
 "        break;\n" +
 "    }\n" +
 "    return AcRx::kRetOK;\n" +
@@ -291,22 +316,25 @@ namespace FreePressIde.Editing
 "    <RootNamespace>" + cls + "</RootNamespace>\n" +
 "    <Keyword>Win32Proj</Keyword>\n" +
 "    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>\n" +
-"    <AcadIncDir Condition=\"'$(AcadIncDir)' == ''\">D:\\ObjectARX\\ObjectARX 2024\\inc</AcadIncDir>\n" +
-"    <AcadLibDir Condition=\"'$(AcadLibDir)' == ''\">D:\\ObjectARX\\ObjectARX 2024\\lib-x64</AcadLibDir>\n" +
-"    <AcadLibNames Condition=\"'$(AcadLibNames)' == ''\">rxapi.lib;acdb24.lib;acge24.lib;acgiapi.lib</AcadLibNames>\n" +
+"    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>\n" +
+"    <AcadSdkRoot Condition=\"'$(AcadSdkRoot)' == ''\">D:\\ObjectARX\\ObjectARX 2024</AcadSdkRoot>\n" +
+"    <AcadIncDir Condition=\"'$(AcadIncDir)' == ''\">$(AcadSdkRoot)\\inc</AcadIncDir>\n" +
+"    <AcadLibDir Condition=\"'$(AcadLibDir)' == ''\">$(AcadSdkRoot)\\lib-x64</AcadLibDir>\n" +
+"    <AcadLibNames Condition=\"'$(AcadLibNames)' == ''\">rxapi.lib;ac1st24.lib;acdb24.lib;acge24.lib;acgiapi.lib;accore.lib</AcadLibNames>\n" +
 "  </PropertyGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.default.props\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n" +
 "  <PropertyGroup Label=\"Configuration\">\n" +
 "    <ConfigurationType>DynamicLibrary</ConfigurationType>\n" +
 "    <UseDebugLibraries Condition=\"'$(Configuration)'=='Debug'\">true</UseDebugLibraries>\n" +
-"    <PlatformToolset>v143</PlatformToolset>\n" +
+"    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>\n" +
 "  </PropertyGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.props\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.props\" />\n" +
 "  <ItemDefinitionGroup>\n" +
 "    <ClCompile>\n" +
 "      <AdditionalIncludeDirectories>$(AcadIncDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n" +
 "      <PreprocessorDefinitions>_WIN64;_ARXAPP;%(PreprocessorDefinitions)</PreprocessorDefinitions>\n" +
 "      <LanguageStandard>stdcpp17</LanguageStandard>\n" +
+"      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>\n" +
 "    </ClCompile>\n" +
 "    <Link>\n" +
 "      <AdditionalLibraryDirectories>$(AcadLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>\n" +
@@ -320,7 +348,7 @@ namespace FreePressIde.Editing
 "    <ClCompile Include=\"" + file + ".cpp\" />\n" +
 "    <None Include=\"" + file + ".def\" />\n" +
 "  </ItemGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.targets\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.targets\" />\n" +
 "</Project>\n";
         }
 
@@ -328,19 +356,19 @@ namespace FreePressIde.Editing
         {
             return
 "# " + file + " —— ObjectARX 一次开发多版本编译\n" +
-"param([string[]]$Versions = @('2018','2020','2022','2024','2025','2026'),\n" +
+"param([string[]]$Versions = @('2015','2016','2017','2018','2020','2022','2024','2025','2026'),\n" +
 "      [string]$SdkRoot = 'D:\\ObjectARX', [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
 "$here = $PSScriptRoot\n" +
 "$vswhere = \"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\"\n" +
 "$msbuild = if (Test-Path $vswhere) { & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\\**\\Bin\\MSBuild.exe' | Select-Object -First 1 } else { 'msbuild' }\n" +
 "if (-not $msbuild) { throw '未找到 MSBuild，请安装 Visual Studio。' }\n" +
-"$libMap = @{ '2018'='22'; '2019'='23'; '2020'='23'; '2021'='24'; '2022'='24'; '2023'='24'; '2024'='24'; '2025'='25'; '2026'='25' }\n" +
+"$libMap = @{ '2013'='19'; '2014'='19'; '2015'='20'; '2016'='20'; '2017'='21'; '2018'='22'; '2019'='23'; '2020'='23'; '2021'='24'; '2022'='24'; '2023'='24'; '2024'='24'; '2025'='25'; '2026'='25' }\n" +
 "foreach ($v in $Versions) {\n" +
 "    $sdk = Join-Path $SdkRoot ('ObjectARX ' + $v)\n" +
 "    if (-not (Test-Path $sdk)) { Write-Warning \"跳过 $v：未找到 $sdk\"; continue }\n" +
 "    $lv = if ($libMap.ContainsKey($v)) { $libMap[$v] } else { '24' }\n" +
-"    $libs = \"rxapi.lib;acdb$lv.lib;acge$lv.lib;acgiapi.lib\"\n" +
+"    $libs = \"rxapi.lib;ac1st$lv.lib;acdb$lv.lib;acge$lv.lib;acgiapi.lib;accore.lib\"\n" +
 "    Write-Host \"== ARX $v ==\" -ForegroundColor Cyan\n" +
 "    & $msbuild (Join-Path $here '" + file + ".vcxproj') /p:Configuration=Release /p:Platform=x64 `\n" +
 "        /p:AcadIncDir=\"$sdk\\inc\" /p:AcadLibDir=\"$sdk\\lib-x64\" /p:AcadLibNames=\"$libs\" `\n" +
@@ -431,12 +459,22 @@ namespace FreePressIde.Editing
 "    <RootNamespace>" + cls + "</RootNamespace>\n" +
 "    <PlatformTarget>x64</PlatformTarget>\n" +
 "    <LangVersion>latest</LangVersion>\n" +
+"    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>\n" +
 "    <UgRoot Condition=\"'$(UgRoot)' == ''\">C:\\Program Files\\Siemens\\NX 2306</UgRoot>\n" +
+"    <!-- NX 各版本托管程序集位置不同：NX2306+ 在 NXBIN\\managed，NX12 及更早在 UGII\\managed，\n" +
+"         老开发包也可能放在 UGOPEN。按存在性自动选，也可用 -p:NxManagedDir 覆盖。 -->\n" +
+"    <NxManagedDir Condition=\"'$(NxManagedDir)' == '' and Exists('$(UgRoot)\\NXBIN\\managed\\NXOpen.dll')\">$(UgRoot)\\NXBIN\\managed</NxManagedDir>\n" +
+"    <NxManagedDir Condition=\"'$(NxManagedDir)' == '' and Exists('$(UgRoot)\\UGII\\managed\\NXOpen.dll')\">$(UgRoot)\\UGII\\managed</NxManagedDir>\n" +
+"    <NxManagedDir Condition=\"'$(NxManagedDir)' == '' and Exists('$(UgRoot)\\UGOPEN\\NXOpen.dll')\">$(UgRoot)\\UGOPEN</NxManagedDir>\n" +
 "  </PropertyGroup>\n" +
-"  <ItemGroup Condition=\"Exists('$(UgRoot)\\UGOPEN\\NXOpen.dll')\">\n" +
-"    <Reference Include=\"NXOpen\"><HintPath>$(UgRoot)\\UGOPEN\\NXOpen.dll</HintPath><Private>false</Private></Reference>\n" +
-"    <Reference Include=\"NXOpen.UF\"><HintPath>$(UgRoot)\\UGOPEN\\NXOpen.UF.dll</HintPath><Private>false</Private></Reference>\n" +
-"    <Reference Include=\"NXOpen.Utilities\"><HintPath>$(UgRoot)\\UGOPEN\\NXOpen.Utilities.dll</HintPath><Private>false</Private></Reference>\n" +
+"  <ItemGroup Condition=\"Exists('$(NxManagedDir)\\NXOpen.dll')\">\n" +
+"    <Reference Include=\"NXOpen\"><HintPath>$(NxManagedDir)\\NXOpen.dll</HintPath><Private>false</Private></Reference>\n" +
+"    <Reference Include=\"NXOpen.UF\"><HintPath>$(NxManagedDir)\\NXOpen.UF.dll</HintPath><Private>false</Private></Reference>\n" +
+"    <Reference Include=\"NXOpen.Utilities\"><HintPath>$(NxManagedDir)\\NXOpen.Utilities.dll</HintPath><Private>false</Private></Reference>\n" +
+"  </ItemGroup>\n" +
+"  <!-- BlockStyler / NXMessageBox 在 NXOpenUI.dll，普通 NXOpen 工程没有也能编译 -->\n" +
+"  <ItemGroup Condition=\"Exists('$(NxManagedDir)\\NXOpenUI.dll')\">\n" +
+"    <Reference Include=\"NXOpenUI\"><HintPath>$(NxManagedDir)\\NXOpenUI.dll</HintPath><Private>false</Private></Reference>\n" +
 "  </ItemGroup>\n" +
 "</Project>\n";
         }
@@ -450,33 +488,31 @@ namespace FreePressIde.Editing
 "\n" +
 "namespace " + cls + "\n" +
 "{\n" +
-"    // " + file + " —— NXOpen C# 入口（NX 用 ufusr/Startup 或 Run Journal 调用）\n" +
+"    // " + file + " —— NXOpen C# 入口（NX 用 File→Execute→NX Open 或 Startup 调用）\n" +
+"    // 只用 NXOpen + NXOpen.UF：不依赖 NXOpenUI.dll，NX8 ~ NX2306 都能直接编译。\n" +
+"    // 需要消息框时再引用 NXOpenUI.dll，用 NXOpen.UI.GetUI().NXMessageBox.Show(...)。\n" +
 "    public class Program\n" +
 "    {\n" +
-"        private static Session _session;\n" +
-"        private static UFSession _uf;\n" +
-"\n" +
 "        public static int Main(string[] args)\n" +
 "        {\n" +
+"            Session session = Session.GetSession();\n" +
 "            try\n" +
 "            {\n" +
-"                _session = Session.GetSession();\n" +
-"                _uf = UFSession.GetUFSession();\n" +
-"                Part work = _session.Parts.Work;\n" +
+"                session.ListingWindow.Open();\n" +
+"                Part work = session.Parts.Work;\n" +
 "                if (work == null)\n" +
 "                {\n" +
-"                    UI.GetUI().NXMessageBox.Show(\"" + file + "\", NXMessageBox.DialogType.Warning, \"没有打开的零件。\");\n" +
+"                    session.ListingWindow.WriteLine(\"" + file + ": 没有打开的零件。\");\n" +
 "                    return 1;\n" +
 "                }\n" +
 "\n" +
 "                // TODO: 在这里写你的 NXOpen 逻辑\n" +
-"                _session.ListingWindow.Open();\n" +
-"                _session.ListingWindow.WriteLine(\"" + file + " 执行完成。\");\n" +
+"                session.ListingWindow.WriteLine(\"" + file + " 执行完成：\" + work.Name);\n" +
 "                return 0;\n" +
 "            }\n" +
-"            catch (NXException ex)\n" +
+"            catch (Exception ex)\n" +
 "            {\n" +
-"                UI.GetUI().NXMessageBox.Show(\"错误\", NXMessageBox.DialogType.Error, ex.Message);\n" +
+"                session.ListingWindow.WriteLine(\"错误: \" + ex.Message);\n" +
 "                return 1;\n" +
 "            }\n" +
 "        }\n" +
@@ -490,16 +526,39 @@ namespace FreePressIde.Editing
 "# " + file + " —— NXOpen C# 编译并复制到 NX startup\n" +
 "param([string]$UgRoot, [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
-"if (-not $UgRoot) {\n" +
-"    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
-"    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
+"function Find-NxRoot {\n" +
+"    param([string]$Given)\n" +
+"    if ($Given -and (Test-Path $Given)) { return $Given }\n" +
+"    $bases = @('C:\\Program Files\\Siemens', 'C:\\Program Files\\Siemens PLM Software', 'D:\\Program Files\\Siemens')\n" +
+"    $candidates = @()\n" +
+"    foreach ($b in $bases) { if (Test-Path $b) { $candidates += Get-ChildItem $b -Directory -ErrorAction SilentlyContinue } }\n" +
+"    foreach ($c in ($candidates | Sort-Object Name -Descending)) {\n" +
+"        foreach ($m in @('NXBIN\\managed', 'UGII\\managed', 'UGOPEN')) {\n" +
+"            if (Test-Path (Join-Path $c.FullName ($m + '\\NXOpen.dll'))) { return $c.FullName }\n" +
+"        }\n" +
+"    }\n" +
+"    return $null\n" +
 "}\n" +
-"if (-not (Test-Path \"$UgRoot\\UGOPEN\\NXOpen.dll\")) { throw '未找到 NX 安装目录，请传 -UgRoot。' }\n" +
-"& dotnet build (Join-Path $PSScriptRoot '" + file + ".csproj') -c Release --nologo -p:UgRoot=\"$UgRoot\"\n" +
+"function Find-NxManaged {\n" +
+"    param([string]$Root)\n" +
+"    foreach ($m in @('NXBIN\\managed', 'UGII\\managed', 'UGOPEN')) {\n" +
+"        $p = Join-Path $Root $m\n" +
+"        if (Test-Path (Join-Path $p 'NXOpen.dll')) { return $p }\n" +
+"    }\n" +
+"    return $null\n" +
+"}\n" +
+"$UgRoot = Find-NxRoot $UgRoot\n" +
+"if (-not $UgRoot) { throw '未找到 NX 安装目录（需含 NXBIN\\managed 或 UGII\\managed\\NXOpen.dll）。请用 -UgRoot 指定。' }\n" +
+"$NxManaged = Find-NxManaged $UgRoot\n" +
+"if (-not $NxManaged) { throw \"在 $UgRoot 下找不到 NXOpen.dll（NX 可能是精简安装）。\" }\n" +
+"Write-Host \"NX 根目录: $UgRoot\" -ForegroundColor Cyan\n" +
+"Write-Host \"NXOpen 程序集: $NxManaged\"\n" +
+"& dotnet build (Join-Path $PSScriptRoot '" + file + ".csproj') -c Release --nologo -p:UgRoot=\"$UgRoot\" -p:NxManagedDir=\"$NxManaged\"\n" +
 "if ($LASTEXITCODE -ne 0) { throw 'NXOpen C# 编译失败' }\n" +
 "$dll = Join-Path $PSScriptRoot ('bin\\Release\\" + file + ".dll')\n" +
 "$startup = Join-Path $UgRoot 'startup'\n" +
-"if (Test-Path $startup) { Copy-Item $dll $startup -Force; Write-Host \"已复制到 $startup\" -ForegroundColor Green }\n" +
+"if ((Test-Path $dll) -and (Test-Path $startup)) { Copy-Item $dll $startup -Force; Write-Host \"已复制到 $startup\" -ForegroundColor Green }\n" +
+"else { Write-Host \"未复制：$dll 或 $startup 不存在（NX 未建 startup 目录时可忽略）\" -ForegroundColor Yellow }\n" +
 "if (-not $NoPause -and -not [Console]::IsInputRedirected) { Read-Host '按 Enter 退出' }\n";
         }
 
@@ -551,26 +610,27 @@ namespace FreePressIde.Editing
 "    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>\n" +
 "    <UgRoot Condition=\"'$(UgRoot)' == ''\">C:\\Program Files\\Siemens\\NX 2306</UgRoot>\n" +
 "  </PropertyGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.default.props\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n" +
 "  <PropertyGroup Label=\"Configuration\">\n" +
 "    <ConfigurationType>DynamicLibrary</ConfigurationType>\n" +
 "    <PlatformToolset>v143</PlatformToolset>\n" +
 "  </PropertyGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.props\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.props\" />\n" +
 "  <ItemDefinitionGroup>\n" +
 "    <ClCompile>\n" +
 "      <AdditionalIncludeDirectories>$(UgRoot)\\UGOPEN;$(UgRoot)\\UGOPEN\\cpp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>\n" +
 "      <PreprocessorDefinitions>_WIN64;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>\n" +
 "      <LanguageStandard>stdcpp17</LanguageStandard>\n" +
+"      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>\n" +
 "    </ClCompile>\n" +
 "    <Link>\n" +
 "      <AdditionalLibraryDirectories>$(UgRoot)\\UGOPEN;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>\n" +
-"      <AdditionalDependencies>libufun.lib;libnxopen.lib;libnxopenuilib.lib;%(AdditionalDependencies)</AdditionalDependencies>\n" +
+"      <AdditionalDependencies>libufun.lib;libnxopencpp.lib;libugopenint.lib;%(AdditionalDependencies)</AdditionalDependencies>\n" +
 "      <SubSystem>Windows</SubSystem>\n" +
 "    </Link>\n" +
 "  </ItemDefinitionGroup>\n" +
 "  <ItemGroup><ClCompile Include=\"" + file + ".cpp\" /></ItemGroup>\n" +
-"  <Import Project=\"$(VCToolsPath)\\Microsoft.Cpp.targets\" />\n" +
+"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.targets\" />\n" +
 "</Project>\n";
         }
 
@@ -583,6 +643,9 @@ namespace FreePressIde.Editing
 "if (-not $UgRoot) {\n" +
 "    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
 "    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
+"}\n" +
+"if (-not $UgRoot -or -not (Test-Path (Join-Path $UgRoot 'UGOPEN\\uf.h'))) {\n" +
+"    throw '未找到 NXOpen C++ 开发包（UGOPEN\\uf.h）。请安装 NX Open C++ 或传 -UgRoot 指向带 UGOPEN 的 NX 根目录。'\n" +
 "}\n" +
 "$vswhere = \"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\"\n" +
 "$msbuild = if (Test-Path $vswhere) { & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\\**\\Bin\\MSBuild.exe' | Select-Object -First 1 } else { 'msbuild' }\n" +
@@ -622,8 +685,15 @@ namespace FreePressIde.Editing
 "    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
 "    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
 "}\n" +
-"$gripnc = Get-ChildItem $UgRoot -Filter gripnc.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1\n" +
-"if (-not $gripnc) { throw '未找到 gripnc.exe（NX 安装目录下）。' }\n" +
+"$gripnc = $null\n" +
+"foreach ($sub in @('NXBIN', 'UGII', '')) {\n" +
+"    $dir = if ($sub) { Join-Path $UgRoot $sub } else { $UgRoot }\n" +
+"    if (Test-Path $dir) {\n" +
+"        $hit = Get-ChildItem $dir -Filter gripnc.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1\n" +
+"        if ($hit) { $gripnc = $hit; break }\n" +
+"    }\n" +
+"}\n" +
+"if (-not $gripnc) { throw '未找到 gripnc.exe：该 NX 未安装 GRIP 编译器（NX 2306 起已移除 GRIP）。旧项目请改用 NXOpen。' }\n" +
 "& $gripnc.FullName (Join-Path $PSScriptRoot '" + file + ".grip')\n" +
 "if ($LASTEXITCODE -ne 0) { throw 'GRIP 编译失败' }\n" +
 "Get-ChildItem $PSScriptRoot -Filter '*.grx' | ForEach-Object { Write-Host (\"生成: \" + $_.FullName) -ForegroundColor Green }\n" +
@@ -649,13 +719,14 @@ namespace FreePressIde.Editing
 "\n" +
 "// " + file + " —— NX BlockStyler 回调骨架（由 FreePress IDE 模板生成）\n" +
 "// 块 id 与同目录 " + file + ".dlx 一一对应：group1 / text1 / toggle1\n" +
+"// 使用 NX 2306+ 的 BlockStyler API（BlockDialog.TopBlock.FindBlock / Launch）。\n" +
 "public class " + cls + "Dialog\n" +
 "{\n" +
 "    private static Session theSession = Session.GetSession();\n" +
 "    private static UI theUI = UI.GetUI();\n" +
 "\n" +
 "    private BlockDialog _dialog;\n" +
-"    private Group _group1;\n" +
+"    private NXOpen.BlockStyler.Group _group1;\n" +
 "    private StringBlock _text1;\n" +
 "    private Toggle _toggle1;\n" +
 "\n" +
@@ -676,7 +747,7 @@ namespace FreePressIde.Editing
 "        " + cls + "Dialog dlg = new " + cls + "Dialog();\n" +
 "        try\n" +
 "        {\n" +
-"            dlg._dialog.Show();\n" +
+"            dlg._dialog.Launch();\n" +
 "        }\n" +
 "        catch (Exception ex)\n" +
 "        {\n" +
@@ -691,22 +762,15 @@ namespace FreePressIde.Editing
 "        return (int)Session.LibraryUnloadOption.Immediately;\n" +
 "    }\n" +
 "\n" +
-"    private int Initialize_cb()\n" +
+"    private void Initialize_cb()\n" +
 "    {\n" +
-"        _group1 = (Group)_dialog.GetBlock(\"group1\");\n" +
-"        _text1 = (StringBlock)_dialog.GetBlock(\"text1\");\n" +
-"        _toggle1 = (Toggle)_dialog.GetBlock(\"toggle1\");\n" +
-"        _text1.AddValueChangedHandler(new StringBlock.ValueChanged(OnTextChanged));\n" +
-"        return 0;\n" +
+"        _group1 = (NXOpen.BlockStyler.Group)_dialog.TopBlock.FindBlock(\"group1\");\n" +
+"        _text1 = (StringBlock)_dialog.TopBlock.FindBlock(\"text1\");\n" +
+"        _toggle1 = (Toggle)_dialog.TopBlock.FindBlock(\"toggle1\");\n" +
+"        // 需要实时响应输入时，用 StringBlock 的 Keystroke/ValueChanged 回调（各版本 API 略有差异）\n" +
 "    }\n" +
 "\n" +
-"    private int OnTextChanged(StringBlock block)\n" +
-"    {\n" +
-"        // TODO: 处理名称变化\n" +
-"        return 0;\n" +
-"    }\n" +
-"\n" +
-"    private int Update_cb(BlockControl block)\n" +
+"    private int Update_cb(UIBlock block)\n" +
 "    {\n" +
 "        return 0;\n" +
 "    }\n" +
@@ -722,22 +786,261 @@ namespace FreePressIde.Editing
         private static string UgDlxBuildScript(string file)
         {
             return
-"# " + file + " —— BlockStyler 工程编译（.dlx + .cs）\n" +
-"# 这里复用 NXOpen C# 的编译方式；.dlx 放到 NX 的 application 目录即可被 CreateDialog 找到。\n" +
+"# " + file + " —— BlockStyler 工程编译（.dlx + .cs）并部署到 NX application\n" +
 "param([string]$UgRoot, [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
-"if (-not $UgRoot) {\n" +
-"    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
-"    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
+"function Find-NxRoot {\n" +
+"    param([string]$Given)\n" +
+"    if ($Given -and (Test-Path $Given)) { return $Given }\n" +
+"    $bases = @('C:\\Program Files\\Siemens', 'C:\\Program Files\\Siemens PLM Software', 'D:\\Program Files\\Siemens')\n" +
+"    $candidates = @()\n" +
+"    foreach ($b in $bases) { if (Test-Path $b) { $candidates += Get-ChildItem $b -Directory -ErrorAction SilentlyContinue } }\n" +
+"    foreach ($c in ($candidates | Sort-Object Name -Descending)) {\n" +
+"        foreach ($m in @('NXBIN\\managed', 'UGII\\managed', 'UGOPEN')) {\n" +
+"            if (Test-Path (Join-Path $c.FullName ($m + '\\NXOpen.dll'))) { return $c.FullName }\n" +
+"        }\n" +
+"    }\n" +
+"    return $null\n" +
 "}\n" +
-"Write-Host '用 FreePress IDE 打开 .dlx 即可进「UG BlockStyler (DLX) 设计器」编辑界面；.cs 用 NXOpen C# 工程编译。' -ForegroundColor Cyan\n" +
-"Write-Host \"NX 根目录: $UgRoot\"\n" +
+"function Find-NxManaged {\n" +
+"    param([string]$Root)\n" +
+"    foreach ($m in @('NXBIN\\managed', 'UGII\\managed', 'UGOPEN')) {\n" +
+"        $p = Join-Path $Root $m\n" +
+"        if (Test-Path (Join-Path $p 'NXOpen.dll')) { return $p }\n" +
+"    }\n" +
+"    return $null\n" +
+"}\n" +
+"$UgRoot = Find-NxRoot $UgRoot\n" +
+"if (-not $UgRoot) { throw '未找到 NX 安装目录。请用 -UgRoot 指定。' }\n" +
+"$NxManaged = Find-NxManaged $UgRoot\n" +
+"if (-not $NxManaged) { throw \"在 $UgRoot 下找不到 NXOpen.dll。\" }\n" +
+"& dotnet build (Join-Path $PSScriptRoot '" + file + ".csproj') -c Release --nologo -p:UgRoot=\"$UgRoot\" -p:NxManagedDir=\"$NxManaged\"\n" +
+"if ($LASTEXITCODE -ne 0) { throw 'BlockStyler 回调编译失败' }\n" +
+"$app = Join-Path $UgRoot 'application'\n" +
+"New-Item -ItemType Directory -Force -Path $app | Out-Null\n" +
+"Copy-Item (Join-Path $PSScriptRoot '" + file + ".dlx') $app -Force\n" +
+"$dll = Join-Path $PSScriptRoot ('bin\\Release\\" + file + ".dll')\n" +
+"if (Test-Path $dll) { Copy-Item $dll $app -Force }\n" +
+"Write-Host \"已部署到 $app（dll + dlx 必须同名同目录，CreateDialog 才找得到）\" -ForegroundColor Green\n" +
 "if (-not $NoPause -and -not [Console]::IsInputRedirected) { Read-Host '按 Enter 退出' }\n";
         }
 
         // ────────────────────────────────────────────────────────────
-        //  目录
+        //  CAD · DCL / OpenDCL / FDCL
         // ────────────────────────────────────────────────────────────
+
+        private static string DclDialog(string file)
+        {
+            string dlg = ToIdentifier(file) + "_dlg";
+            return
+"// " + file + ".dcl —— 独立 DCL 对话框（FreePress IDE 生成）\n" +
+dlg + " : dialog {\n" +
+"  label = \"" + file + "\";\n" +
+"  : column {\n" +
+"    : text { label = \"请输入参数：\"; }\n" +
+"    : edit_box { key = \"txtValue\"; edit_width = 28; }\n" +
+"    : row {\n" +
+"      : button { key = \"btnOk\"; label = \"确定\"; is_default = true; }\n" +
+"      : button { key = \"btnCancel\"; label = \"取消\"; is_cancel = true; }\n" +
+"    }\n" +
+"  }\n" +
+"}\n";
+        }
+
+        private static string DclLoader(string file)
+        {
+            string cmd = ToIdentifier(file);
+            string dlg = cmd + "_dlg";
+            return
+";;; " + file + ".lsp —— 加载 " + file + ".dcl 并处理回调\n" +
+";;; 命令: " + cmd + "\n" +
+"(vl-load-com)\n" +
+"\n" +
+"(defun c:" + cmd + " ( / dcl result)\n" +
+"  (setq dcl (load_dialog (findfile \"" + file + ".dcl\")))\n" +
+"  (if (< dcl 0)\n" +
+"    (princ \"\\n找不到 " + file + ".dcl（应与本文件同目录）\")\n" +
+"    (progn\n" +
+"      (if (new_dialog \"" + dlg + "\" dcl)\n" +
+"        (progn\n" +
+"          (set_tile \"txtValue\" \"Hello DCL\")\n" +
+"          (action_tile \"btnOk\" \"(done_dialog 1)\")\n" +
+"          (action_tile \"btnCancel\" \"(done_dialog 0)\")\n" +
+"          (setq result (start_dialog))\n" +
+"          (if (= result 1)\n" +
+"            (princ (strcat \"\\n输入: \" (get_tile \"txtValue\"))))\n" +
+"        )\n" +
+"        (princ \"\\nDCL 中没有名为 " + dlg + " 的对话框\")\n" +
+"      )\n" +
+"      (unload_dialog dcl)\n" +
+"    )\n" +
+"  )\n" +
+"  (princ)\n" +
+")\n" +
+"\n" +
+"(princ \"\\n" + file + ".lsp 已加载。命令: " + cmd + "\")\n" +
+"(princ)\n";
+        }
+
+        private static string LispProjectWith(string file, string source)
+        {
+            return
+";; Visual LISP 工程文件（FreePress IDE 按声明顺序加载/检查）\n" +
+"(defun-project " + file + ")\n" +
+"\n" +
+":OWN-LIST \"" + file + "\"\n" +
+"\n" +
+"file=" + source + "\n";
+        }
+
+        private static string OdclLoader(string file)
+        {
+            string cmd = ToIdentifier(file);
+            return
+";;; " + file + ".lsp —— OpenDCL 工程调用骨架\n" +
+";;; 1) 用 OpenDCL Studio 新建工程并另存为 " + file + ".odcl，放到本目录；\n" +
+";;; 2) 把下面的 \"MyProject/Form1\" 改成 Studio 里的 项目名/表单名。\n" +
+"(vl-load-com)\n" +
+"\n" +
+"(defun c:" + cmd + " ( / dclId)\n" +
+"  (setq dclId (dcl-Project-Load (findfile \"" + file + ".odcl\")))\n" +
+"  (if dclId\n" +
+"    (progn\n" +
+"      (if (not (dcl-Form-Show \"MyProject/Form1\"))\n" +
+"        (princ \"\\n表单名不对：请把 dcl-Form-Show 的参数改成 项目名/表单名\"))\n" +
+"    )\n" +
+"    (princ \"\\n找不到 " + file + ".odcl：请先用 OpenDCL Studio 建工程并另存到本目录\")\n" +
+"  )\n" +
+"  (princ)\n" +
+")\n" +
+"\n" +
+"(princ \"\\n" + file + ".lsp 已加载。命令: " + cmd + "\")\n" +
+"(princ)\n";
+        }
+
+        private static string OdclReadme(string file)
+        {
+            return
+"# " + file + " —— OpenDCL 工程\n" +
+"\n" +
+"`.odcl` 是 OpenDCL Studio 的私有二进制工程文件（`akz` 头 + XOR/zlib 压缩），无法由文本模板生成。\n" +
+"本模板只生成调用骨架、工程文件和打包脚本，不伪造 .odcl。\n" +
+"\n" +
+"## 用法\n" +
+"\n" +
+"1. 用 OpenDCL Studio 新建工程，保存为 `" + file + ".odcl`，放到本目录。\n" +
+"2. 打开 `" + file + ".lsp`，把 `(dcl-Form-Show \"MyProject/Form1\")` 里的 `MyProject/Form1`\n" +
+"   改成 Studio 里的「项目名/表单名」。\n" +
+"3. IDE 里可以直接双击 `.odcl` 预览（转成 FDCL 文档）；要真正运行，CAD 里需要加载\n" +
+"   OpenDCL 运行时，或 `FreePressIde.Fdcl.dll` 兼容层（命令 `FDCLINFO` / `FDCLTEST` 可诊断）。\n" +
+"4. `build-vlx.ps1` 只打包 `.lsp`，**不包含** `.odcl`；部署时把 `.odcl` 一起复制过去。\n" +
+"\n" +
+"## 替代方案\n" +
+"\n" +
+"新项目建议直接用「FDCL 界面工程」模板：`.fdcl` 是 JSON 文本，IDE 可视化编辑、运行时由\n" +
+"`FreePressIde.Fdcl.dll` 渲染，不需要 OpenDCL Studio。\n";
+        }
+
+        private static string FdclDocument(string file)
+        {
+            // FdclSerializer 的 DTO 形状：camelCase、dialogs 数组、properties/children 递归。
+            // 对话框 Name 必须等于 (fdcl:show ...) 的第二个参数，否则运行时会退回第一个对话框。
+            string json =
+@"{
+  ""sourcePath"": """",
+  ""dialogs"": [
+    {
+      ""type"": ""Dialog"",
+      ""key"": ""main"",
+      ""name"": """ + file + @""",
+      ""properties"": [
+        { ""name"": ""Text"", ""value"": """ + file + @""", ""category"": ""常用"" },
+        { ""name"": ""Width"", ""value"": ""440"", ""category"": ""布局"" },
+        { ""name"": ""Height"", ""value"": ""240"", ""category"": ""布局"" }
+      ],
+      ""children"": [
+        {
+          ""type"": ""Label"",
+          ""key"": ""lblTip"",
+          ""name"": """",
+          ""properties"": [
+            { ""name"": ""Text"", ""value"": ""FDCL 对话框：可在 IDE 里可视化编辑/预览"", ""category"": ""常用"" }
+          ],
+          ""children"": []
+        },
+        {
+          ""type"": ""TextBox"",
+          ""key"": ""txtValue"",
+          ""name"": """",
+          ""properties"": [
+            { ""name"": ""Text"", ""value"": ""Hello FDCL"", ""category"": ""常用"" }
+          ],
+          ""children"": []
+        },
+        {
+          ""type"": ""OkCancel"",
+          ""key"": ""btns"",
+          ""name"": """",
+          ""properties"": [],
+          ""children"": []
+        }
+      ]
+    }
+  ]
+}
+";
+            return json;
+        }
+
+        private static string FdclLoader(string file)
+        {
+            string cmd = ToIdentifier(file);
+            return
+";;; " + file + ".lsp —— 显示 " + file + ".fdcl（FreePressIde.Fdcl.dll 运行时）\n" +
+";;; 命令: " + cmd + "\n" +
+"(vl-load-com)\n" +
+"\n" +
+";;; 控件事件回调：key 是控件 key，value 是控件当前值\n" +
+"(defun " + cmd + ":on-action (key value / )\n" +
+"  (princ (strcat \"\\n[\" key \"] = \" (vl-princ-to-string value)))\n" +
+"  (cond\n" +
+"    ((= key \"btnOk\") (princ \"\\n用户点了确定\"))\n" +
+"    ((= key \"btnCancel\") (princ \"\\n用户点了取消\"))\n" +
+"  )\n" +
+"  (princ)\n" +
+")\n" +
+"\n" +
+"(defun c:" + cmd + " ( / f)\n" +
+"  (setq f (findfile \"" + file + ".fdcl\"))\n" +
+"  (if f\n" +
+"    (fdcl:show f \"" + file + "\" '" + cmd + ":on-action)\n" +
+"    (princ \"\\n找不到 " + file + ".fdcl（应与本文件同目录；运行时需 FreePressIde.Fdcl.dll）\")\n" +
+"  )\n" +
+"  (princ)\n" +
+")\n" +
+"\n" +
+"(princ \"\\n" + file + ".lsp 已加载。命令: " + cmd + "\")\n" +
+"(princ)\n";
+        }
+
+        private static string UgGripReadme(string file)
+        {
+            return
+"# " + file + " —— GRIP / GRX 工程\n" +
+"\n" +
+"GRIP 是 NX 的经典二次开发语言，源码 `.grip` 由 `gripnc.exe` 编译成 `.grx`。\n" +
+"\n" +
+"## 编译与部署\n" +
+"\n" +
+"```powershell\n" +
+"powershell -File build-grip.ps1 -UgRoot \"C:\\Program Files\\Siemens\\NX 12.0\"\n" +
+"```\n" +
+"\n" +
+"- 编译器默认从 `NXBIN` / `UGII` 下查找 `gripnc.exe`；\n" +
+"- 生成的 `.grx` 复制到 NX 的 `application` 目录，NX 启动时自动加载；\n" +
+"- **NX 2306 起 GRIP 编译器已从安装包移除**，新项目请改用 NXOpen（C# / C++）模板。\n";
+        }
+
 
         private static List<DevProjectTemplate> BuildCatalog()
         {
@@ -772,6 +1075,33 @@ namespace FreePressIde.Editing
 
             list.Add(new DevProjectTemplate
             {
+                Id = "cad.dcl", Category = "CAD", Language = "DCL + AutoLISP",
+                Name = "DCL 对话框工程（纯 DCL）",
+                Description = "独立 .dcl 对话框 + 加载/回调 LSP + .prj 工程文件；不依赖 OpenDCL。",
+                DefaultProjectName = "MyDclDialog",
+                Files = new List<string> { "MyDclDialog.dcl", "MyDclDialog.lsp", "MyDclDialog.prj", "build-vlx.ps1" }
+            });
+
+            list.Add(new DevProjectTemplate
+            {
+                Id = "cad.opendcl", Category = "CAD", Language = "OpenDCL + AutoLISP",
+                Name = "OpenDCL 工程（导入现有 .odcl）",
+                Description = "dcl-Project-Load / dcl-Form-Show 调用骨架 + 说明。.odcl 是 OpenDCL Studio 的二进制工程，需由 Studio 生成后放进目录。",
+                DefaultProjectName = "MyOdclTool",
+                Files = new List<string> { "MyOdclTool.lsp", "MyOdclTool.prj", "README.md", "build-vlx.ps1" }
+            });
+
+            list.Add(new DevProjectTemplate
+            {
+                Id = "cad.fdcl", Category = "CAD", Language = "FDCL + AutoLISP",
+                Name = "FDCL 界面工程（JSON 对话框）",
+                Description = ".fdcl（JSON）对话框 + (fdcl:show) 调用 + .prj；由 FreePressIde.Fdcl.dll 渲染，无需 DCL/OpenDCL。",
+                DefaultProjectName = "MyFdclTool",
+                Files = new List<string> { "MyFdclTool.fdcl", "MyFdclTool.lsp", "MyFdclTool.prj", "build-vlx.ps1" }
+            });
+
+            list.Add(new DevProjectTemplate
+            {
                 Id = "ug.nxopen.csharp", Category = "UG(NX)", Language = "C# .NET",
                 Name = "NXOpen C# 程序",
                 Description = "引用 NXOpen / NXOpen.UF，编译并复制 dll 到 NX startup。",
@@ -794,25 +1124,36 @@ namespace FreePressIde.Editing
                 Name = "GRIP 程序（编译为 .grx）",
                 Description = "GRIP 源码 + gripnc 编译脚本，兼容 NX 旧版二次开发。",
                 DefaultProjectName = "MyGrip",
-                Files = new List<string> { "MyGrip.grip", "build-grip.ps1" }
+                Files = new List<string> { "MyGrip.grip", "README.md", "build-grip.ps1" }
             });
 
             list.Add(new DevProjectTemplate
             {
                 Id = "ug.blockstyler", Category = "UG(NX)", Language = "BlockStyler",
                 Name = "BlockStyler 对话框（.dlx + C#）",
-                Description = "生成可被 UG BlockStyler 设计器打开的 .dlx 与回调代码骨架。",
+                Description = "生成可被 UG BlockStyler 设计器打开的 .dlx、回调代码骨架，以及可编译的 csproj。",
                 DefaultProjectName = "MyDialog",
-                Files = new List<string> { "MyDialog.dlx", "MyDialog.cs", "build.ps1" }
+                Files = new List<string> { "MyDialog.dlx", "MyDialog.cs", "MyDialog.csproj", "build.ps1" }
             });
 
             return list;
         }
 
+        /// <summary>工程名 → 目录/文件安全名（新建工程对话框预览与实际创建共用）。</summary>
+        public static string DirectoryNameFor(string projectName)
+        {
+            return ToFileName(projectName);
+        }
+
         private static void Write(string root, string name, string text, List<string> created)
         {
             string path = Path.Combine(root, name);
-            File.WriteAllText(path, text, new UTF8Encoding(false));
+            // NX 的 .dlx 是 UTF-16LE + BOM，文件头也写着 encoding="utf-16"；
+            // 用 UTF-8 写会得到"声明 utf-16 却没有 BOM"的坏文件，NX/设计器都打不开。
+            Encoding encoding = name.EndsWith(".dlx", StringComparison.OrdinalIgnoreCase)
+                ? new UnicodeEncoding(false, true)
+                : new UTF8Encoding(false);
+            File.WriteAllText(path, text, encoding);
             created.Add(path);
         }
 

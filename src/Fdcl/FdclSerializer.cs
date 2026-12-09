@@ -57,10 +57,31 @@ namespace FreePressIde.Fdcl
             return doc;
         }
 
-        /// <summary>从文件加载 FdclDocument。</summary>
+        /// <summary>从文件加载 FdclDocument（文本 .fdcl 或二进制 .fdb 自动识别）。</summary>
         public static FdclDocument Load(string path)
         {
+            string error;
+            return Load(path, out error);
+        }
+
+        /// <summary>从文件加载；二进制且密码错误时通过 error 返回原因，不静默当成空文档。</summary>
+        public static FdclDocument Load(string path, out string error)
+        {
+            error = null;
             if (!File.Exists(path)) return new FdclDocument { SourcePath = path };
+            if (FdclBinary.IsBinaryFile(path))
+            {
+                string json;
+                string why;
+                if (FdclBinary.TryReadFile(path, FdclBinary.PasswordFromEnvironment(), out json, out why))
+                {
+                    FdclDocument doc = Deserialize(json);
+                    doc.SourcePath = path;
+                    return doc;
+                }
+                error = why;
+                return new FdclDocument { SourcePath = path };
+            }
             return Deserialize(File.ReadAllText(path));
         }
 

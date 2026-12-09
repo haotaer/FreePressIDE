@@ -62,6 +62,30 @@ namespace FreePressIde.Fdcl.AutoCAD
                 Key = string.IsNullOrEmpty(keyName) ? DeriveKey(path) : keyName
             };
 
+            // FDB1：IDE 编译出来的二进制 FDCL（可压缩/加密），优先于 ODCL 探测
+            if (FdclBinary.IsBinaryFile(path))
+            {
+                string json;
+                string fdbWhy;
+                if (!FdclBinary.TryReadFile(path, FdclBinary.PasswordFromEnvironment(), out json, out fdbWhy))
+                {
+                    error = "无法读取二进制 FDCL：" + Path.GetFileName(path) + "\n  " + fdbWhy;
+                    return null;
+                }
+                info.LoadedPath = path;
+                info.Format = "fdcl-binary";
+                info.RawBytes = File.ReadAllBytes(path);
+                info.Doc = FdclJsonReader.Parse(json);
+                if (info.Doc.Dialogs.Count == 0)
+                {
+                    error = "二进制 FDCL 里没有对话框：" + path;
+                    return null;
+                }
+                info.Warnings.Add("已读取 FDB1 二进制 FDCL（" + FdclBinary.Describe(info.RawBytes) + "）");
+                BuildSymbols(info);
+                return Finish(info, error);
+            }
+
             // 文本旁路：同目录下同名的 .fdcl / .dcl / .xml / .lsp
             string sidecar = FindSidecar(path);
             if (sidecar != null)
@@ -154,6 +178,27 @@ namespace FreePressIde.Fdcl.AutoCAD
             byte[] head = new byte[Math.Min(bytes.Length, 4096)];
             Buffer.BlockCopy(bytes, 0, head, 0, head.Length);
 
+            if (FdclBinary.IsBinary(bytes))
+            {
+                string json;
+                string fdbWhy;
+                if (!FdclBinary.TryRead(bytes, FdclBinary.PasswordFromEnvironment(), out json, out fdbWhy))
+                {
+                    error = "无法读取内置的二进制 FDCL：" + fdbWhy;
+                    return null;
+                }
+                info.Format = "fdcl-binary(bytes)";
+                info.Doc = FdclJsonReader.Parse(json);
+                if (info.Doc.Dialogs.Count == 0)
+                {
+                    error = "内置二进制 FDCL 里没有对话框";
+                    return null;
+                }
+                info.Warnings.Add("内置 FDB1 数据已解析：" + FdclBinary.Describe(bytes));
+                BuildSymbols(info);
+                return Finish(info, error);
+            }
+
             if (!LooksBinary(head))
             {
                 string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
@@ -223,6 +268,18 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
 
             string trimmed = text.TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+
+            // 0) IDE 设计器保存的 .fdcl JSON（以前 CAD 运行时只认 XML/DCL，读 .fdcl 会全是 0 对话框）
+            if (trimmed.StartsWith("{", StringComparison.Ordinal))
+            {
+                info.Format = "fdcl-json";
+                info.Doc = FdclJsonReader.Parse(trimmed);
+                if (info.Doc.Dialogs.Count == 0)
+                    error = "FDCL JSON 里没有对话框：" + path;
+                else
+                    BuildSymbols(info);
+                return;
+            }
 
             // 1) Fdcl / ODCL XML
             if (trimmed.StartsWith("<", StringComparison.Ordinal))
@@ -308,7 +365,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 没有扩展名：按候选扩展名依次找
             if (string.IsNullOrEmpty(Path.GetExtension(path)))
             {
-                string[] candidates = { ".odcl", ".fdcl", ".dcl", ".xml", ".odcl.lsp", ".lsp" };
+                string[] candidates = { ".odcl", ".fdcl", ".fdb", ".dcl", ".xml", ".odcl.lsp", ".lsp" };
                 foreach (string ext in candidates)
                 {
                     if (File.Exists(path + ext)) return Path.GetFullPath(path + ext);

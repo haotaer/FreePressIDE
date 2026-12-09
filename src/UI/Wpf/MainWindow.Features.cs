@@ -17,6 +17,7 @@ using FreePressIde.Lisp;
 using FreePressIde.Plugins;
 using FreePressIde.Project;
 using FreePressIde.Themes;
+using FreePressIde.UI.Wpf;
 using FreePressIde.Views;
 
 namespace FreePressIde
@@ -158,6 +159,8 @@ namespace FreePressIde
             if (miNxApi != null) miNxApi.Click += (s, e) => QueryNxOpenApi();
             if (miGeometry != null) miGeometry.Click += (s, e) => ShowGeometryCalculator();
             if (miOpenDclCheck != null) miOpenDclCheck.Click += (s, e) => CheckOpenDclTiles();
+            if (miFdclPack != null) miFdclPack.Click += (s, e) => ShowFdclPack();
+            if (miProjectDebugPlan != null) miProjectDebugPlan.Click += (s, e) => ShowProjectDebugPlan();
             if (miWiringAudit != null) miWiringAudit.Click += (s, e) => RunWiringAuditFromMenu();
             if (miComponentHub != null) miComponentHub.Click += (s, e) => ShowComponentTools();
             if (miInteractive != null) miInteractive.Click += (s, e) => ShowInteractiveWindow();
@@ -299,6 +302,365 @@ namespace FreePressIde
 
             // VS Code 风格本地历史：启动自动快照定时器
             _localHistory = LocalHistoryService.Instance;
+
+            // 工程目录结构监听：外部新建/删除/改名后树不再一直是旧的。
+            // 回调用 Dispatcher 切回 UI 线程（定时器在工作线程上触发）。
+            _projectWatcher = new ProjectWatcher();
+            _projectWatcher.Changed += path =>
+            {
+                Dispatcher.BeginInvoke(new Action(() => OnProjectDirectoryChanged(path)),
+                    System.Windows.Threading.DispatcherPriority.Background);
+            };
+
+            // 恢复上次的工作区（已打开的工程集合）。命令行直接给了工程时不覆盖。
+            if (!HasStartupProjectArgument())
+            {
+                Dispatcher.BeginInvoke(new Action(RestoreWorkspace),
+                    System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+        }
+
+        /// <summary>命令行是否已经指定了要打开的工程（--selftest 等自测模式也不恢复）。</summary>
+        private static bool HasStartupProjectArgument()
+        {
+            try
+            {
+                string[] args = Environment.GetCommandLineArgs();
+                foreach (string arg in args)
+                {
+                    if (string.IsNullOrWhiteSpace(arg) || arg.StartsWith("--", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (File.Exists(arg) || Directory.Exists(arg))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        /// <summary>恢复上次关闭时的工程集合；失效路径自动跳过。</summary>
+        private void RestoreWorkspace()
+        {
+            try
+            {
+                if (_activeProjectPath != null || _openProjects.Count > 0)
+                {
+                    return;
+                }
+                List<string> saved = _settings.OpenProjects ?? new List<string>();
+                string active = _settings.ActiveProject;
+                int restored = 0;
+                foreach (string path in saved)
+                {
+                    if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
+                    {
+                        continue;
+                    }
+                    OpenProject(path);
+                    restored++;
+                }
+                if (restored > 0)
+                {
+                    Log("已恢复上次工作区：" + restored + " 个工程。");
+                    if (!string.IsNullOrEmpty(active) && File.Exists(active) || (!string.IsNullOrEmpty(active) && Directory.Exists(active)))
+                    {
+                        IdeProjectInfo info = _openProjects.FirstOrDefault(p =>
+                            string.Equals(p.Path, active, StringComparison.OrdinalIgnoreCase));
+                        if (info != null)
+                        {
+                            SwitchProject(info);
+                        }
+                    }
+                    SetStatus("已恢复工作区（" + restored + " 个工程）");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("恢复工作区失败（不影响使用）：" + ex.Message);
+            }
+        }
+
+        /// <summary>工程调试方案：按工程类型给出宿主、构建、加载命令和 FDCL 联动步骤。</summary>
+        private void ShowProjectDebugPlan()
+        {
+            string target = EffectiveProjectFile();
+            if (string.IsNullOrEmpty(target))
+            {
+                target = _activeProjectPath;
+            }
+            if (string.IsNullOrEmpty(target))
+            {
+                MessageBox.Show("先打开一个工程（.prj / .csproj / .vcxproj），再生成调试方案。",
+                    "工程调试", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string root = _project != null && !string.IsNullOrEmpty(_project.RootDirectory)
+                ? _project.RootDirectory
+                : (Directory.Exists(target) ? target : Path.GetDirectoryName(target));
+            ProjectProperties props = ProjectProperties.Load(root);
+            DebugProjectPlan plan = ProjectDebugPlanner.Plan(target, props);
+            Log("调试方案：" + plan.Kind + " / 宿主 " + (string.IsNullOrEmpty(plan.HostName) ? "未找到" : plan.HostName)
+                + " / 命令 " + plan.LoadCommands.Count + " 条");
+            var window = new ProjectDebugWindow(plan, Build, Log) { Owner = this };
+            window.ShowDialog();
+        }
+
+        /// <summary>FDCL 打包：当前 .fdcl/.fdb → 二进制（可加密）或内嵌 LSP。</summary>
+        private void ShowFdclPack()
+        {
+            string path = null;
+            CodeEditor editor = CurrentEditor();
+            if (editor != null && !string.IsNullOrEmpty(editor.FilePath))
+            {
+                string ext = Path.GetExtension(editor.FilePath).ToLowerInvariant();
+                if (ext == ".fdcl" || ext == ".fdb") path = editor.FilePath;
+            }
+            if (string.IsNullOrEmpty(path) && _project != null)
+            {
+                ProjectProperties props = ProjectProperties.Load(_project.RootDirectory);
+                if (!string.IsNullOrEmpty(props.DebugFdclPath))
+                {
+                    path = Path.IsPathRooted(props.DebugFdclPath)
+                        ? props.DebugFdclPath
+                        : Path.Combine(_project.RootDirectory ?? string.Empty, props.DebugFdclPath);
+                }
+            }
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择 FDCL 文件",
+                    Filter = "FDCL (*.fdcl;*.fdb)|*.fdcl;*.fdb|所有文件 (*.*)|*.*"
+                };
+                if (dlg.ShowDialog(this) != true) return;
+                path = dlg.FileName;
+            }
+            new FdclPackWindow(path) { Owner = this }.ShowDialog();
+        }
+
+        /// <summary>工程体检：SDK、工具链、工程引用一次性查完，可一键修。</summary>
+        private void ShowProjectPreflight()
+        {
+            if (string.IsNullOrEmpty(_activeProjectPath))
+            {
+                MessageBox.Show("先打开一个工程，再做体检。", "工程体检", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            try
+            {
+                if (_preflightWindow != null)
+                {
+                    _preflightWindow.Close();
+                }
+            }
+            catch
+            {
+            }
+            _preflightWindow = new PreflightWindow(_activeProjectPath) { Owner = this };
+            _preflightWindow.Closed += (s, e) => _preflightWindow = null;
+            _preflightWindow.Show();
+        }
+
+        /// <summary>把工程文件里的路径统一改成相对路径，工程可整体搬走。</summary>
+        private void NormalizeProjectPaths()
+        {
+            string projectFile = EffectiveProjectFile();
+            if (string.IsNullOrEmpty(projectFile))
+            {
+                MessageBox.Show("当前没有打开的工程。", "规范工程路径", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            ProjectEditResult result = ProjectFileEditor.NormalizePaths(projectFile);
+            Log("规范工程路径: " + result.Message);
+            SetStatus(result.Message);
+            if (result.Changed)
+            {
+                RefreshProjectTree();
+            }
+            if (!result.Changed)
+            {
+                MessageBox.Show(result.Message, "规范工程路径", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+
+        /// <summary>逐个项目构建（.NET / CAD C#），输出按工程分组；C++/LISP 工程跳过并说明原因。</summary>
+        private async void BuildAllOpenProjects()
+        {
+            if (_multiBuildBusy)
+            {
+                Log("已有构建在进行中。");
+                return;
+            }
+            List<IdeProjectInfo> targets = _openProjects
+                .Where(p => !string.IsNullOrEmpty(p.CsprojPath) && File.Exists(p.CsprojPath))
+                .ToList();
+            if (targets.Count == 0)
+            {
+                MessageBox.Show("没有可构建的 .NET / CAD 工程。\n\n（C++ 工程请用「构建」按钮；GRIP/DCL 工程走目录脚本。）",
+                    "构建全部", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _multiBuildBusy = true;
+            buildOutput.Items.Clear();
+            bottomTabs.SelectedIndex = 0;
+            int success = 0;
+            int failed = 0;
+            try
+            {
+                Log("构建全部：共 " + targets.Count + " 个工程。");
+                foreach (IdeProjectInfo info in targets)
+                {
+                    string csproj = info.CsprojPath;
+                    ProjectProperties props = ProjectProperties.Load(info.Path);
+                    string config = props.Configuration == BuildConfiguration.Release ? "Release" : "Debug";
+                    List<CadBuildStep> steps = CadBuildPlanner.IsCadCsproj(csproj)
+                        ? CadBuildPlanner.Plan(csproj, props)
+                        : new List<CadBuildStep>();
+                    if (steps.Count == 0)
+                    {
+                        steps.Add(new CadBuildStep { Version = string.Empty, Arguments = string.Empty });
+                    }
+
+                    buildOutput.Items.Add("=== " + info.Name + "（" + info.KindText + "） ===");
+                    Log("=== " + info.Name + " ===");
+                    bool projectFailed = false;
+                    foreach (CadBuildStep step in steps)
+                    {
+                        string args = "build \"" + csproj + "\" -c " + config + " "
+                            + CadBuildPlanner.MergeArguments(step, props.ExtraBuildArgs);
+                        if (!string.IsNullOrEmpty(step.Version))
+                        {
+                            buildOutput.Items.Add("--- AutoCAD " + step.Version + " ---");
+                        }
+                        int exit = await BuildService.RunAsync("dotnet", args,
+                            Path.GetDirectoryName(csproj), line =>
+                            {
+                                SafeUi(() =>
+                                {
+                                    BuildIssue issue = BuildService.ParseLine(line);
+                                    buildOutput.Items.Add(issue != null
+                                        ? issue.IsError ? "❌ " + line : "⚠ " + line
+                                        : line);
+                                });
+                            });
+                        if (exit != 0)
+                        {
+                            projectFailed = true;
+                            buildOutput.Items.Add("✘ 构建失败（退出码 " + exit + "）");
+                        }
+                    }
+                    if (projectFailed)
+                    {
+                        failed++;
+                    }
+                    else
+                    {
+                        success++;
+                        buildOutput.Items.Add("✔ 构建成功");
+                    }
+                }
+                SetStatus("构建全部完成：" + success + " 成功 / " + failed + " 失败");
+                Log("构建全部结束：" + success + " 成功 / " + failed + " 失败。");
+            }
+            catch (Exception ex)
+            {
+                Log("构建全部异常: " + ex.Message);
+                SetStatus("构建全部失败：" + ex.Message);
+            }
+            finally
+            {
+                _multiBuildBusy = false;
+            }
+        }
+
+        /// <summary>把当前已打开工程与活动工程写回设置，供下次启动恢复。</summary>
+        private void PersistWorkspace()
+        {
+            try
+            {
+                if (_settings == null)
+                {
+                    return;
+                }
+                _settings.OpenProjects = _openProjects
+                    .Select(p => p.Path)
+                    .Where(p => !string.IsNullOrEmpty(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                _settings.ActiveProject = _activeProjectPath;
+                _settings.Save();
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>工程目录出现新增/删除/改名：刷新树，但不打断正在进行的构建。</summary>
+        private void OnProjectDirectoryChanged(string path)
+        {
+            try
+            {
+                if (_multiBuildBusy || (_buildProcess != null && !_buildProcess.HasExited))
+                {
+                    return;
+                }
+                string name = Path.GetFileName(path);
+                Log("检测到工程目录变化：" + name + "，正在刷新工程树…");
+                RefreshProjectTree();
+                SetStatus("工程目录已变化：" + name);
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>切换到某个已打开的工程（供工作区恢复用，不弹任何对话框）。</summary>
+        private void SwitchProject(IdeProjectInfo info)
+        {
+            if (info == null)
+            {
+                return;
+            }
+            string error;
+            ProjectNode root = ProjectLoader.Open(info.Path, out error);
+            if (root == null)
+            {
+                return;
+            }
+            _activeProjectPath = info.Path;
+            _project = info;
+            RegisterOpenProject(info);
+            PopulateTree(root);
+            UpdateProjectStatus();
+            RefreshOpenProjectMenu();
+            WatchProjectDirectory(info.RootDirectory);
+        }
+
+        private void WatchProjectDirectory(string root)
+        {
+            try
+            {
+                if (_projectWatcher == null)
+                {
+                    return;
+                }
+                if (string.IsNullOrEmpty(root))
+                {
+                    _projectWatcher.Stop();
+                    return;
+                }
+                _projectWatcher.Watch(root);
+            }
+            catch
+            {
+            }
         }
 
         /// <summary>
@@ -530,6 +892,9 @@ namespace FreePressIde
             {
                 _settings.RecentFiles = new List<string>(_recentFiles);
                 _settings.RecentProjects = new List<string>(_recentProjects);
+                _settings.OpenProjects = _openProjects.Select(p => p.Path)
+                    .Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                _settings.ActiveProject = _activeProjectPath ?? string.Empty;
                 if (bottomTabs != null && bottomTabs.SelectedIndex >= 0)
                 {
                     _settings.BottomPanelTab = bottomTabs.SelectedIndex;
@@ -561,6 +926,15 @@ namespace FreePressIde
             {
                 CodeEditor editor = CurrentEditor();
                 return editor != null ? editor.SelectedText : string.Empty;
+            };
+            // AI / MCP 改动工程文件后，界面上的树要跟着变
+            Ai.IdeToolRegistry.ProjectFilesChanged = projectFile =>
+            {
+                SafeUi(() =>
+                {
+                    Log("AI 修改了工程文件：" + projectFile);
+                    RefreshProjectTree();
+                });
             };
             Ai.IdeToolRegistry.OpenFileInIde = path =>
             {
@@ -615,6 +989,11 @@ namespace FreePressIde
                 Cmd("project.refresh", "刷新工程树", "工程", null, RefreshProjectTree),
                 Cmd("project.close", "关闭工程", "工程", null, CloseProject),
                 Cmd("project.reindex", "重建符号索引", "工程", null, RebuildIndexFromProject),
+                Cmd("project.debugPlan", "工程调试方案（CAD / UG 联动 + FDCL）", "调试", null, ShowProjectDebugPlan),
+                Cmd("project.preflight", "工程体检（SDK / 引用 / 工具链）", "工程", null, ShowProjectPreflight),
+                Cmd("project.normalizePaths", "规范工程文件路径（相对路径）", "工程", null, NormalizeProjectPaths),
+                Cmd("project.buildAll", "构建全部已打开的 .NET / CAD 工程", "工程", null, BuildAllOpenProjects),
+                Cmd("fdcl.pack", "FDCL 打包（二进制 / 加密 / 内嵌 LSP）", "FDCL", null, ShowFdclPack),
                 Cmd("build.build", "构建 / 检查", "构建", "Ctrl+B", Build),
                 Cmd("build.run", "运行", "构建", "Ctrl+F5", Run),
                 Cmd("build.openInCad", "在 CAD 中打开当前文件", "构建", null, OpenInCad),
@@ -2404,6 +2783,7 @@ namespace FreePressIde
                 _activeProjectPath = null;
                 _project = null;
                 SwitchProject(next);
+                PersistWorkspace();
                 SetStatus("已关闭工程: " + closed + "，已切换到 " + PathUtil.ShortName(next));
                 Log("已关闭工程: " + closed + "，自动切换到: " + next);
                 return;
@@ -2412,6 +2792,11 @@ namespace FreePressIde
             _activeProjectPath = null;
             _project = null;
             _projectRoots.Clear();
+            if (_projectWatcher != null)
+            {
+                _projectWatcher.Stop();
+            }
+            PersistWorkspace();
             RenderProjectTree();
             UpdateProjectStatus();
             RefreshOpenProjectMenu();
@@ -3127,6 +3512,24 @@ namespace FreePressIde
         }
 
         /// <summary>把指定路径的文件加入当前 LISP 工程（工程树右键也走这里）。</summary>
+        /// <summary>当前工程实际可编辑的工程文件（.sln 时落到它包含的 csproj）。</summary>
+        private string EffectiveProjectFile()
+        {
+            string path = _activeProjectPath;
+            if (string.IsNullOrEmpty(path))
+            {
+                return null;
+            }
+            if (path.EndsWith(".sln", StringComparison.OrdinalIgnoreCase))
+            {
+                return _project != null && !string.IsNullOrEmpty(_project.CsprojPath)
+                    ? _project.CsprojPath
+                    : path;
+            }
+            return path;
+        }
+
+        /// <summary>把指定路径的文件加入当前工程（LISP / C# / C++ 都走 ProjectFileEditor）。</summary>
         private void AddPathToProject(string file)
         {
             if (string.IsNullOrEmpty(file) || !File.Exists(file))
@@ -3135,7 +3538,8 @@ namespace FreePressIde
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-            if (string.IsNullOrEmpty(_activeProjectPath))
+            string projectFile = EffectiveProjectFile();
+            if (string.IsNullOrEmpty(projectFile))
             {
                 MessageBox.Show("当前没有打开的工程。", "添加文件到工程",
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -3143,35 +3547,21 @@ namespace FreePressIde
             }
             try
             {
-                string ext = Path.GetExtension(_activeProjectPath).ToLowerInvariant();
-                if (ext == ".fplisp")
+                ProjectEditResult result = ProjectFileEditor.AddFiles(projectFile, new[] { file });
+                if (!result.Changed)
                 {
-                    LispProject project = LispProject.Load(_activeProjectPath);
-                    project.AddFile(file);
-                    project.Save();
-                }
-                else if (ext == ".prj")
-                {
-                    string text = File.Exists(_activeProjectPath) ? File.ReadAllText(_activeProjectPath) : string.Empty;
-                    if (text.IndexOf(file, StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        SetStatus("工程里已经有这个文件。");
-                        return;
-                    }
-                    File.AppendAllText(_activeProjectPath,
-                        (text.EndsWith("\n", StringComparison.Ordinal) ? string.Empty : Environment.NewLine)
-                        + "file=" + file + Environment.NewLine);
-                }
-                else
-                {
-                    MessageBox.Show("目录型工程按目录自动包含文件，无需手动添加。", "添加文件到工程",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    SetStatus(result.Message);
+                    Log("未修改工程：" + result.Message);
                     return;
                 }
-                Log("已加入工程: " + Path.GetFileName(file) + " → " + Path.GetFileName(_activeProjectPath));
+                Log("已加入工程: " + Path.GetFileName(file) + " → " + Path.GetFileName(projectFile)
+                    + "（" + result.Message + "）");
                 SetStatus("已加入工程 " + Path.GetFileName(file));
                 RefreshProjectTree();
-                RebuildIndexFromProject();
+                if (_project != null && _project.HasLisp)
+                {
+                    RebuildIndexFromProject();
+                }
             }
             catch (Exception ex)
             {
@@ -3186,47 +3576,43 @@ namespace FreePressIde
             RemovePathFromProject(editor != null ? editor.FilePath : null);
         }
 
-        /// <summary>把指定路径的文件从当前 LISP 工程移出（磁盘文件保留）。</summary>
+        /// <summary>把指定路径的文件从工程文件里移除（磁盘文件保留）。</summary>
         private void RemovePathFromProject(string file)
         {
-            if (string.IsNullOrEmpty(file) || string.IsNullOrEmpty(_activeProjectPath))
+            if (string.IsNullOrEmpty(file))
             {
                 MessageBox.Show("先打开工程并选中要移除的文件。", "从工程移除文件",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
+            string projectFile = EffectiveProjectFile();
+            if (string.IsNullOrEmpty(projectFile))
+            {
+                MessageBox.Show("当前没有打开的工程。", "从工程移除文件",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
             try
             {
-                string ext = Path.GetExtension(_activeProjectPath).ToLowerInvariant();
-                if (ext == ".fplisp")
+                ProjectEditResult result = ProjectFileEditor.RemoveFiles(projectFile, new[] { file });
+                if (!result.Changed)
                 {
-                    LispProject project = LispProject.Load(_activeProjectPath);
-                    project.RemoveFile(file);
-                    project.Save();
-                }
-                else if (ext == ".prj")
-                {
-                    string[] lines = File.ReadAllLines(_activeProjectPath);
-                    var kept = lines.Where(line => line.IndexOf(file, StringComparison.OrdinalIgnoreCase) < 0).ToArray();
-                    File.WriteAllLines(_activeProjectPath, kept);
-                }
-                else
-                {
-                    MessageBox.Show("目录型工程无法移除单个文件（文件在目录里就会被包含）。", "从工程移除文件",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    SetStatus(result.Message);
                     return;
                 }
-                Log("已从工程移除: " + Path.GetFileName(file));
-                SetStatus("已移除 " + Path.GetFileName(file) + "（磁盘文件保留）");
+                Log("已从工程移除: " + Path.GetFileName(file) + "（" + result.Message + "）");
+                SetStatus("已从工程移除 " + Path.GetFileName(file));
                 RefreshProjectTree();
-                RebuildIndexFromProject();
+                if (_project != null && _project.HasLisp)
+                {
+                    RebuildIndexFromProject();
+                }
             }
             catch (Exception ex)
             {
                 MessageBox.Show("移除失败: " + ex.Message, "从工程移除文件", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
-
         private static readonly string[] TextExtensions =
             { ".lsp", ".lisp", ".mnl", ".dcl", ".prj", ".fplisp", ".cs", ".xaml", ".xml", ".json", ".md", ".txt", ".ini" };
 
@@ -3609,24 +3995,90 @@ namespace FreePressIde
                     return;
                 }
                 SetStatus("已从模板创建工程：" + dlg.CreatedDirectory);
-                RefreshProjectTree();
+                // 以前只 RefreshProjectTree()：新建完工程树还停留在旧工程，用户得再手动打开一次。
+                // 现在按工程文件优先级直接打开新工程（没有工程文件的 GRIP/OpenDCL 工程就打开目录）。
+                string projectPath = PickCreatedProjectFile(dlg.CreatedFiles);
+                OpenProject(string.IsNullOrEmpty(projectPath) ? dlg.CreatedDirectory : projectPath);
                 if (dlg.CreatedFiles != null && dlg.CreatedFiles.Count > 0)
                 {
-                    string first = dlg.CreatedFiles[0];
-                    if (string.Equals(Path.GetExtension(first), ".dlx", StringComparison.OrdinalIgnoreCase))
+                    string first = dlg.CreatedFiles.FirstOrDefault(IsTemplateSourceFile);
+                    if (first != null)
                     {
-                        OpenDlxDesignerForPath(first);
-                    }
-                    else
-                    {
-                        OpenEditor(first);
+                        switch (Path.GetExtension(first).ToLowerInvariant())
+                        {
+                            case ".dlx":
+                                OpenDlxDesignerForPath(first);
+                                break;
+                            case ".fdcl":
+                            case ".odcl":
+                                OpenFdclDesignerForPath(first);
+                                break;
+                            case ".dcl":
+                                OpenDclDesignerForPath(first);
+                                break;
+                            default:
+                                OpenEditor(first);
+                                break;
+                        }
                     }
                 }
                 Log("从模板创建工程: " + dlg.CreatedDirectory);
+
+                // 创建完给"下一步"：依赖、产物、加载方式与可执行步骤 —— 模板只生成文件是不够的。
+                try
+                {
+                    var guide = new TemplateGuideWindow(dlg.CreatedTemplateId,
+                        Path.GetFileName(dlg.CreatedDirectory.TrimEnd('\\', '/')),
+                        dlg.CreatedDirectory, Build) { Owner = this };
+                    guide.ShowDialog();
+                }
+                catch (Exception guideEx)
+                {
+                    Log("显示下一步失败（不影响工程）：" + guideEx.Message);
+                }
             }
             catch (Exception ex)
             {
                 MessageBox.Show("从模板新建工程失败: " + ex.Message, "新建工程", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        /// <summary>模板产物里挑"工程文件"：sln &gt; vcxproj &gt; csproj &gt; prj/fplisp；没有则返回 null（按目录打开）。</summary>
+        private static string PickCreatedProjectFile(IList<string> files)
+        {
+            if (files == null || files.Count == 0)
+            {
+                return null;
+            }
+            string[] priority = { ".sln", ".vcxproj", ".csproj", ".prj", ".fplisp" };
+            foreach (string ext in priority)
+            {
+                string hit = files.FirstOrDefault(f => string.Equals(Path.GetExtension(f), ext, StringComparison.OrdinalIgnoreCase));
+                if (hit != null)
+                {
+                    return hit;
+                }
+            }
+            return null;
+        }
+
+        private static bool IsTemplateSourceFile(string path)
+        {
+            string ext = Path.GetExtension(path ?? string.Empty).ToLowerInvariant();
+            switch (ext)
+            {
+                case ".lsp":
+                case ".cs":
+                case ".cpp":
+                case ".c":
+                case ".grip":
+                case ".dcl":
+                case ".odcl":
+                case ".fdcl":
+                case ".dlx":
+                    return true;
+                default:
+                    return false;
             }
         }
 
@@ -3869,6 +4321,7 @@ namespace FreePressIde
             string ext = Path.GetExtension(node.Path).ToLowerInvariant();
             if (ext == ".xaml") { OpenXamlDesigner(node.Path); return; }
             if (ext == ".dlx") { OpenDlxDesignerForPath(node.Path); return; }
+            if (ext == ".fdb") { new FdclPackWindow(node.Path) { Owner = this }.ShowDialog(); return; }
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".bmp" || ext == ".ico")
             {
                 new Xaml.ImageViewerWindow(node.Path).Show();
@@ -3936,17 +4389,80 @@ namespace FreePressIde
                 MessageBox.Show("文件名包含非法字符。", "重命名", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            string oldPath = node.Path;
+            string target = Path.Combine(Path.GetDirectoryName(oldPath), name);
+            if (File.Exists(target))
+            {
+                MessageBox.Show("目标文件已存在：" + target, "重命名", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             try
             {
-                string target = Path.Combine(Path.GetDirectoryName(node.Path), name);
-                File.Move(node.Path, target);
-                Log("已重命名: " + Path.GetFileName(node.Path) + " → " + name);
-                SetStatus("已重命名 " + name);
-                RefreshProjectTree();
+                File.Move(oldPath, target);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("重命名失败: " + ex.Message, "重命名", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            // 工程文件里的引用必须一起改：.prj 的 file= / .vcxproj 的 ClCompile Include /
+            // 老式 .csproj 的 Compile Include 都不会自己跟着文件名走。
+            int updated = SyncProjectReferences(oldPath, target);
+            Log("已重命名: " + Path.GetFileName(oldPath) + " → " + name
+                + (updated > 0 ? "（同步 " + updated + " 个工程文件）" : string.Empty));
+            SetStatus("已重命名 " + name + (updated > 0 ? "，工程引用已同步" : string.Empty));
+            RefreshProjectTree();
+        }
+
+        /// <summary>把重命名/移动同步到所有已打开工程的工程文件，返回改到引用的工程数。</summary>
+        private int SyncProjectReferences(string oldPath, string newPath)
+        {
+            int updated = 0;
+            foreach (string projectFile in ProjectFilesForSync())
+            {
+                try
+                {
+                    ProjectEditResult result = ProjectFileEditor.ReplacePath(projectFile, oldPath, newPath);
+                    if (result.Changed)
+                    {
+                        updated++;
+                        Log("  引用已更新：" + Path.GetFileName(projectFile) + " — " + result.Message);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("  引用更新失败：" + projectFile + " — " + ex.Message);
+                }
+            }
+            return updated;
+        }
+
+        /// <summary>所有可能引用该文件的工程文件（当前工程 + 其它已打开工程）。</summary>
+        private IEnumerable<string> ProjectFilesForSync()
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (IdeProjectInfo info in _openProjects.ToList())
+            {
+                foreach (string candidate in new[] { info.Path, info.CsprojPath, info.CppProjectPath })
+                {
+                    if (string.IsNullOrEmpty(candidate))
+                    {
+                        continue;
+                    }
+                    if (Path.GetExtension(candidate).Equals(".sln", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (!ProjectFileEditor.IsSupported(candidate))
+                    {
+                        continue;
+                    }
+                    if (seen.Add(candidate))
+                    {
+                        yield return candidate;
+                    }
+                }
             }
         }
 
@@ -3961,25 +4477,52 @@ namespace FreePressIde
                 return;
             }
             MessageBoxResult confirm = MessageBox.Show(
-                "确定删除这个文件吗？\n\n" + node.Path + "\n\n（会放进回收站，可从回收站还原）",
+                "确定删除这个文件吗？\n\n" + node.Path + "\n\n（会放进回收站，可从回收站还原；工程文件里的引用会同时移除）",
                 "删除文件", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
             if (confirm != MessageBoxResult.OK)
             {
                 return;
             }
+            string path = node.Path;
+            // 先摘引用再删：反过来的话，删除成功后工程文件可能已经打不开/写入失败。
+            int removedRefs = RemoveReferencesTo(path);
             try
             {
-                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(node.Path,
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path,
                     Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
                     Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-                Log("已删除（回收站）: " + Path.GetFileName(node.Path));
-                SetStatus("已删除 " + Path.GetFileName(node.Path));
+                Log("已删除（回收站）: " + Path.GetFileName(path)
+                    + (removedRefs > 0 ? "（同步清理 " + removedRefs + " 个工程文件引用）" : string.Empty));
+                SetStatus("已删除 " + Path.GetFileName(path));
                 RefreshProjectTree();
             }
             catch (Exception ex)
             {
                 MessageBox.Show("删除失败: " + ex.Message, "删除文件", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>从所有已打开工程的工程文件里摘掉对某个文件的引用。</summary>
+        private int RemoveReferencesTo(string file)
+        {
+            int changed = 0;
+            foreach (string projectFile in ProjectFilesForSync())
+            {
+                try
+                {
+                    ProjectEditResult result = ProjectFileEditor.RemoveFiles(projectFile, new[] { file });
+                    if (result.Changed)
+                    {
+                        changed++;
+                        Log("  已从工程移除引用：" + Path.GetFileName(projectFile));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log("  移除引用失败：" + projectFile + " — " + ex.Message);
+                }
+            }
+            return changed;
         }
 
         private void NewFileInFolder(string folder)
@@ -3997,6 +4540,17 @@ namespace FreePressIde
                 try
                 {
                     File.WriteAllText(full, dlg.FileContent ?? string.Empty, new System.Text.UTF8Encoding(false));
+                    // 新建在工程目录里的源码要顺手进工程文件，否则 .prj / .vcxproj 里永远看不到它。
+                    string projectFile = EffectiveProjectFile();
+                    if (!string.IsNullOrEmpty(projectFile) && ProjectFileEditor.IsSupported(projectFile)
+                        && full.StartsWith(Path.GetDirectoryName(projectFile) ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ProjectEditResult added = ProjectFileEditor.AddFiles(projectFile, new[] { full });
+                        if (added.Changed)
+                        {
+                            Log("新文件已加入工程：" + Path.GetFileName(full));
+                        }
+                    }
                     RefreshProjectTree();
                     OpenEditor(full);
                     SetStatus("已新建 " + dlg.FileName);

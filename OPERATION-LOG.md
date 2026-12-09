@@ -100,67 +100,6 @@ ps1 脚本实测运行通过（退出码 0，均输出"构建完成"）。
 
 - `FreePress.slnx`（位于 `D:\FreePress\`）未包含两个 net4.8 子工程；若需随 slnx 一起构建，可将 `FreeDebugger.csproj`、`FreeFdclRuntime.csproj` 加入。
 - `LspServer.cs`（net9）与 CAD 侧加载器无关，未做任何修改，符合约定。
-<<<<<<< Updated upstream
-- dll 名刻意保持不变（`FreeLispDebugger.dll` / `FreePressIde.Fdcl.dll`），避免改动 `CadConnection.cs` 的桥 DLL 名与 `%TEMP%\FreeLispDebugger` 桥目录。
----
-
-## 六、2026-12-05 调试与错误处理扩展
-
-### 新增能力
-- **CAD 真机调试**（`Ctrl+Shift+F5` / 调试菜单）：IDE 侧插桩后按顶层表单送进 CAD，断点在 AutoCAD 内暂停，IDE 同步显示命中行、变量与调用栈。
-- **函数调用栈帧**：插桩器在每个 `defun` / `lambda` 体入口插入 `(__freelsp_frame ...)`；宿主 `LispFrameRuntime` 用"当前行是否仍在函数行区间内"做剪枝出栈，报错时输出 `函数 (文件:行)` 形式的多层调用栈。
-- **运行期错误中心**：新增底部「运行期错误」页，轮询 `err_*.txt` / `dbg_*.txt`，汇总 CAD 与本地解释器的错误，支持双击跳到调用栈最内层位置、复制详情、按条数计数的页签。
-- **错误文件新增 `stack=` 字段**（旧宿主不写也可用）。
-
-### 代码位置
-| 位置 | 内容 |
-|---|---|
-| `FreeDebugger/src/AutoCAD/LispFrameRuntime.cs` | 调用栈帧运行时（新增） |
-| `FreeDebugger/src/Core/LispBreakpointInstrumenter.cs` | 帧登记插桩（CAD 侧副本） |
-| `src/Core/LispBreakpointInstrumenter.cs` | 帧登记插桩（IDE 侧） |
-| `src/Lisp/CadErrorCenter.cs` | 错误/调试事件轮询与条目模型（新增） |
-| `src/Lisp/CadConnection.cs` | `TryDebugLoad`：插桩 + 逐表单调试请求 |
-| `src/UI/Wpf/MainWindow.xaml(.cs)` | 运行期错误页、菜单、`Ctrl+Shift+F5`、CAD 调试流程 |
-
-### 验证
-- `FreePressIde.csproj`（net9）：0 错误；`FreeDebugger.csproj`（net4.8，AutoCAD 目标）：0 错误 0 警告。
-- `FreePressIde.exe --selftest`：新增 3 条用例全部通过（插桩帧、错误文件往返、错误定位与建议）。
-  既有「混合解决方案」用例仍失败，原因是测试里硬编码的 `D:\FreePress\LispCore\LispCore.csproj` 在本机不存在（与本次改动无关）。
-- `docs/DEBUG-ENGINE.md` 记录插桩格式、栈剪枝策略、错误文件格式与使用/排错。
-- **条件断点在两条路径上都生效**：`__freelsp_break` 的第 4 个参数为运行期条件结果，无规则注册（编辑器直发插桩）时同样先判条件，为假只留轨迹不暂停。
-- **`Shift+F5` 收尾**：本地停解释器；由 IDE 发起的 CAD 调试会话会顺带向宿主发 `stop`，关闭断点与轨迹回调（CAD 停在断点窗口时无法打断，属已知限制）。
-
-## 七、2026-12-05 插件统一位置与自动 NETLOAD
-
-### 新增能力
-- **插件统一到 IDE 目录**：`cad\acad|gstarcad|zwcad\`，由 `build-FreeDebugger.ps1` 产出并同步到 `bin\Release\net9.0-windows\cad\`；IDE 工程用 `<Content Include="cad\**\*">` 随输出/发布带走。`FindBridgeDll()` 优先这里，老位置（程序目录、仓库根、调试器 bin）仅兜底。
-- **加载到 CAD**：`Ctrl+Alt+F5` 或 工具 → AutoCAD 连接 →「加载到 CAD」，可选已安装产品（注册表 + 常见路径）、新开实例或附加到已打开实例，自动 NETLOAD 后再加载源码或编译产物。
-- **按进程分流桥目录**：`%TEMP%\FreeLispDebugger\hosts\p<pid>\`，心跳 `pid|ticks|protocol|product`；IDE 侧 `CadHosts.DiscoverHosts/Use` 选定目标，多开不再互相抢请求。
-- **按文档装 *error***：AutoLISP 命名空间按文档隔离，`LispBridgeHost` 在空闲时逐文档 `SendStringToExecute` 安装监视（`activate=false`），新开图纸自动补装；一次 NETLOAD 覆盖整个进程的所有图纸。
-- **NETLOAD 自动化**：COM `GetActiveObject` + `ActiveDocument.SendCommand`，脚本内 `FILEDIA=0`、登记 `TRUSTEDPATHS`、临时关 `SECURELOAD` 并还原；对 `RPC_E_CALL_REJECTED` 重试 40 次，单实例交接与启动即退出都能给出明确提示。
-- **加载编译产物**：勾选后按"工程目录及 bin/dist/build/output 下、比源码新"的 `.vlx`/`.fas` 加载，找不到退回源码。
-
-### 代码位置
-| 位置 | 内容 |
-|---|---|
-| `src/Lisp/CadHosts.cs` | 产品枚举、运行进程枚举、实例心跳发现、目标切换（新增） |
-| `src/Lisp/CadBootstrap.cs` | 插件路径、NETLOAD 脚本、COM 注入、启动/附加主流程（新增） |
-| `src/UI/Wpf/CadLaunchWindow.cs` | 选择框：版本 / 新开或附加 / 编译产物（新增） |
-| `src/Core/LispBridge.cs`、`FreeDebugger/src/Core/LispBridge.cs` | `HostProcessId`、`HostsRoot/HostRoot`、心跳增加 product |
-| `FreeDebugger/src/AutoCAD/LispBridgeHost.cs` | 每文档 *error* 安装、心跳带产品名 |
-| `src/Lisp/CadConnection.cs` | Probe 走实例列表、`FindBridgeDll` 指向 `cad\`、新增 `TryStopDebug` |
-| `src/UI/Wpf/MainWindow.xaml(.cs)`、`MainWindow.Features.cs` | 菜单项、`Ctrl+Alt+F5`、`LoadToCad`、编译产物查找 |
-| `FreeDebugger/build-FreeDebugger.ps1`、`FreePressIde.csproj` | 产物部署、随发布复制 |
-
-### 验证
-- `FreePressIde.csproj`、`FreeDebugger.csproj`：0 错误。
-- `--selftest`：新增「CAD 桥目录按进程分流」「CAD 自动 NETLOAD 脚本」「CAD 产品列表排序与版本提示」三条全部通过；既有「混合解决方案」仍失败（硬编码的 `D:\FreePress\LispCore\LispCore.csproj` 不存在，与本次无关）。
-- 实机：本机识别出 AutoCAD 24.3 / 25.0（`AutoCAD.Application.24.3/25.0`）。2025 只做提示"需 2025.1 及以上"，不再拦截——net48 插件在 2025.1+ 可正常 NETLOAD。列表按版本从新到旧，默认选"无附加说明的最高版本"（本机为 24.3）。
-- 2016：已被 Autodesk 停用，本机已从磁盘移除（`C:\Program Files\Autodesk\AutoCAD 2016\acad.exe` 不存在，只剩注册表项 R16.1），发现逻辑按"注册项必须有 exe"过滤，因此不会出现也不会被启动；端到端联调改用 2024/2025。
-- 自动 NETLOAD 的 COM 注入路径按真实反馈补了 `RPC_E_CALL_REJECTED` 重试与单实例交接处理。
-||||||| Stash base
-- dll 名刻意保持不变（`FreeLispDebugger.dll` / `FreePressIde.Fdcl.dll`），避免改动 `CadConnection.cs` 的桥 DLL 名与 `%TEMP%\FreeLispDebugger` 桥目录。
-=======
 - ~~dll 名刻意保持不变（`FreeLispDebugger.dll` / `FreePressIde.Fdcl.dll`），避免改动 `CadConnection.cs` 的桥 DLL 名与 `%TEMP%\FreeLispDebugger` 桥目录。~~ **已于 2026-12-01 撤销**：调试器程序集统一改名为 `FreeDebugger`，见第六节。
 
 ---
@@ -239,4 +178,163 @@ ps1 脚本实测运行通过（退出码 0，均输出"构建完成"）。
 | `D:\FreePress\LispCore`（82 文件 / 10.6 MB） | `BACKUP\LispCore_20261201\` | 24 个 `Core\*.cs` 已整体并入 `src\Core`，无任何工程引用，且内容已落后现役 36 行 |
 
 两处均 `git rm -r --cached` 后物理移动，历史提交保留；目录内附 `README_ARCHIVED.md` 说明现役位置与恢复方式。
->>>>>>> Stashed changes
+
+---
+
+## 九、2026-12-05 调试与错误处理扩展
+
+### 新增能力
+- **CAD 真机调试**（`Ctrl+Shift+F5` / 调试菜单）：IDE 侧插桩后按顶层表单送进 CAD，断点在 AutoCAD 内暂停，IDE 同步显示命中行、变量与调用栈。
+- **函数调用栈帧**：插桩器在每个 `defun` / `lambda` 体入口插入 `(__freelsp_frame ...)`；宿主 `LispFrameRuntime` 用"当前行是否仍在函数行区间内"做剪枝出栈，报错时输出 `函数 (文件:行)` 形式的多层调用栈。
+- **运行期错误中心**：新增底部「运行期错误」页，轮询 `err_*.txt` / `dbg_*.txt`，汇总 CAD 与本地解释器的错误，支持双击跳到调用栈最内层位置、复制详情、按条数计数的页签。
+- **错误文件新增 `stack=` 字段**（旧宿主不写也可用）。
+
+### 代码位置
+| 位置 | 内容 |
+|---|---|
+| `FreeDebugger/src/AutoCAD/LispFrameRuntime.cs` | 调用栈帧运行时（新增） |
+| `FreeDebugger/src/Core/LispBreakpointInstrumenter.cs` | 帧登记插桩（CAD 侧副本） |
+| `src/Core/LispBreakpointInstrumenter.cs` | 帧登记插桩（IDE 侧） |
+| `src/Lisp/CadErrorCenter.cs` | 错误/调试事件轮询与条目模型（新增） |
+| `src/Lisp/CadConnection.cs` | `TryDebugLoad`：插桩 + 逐表单调试请求 |
+| `src/UI/Wpf/MainWindow.xaml(.cs)` | 运行期错误页、菜单、`Ctrl+Shift+F5`、CAD 调试流程 |
+
+### 验证
+- `FreePressIde.csproj`（net9）：0 错误；`FreeDebugger.csproj`（net4.8，AutoCAD 目标）：0 错误 0 警告。
+- `FreePressIde.exe --selftest`：新增 3 条用例全部通过（插桩帧、错误文件往返、错误定位与建议）。
+  既有「混合解决方案」用例仍失败，原因是测试里硬编码的 `D:\FreePress\LispCore\LispCore.csproj` 在本机不存在（与本次改动无关）。
+- `docs/DEBUG-ENGINE.md` 记录插桩格式、栈剪枝策略、错误文件格式与使用/排错。
+- **条件断点在两条路径上都生效**：`__freelsp_break` 的第 4 个参数为运行期条件结果，无规则注册（编辑器直发插桩）时同样先判条件，为假只留轨迹不暂停。
+- **`Shift+F5` 收尾**：本地停解释器；由 IDE 发起的 CAD 调试会话会顺带向宿主发 `stop`，关闭断点与轨迹回调（CAD 停在断点窗口时无法打断，属已知限制）。
+
+## 十、2026-12-05 插件统一位置与自动 NETLOAD
+
+### 新增能力
+- **插件统一到 IDE 目录**：`cad\acad|gstarcad|zwcad\`，由 `build-FreeDebugger.ps1` 产出并同步到 `bin\Release\net9.0-windows\cad\`；IDE 工程用 `<Content Include="cad\**\*">` 随输出/发布带走。`FindBridgeDll()` 优先这里，老位置（程序目录、仓库根、调试器 bin）仅兜底。
+- **加载到 CAD**：`Ctrl+Alt+F5` 或 工具 → AutoCAD 连接 →「加载到 CAD」，可选已安装产品（注册表 + 常见路径）、新开实例或附加到已打开实例，自动 NETLOAD 后再加载源码或编译产物。
+- **按进程分流桥目录**：`%TEMP%\FreeLispDebugger\hosts\p<pid>\`，心跳 `pid|ticks|protocol|product`；IDE 侧 `CadHosts.DiscoverHosts/Use` 选定目标，多开不再互相抢请求。
+- **按文档装 *error***：AutoLISP 命名空间按文档隔离，`LispBridgeHost` 在空闲时逐文档 `SendStringToExecute` 安装监视（`activate=false`），新开图纸自动补装；一次 NETLOAD 覆盖整个进程的所有图纸。
+- **NETLOAD 自动化**：COM `GetActiveObject` + `ActiveDocument.SendCommand`，脚本内 `FILEDIA=0`、登记 `TRUSTEDPATHS`、临时关 `SECURELOAD` 并还原；对 `RPC_E_CALL_REJECTED` 重试 40 次，单实例交接与启动即退出都能给出明确提示。
+- **加载编译产物**：勾选后按"工程目录及 bin/dist/build/output 下、比源码新"的 `.vlx`/`.fas` 加载，找不到退回源码。
+
+### 代码位置
+| 位置 | 内容 |
+|---|---|
+| `src/Lisp/CadHosts.cs` | 产品枚举、运行进程枚举、实例心跳发现、目标切换（新增） |
+| `src/Lisp/CadBootstrap.cs` | 插件路径、NETLOAD 脚本、COM 注入、启动/附加主流程（新增） |
+| `src/UI/Wpf/CadLaunchWindow.cs` | 选择框：版本 / 新开或附加 / 编译产物（新增） |
+| `src/Core/LispBridge.cs`、`FreeDebugger/src/Core/LispBridge.cs` | `HostProcessId`、`HostsRoot/HostRoot`、心跳增加 product |
+| `FreeDebugger/src/AutoCAD/LispBridgeHost.cs` | 每文档 *error* 安装、心跳带产品名 |
+| `src/Lisp/CadConnection.cs` | Probe 走实例列表、`FindBridgeDll` 指向 `cad\`、新增 `TryStopDebug` |
+| `src/UI/Wpf/MainWindow.xaml(.cs)`、`MainWindow.Features.cs` | 菜单项、`Ctrl+Alt+F5`、`LoadToCad`、编译产物查找 |
+| `FreeDebugger/build-FreeDebugger.ps1`、`FreePressIde.csproj` | 产物部署、随发布复制 |
+
+### 验证
+- `FreePressIde.csproj`、`FreeDebugger.csproj`：0 错误。
+- `--selftest`：新增「CAD 桥目录按进程分流」「CAD 自动 NETLOAD 脚本」「CAD 产品列表排序与版本提示」三条全部通过；既有「混合解决方案」仍失败（硬编码的 `D:\FreePress\LispCore\LispCore.csproj` 不存在，与本次无关）。
+- 实机：本机识别出 AutoCAD 24.3 / 25.0（`AutoCAD.Application.24.3/25.0`）。2025 只做提示"需 2025.1 及以上"，不再拦截——net48 插件在 2025.1+ 可正常 NETLOAD。列表按版本从新到旧，默认选"无附加说明的最高版本"（本机为 24.3）。
+- 2016：已被 Autodesk 停用，本机已从磁盘移除（`C:\Program Files\Autodesk\AutoCAD 2016\acad.exe` 不存在，只剩注册表项 R16.1），发现逻辑按"注册项必须有 exe"过滤，因此不会出现也不会被启动；端到端联调改用 2024/2025。
+- 自动 NETLOAD 的 COM 注入路径按真实反馈补了 `RPC_E_CALL_REJECTED` 重试与单实例交接处理。
+
+---
+
+## 十一、2026-12-09 CAD / UG 工程管理与项目文件支持复核
+
+对 10 类二次开发工程（CAD：AutoLISP / ObjectARX C++ / C# .NET / DCL / OpenDCL / FDCL；UG：GRIP / NXOpen C# / NXOpen C++(UFUN) / BlockStyler）把"新建工程 → 工程文件 → 目录识别 → 工程树 → 构建"逐条跑通。
+
+### 修复（都能复现，不是推测）
+1. ARX / UG C++ 的 `.vcxproj` 用 `$(VCToolsPath)` 导入 Cpp 属性，MSBuild `MSB4019` 工程打不开 → 改 `$(VCTargetsPath)` + `$(DefaultPlatformToolset)`。
+2. vcxproj 只认脚本传参 → 补 `AcadSdkRoot` 派生 inc/lib，工程文件可独立 msbuild。
+3. ARX 源码 `_T()` 与 `ACHAR` 宽度不符（C2664）→ `ACRX_T`。
+4. ARX 链接缺 `ac1st<ver>.lib`、`accore.lib`（LNK2019）→ 库表补齐。
+5. ARX/UG C++ 缺 `/utf-8`，936 代码页下中文注释报 C4819 → 补选项。
+6. UG C++ 链接 `libnxopen.lib`（NX 2306+ 已无，LNK1104）→ `libnxopencpp.lib;libugopenint.lib`。
+7. UG C# 用 `UI`/`NXMessageBox` 但未引用 NXOpenUI（NX8 直接编不过）→ 改用 `Session` + `ListingWindow`。
+8. UG 托管程序集路径写死 `UGOPEN` → 自动探测 `NXBIN\managed` → `UGII\managed` → `UGOPEN`，脚本同步找 NX 根。
+9. BlockStyler 只有 `.cs` 没有工程文件 → 补 `.csproj` + 构建/部署脚本；回调改 NX 2306+ API（`TopBlock.FindBlock` / `UIBlock` / `Launch`）。
+10. 生成 `.dlx` 声明 `utf-16` 却按 UTF-8 落盘 → 改 UTF-16LE+BOM，设计器不再报 "no Unicode byte order mark"。
+11. 目录识别把 `.grip/.grx/.dcl/.odcl/.fdcl/.dlx` 目录当"空 AutoLISP 工程" → 新增 `ProjectKind.Other`、`MixedCpp` 与 `Flavor`。
+12. 工程树看不到 `.csproj/.vcxproj/.def/build*.ps1/.dlx` 与 LISP 工程的对话框 → 统一补支持文件扫描。
+13. 从模板新建后不打开新工程、把 `.csproj` 当文本开 → 按 `sln > vcxproj > csproj > prj` 打开工程并打开首个源码/设计器；预览改用用户输入名。
+14. GRIP 工程构建报"没有可构建目标" → `BuildOtherProject()` 执行目录内 `build*.ps1`，无脚本时给明确说明。
+15. CAD 多版本表缺 2015–2017 → 补齐版本与 `acdb/acge` 库映射。
+16. 新增 DCL / OpenDCL / FDCL 三个工程模板与两个文件模板。
+
+### 自测
+- 新增 `tools/project-mgmt-check`：10 模板真建工程 + 结构校验 + 真编译（ARX 2015、NX 2406），输出 `PROJECT-MGMT: ALL PASSED`。
+- 内置 `--selftest`：新增「CAD/UG 全类型模板工程（建工程 + 识别 + 建树）」，源码与部署目录（`D:\FreePressIDE`）均为 `SELFTEST: ALL PASSED`。
+- `BuildAndCopy.ps1 -Mode 2` 重新发布部署，Smoke 启动成功。
+
+### 已知限制
+- `.odcl` 为 OpenDCL Studio 私有二进制，模板不伪造，只给调用骨架与说明。
+- GRIP 无 `gripnc.exe`（NX 2306 起移除，本机 NX 8 也没装），只验证模板与脚本，不做真编译。
+- BlockStyler 模板适配 NX 2306+；NX 8 托管 API 缺类。
+- DCL/OpenDCL/FDCL 在宿主 CAD 内的实际显示与回调未做 UI 级自动化。
+
+详见 `docs/PROJECT-MGMT-2026-12-09.md`。
+
+### 附带修复
+- `OPERATION-LOG.md` 末段残留 Git 冲突标记（`<<<<<<< Updated upstream` / `=======` / `>>>>>>> Stashed changes`），两份 12-01 与 12-05 的同号章节并存。已合并去重：12-01 三节保留为六/七/八，12-05 两节顺延为九/十，并补本节。
+
+## 十二、2026-12-09 工程文件管理智能化（11 项全落地）
+
+### 背景
+上一轮解决了 10 类 CAD/UG 工程“建得出、认得出、编得过”。复核发现日常动作仍会破坏工程：改名/删除只动磁盘不改工程文件、新建文件不进工程树、`CadTargets` 只存不用、没有体检/监听/工作区恢复。
+
+### 新增
+- `src/Project/ProjectFileEditor.cs`：`.prj` / `.csproj`（SDK + 老式）/ `.vcxproj` 的加、删、改名、相对路径规范化、失效引用清理；只处理文件项，避免把 `ProjectConfiguration Include="Debug|x64"` 当文件。
+- `src/Project/ProjectPreflight.cs` + `src/UI/Wpf/PreflightWindow.cs`：引用/各版本 SDK/`AcadSdkRoot`/ARX inc+lib/NX 托管程序集/`UGOPEN\uf.h`/GRIP/MSBuild 体检 + 一键修复。
+- `src/Project/CadBuildPlanner.cs`：按工程属性展开多版本构建参数。
+- `src/Project/BuildDiagnostics.cs`：MSB4019、LNK1104/2019、C2664、C4819、CS0246 等错误给修复建议。
+- `src/Project/ProjectWatcher.cs`：工程目录监听（700ms 节流，忽略 bin/obj 等）。
+- `src/Editing/DevTemplateGuide.cs` + `src/UI/Wpf/TemplateGuideWindow.cs`：10 个模板的依赖/产物/加载/下一步。
+- `src/Project/BuildRunServices.cs` 增加 `BuildService.RunAsync`。
+
+### 修改
+- `LispProject.Load`：`.prj` 相对路径改按工程文件目录解析（原按进程 CWD，是真 bug）。
+- `MainWindow`：多版本构建、错误行诊断、新文件自动入工程、工作区恢复/保存、目录监听接线。
+- `MainWindow.Features.cs`：改名/删除同步所有已打开工程的引用；新增 `工程体检`、`规范工程文件路径`、`构建全部已打开的 .NET / CAD 工程` 三个命令；AI 改动后刷树。
+- `IdeSettings`：新增 `openProjects` / `activeProject`。
+- `ProjectPropertiesWindow`：CAD 目标显示 SDK 可用性 + “检测本机 SDK”。
+- `DevTemplatePickerWindow`：建完弹“下一步”。
+- `IdeTools`：新增 4 个工程操作工具（加/删/改名/体检）。
+
+### 自测
+- `--selftest` 新增 6 条：引用编辑、工程体检与修复、多版本计划、构建诊断、模板说明 + AI 工具、工作区持久化；共 38 条，`SELFTEST: ALL PASSED`。
+- `tools/project-mgmt-check` 新增“引用编辑闭环”（加文件→树可见→改名同步→体检无 REFS→还原）与“多版本计划”校验；10 模板真建 + 真编译，`PROJECT-MGMT: ALL PASSED`。
+
+### 已知限制
+- `.odcl` 仍是 OpenDCL Studio 私有格式；GRIP 本机无 `gripnc.exe`；BlockStyler 仅 NX 2306+；DCL/OpenDCL/FDCL 未做宿主 CAD 内 UI 自动化。
+
+详见 `docs/PROJECT-MGMT-2.0-2026-12-09.md`。
+
+## 十三、2026-12-09 FDCL 二进制/加密/内嵌与工程调试联动
+
+### 新增
+- `src/Fdcl/FdclBinary.cs`：FDB1 容器，Deflate + AES-256-CBC + HMAC-SHA256（PBKDF2-SHA256 10 万次），先验 MAC 再解密；密码支持参数/`FREEPRESS_FDCL_KEY`。CAD 运行时通过 Compile Include 共用同一份源码。
+- `src/Fdcl/FdclJsonReader.cs`：net48 可用的最小 JSON 读取器，把 `.fdcl` 还原成 `FdclDocument`；坏 JSON 返回空文档。
+- `src/Fdcl/FdclLispEmbedder.cs`：生成 `(fdcl:embed-load base64 key form [pwd])` 的自包含 LSP，base64 分段 `strcat`。
+- `src/Project/ProjectDebugPlanner.cs`：按工程类型生成调试方案（宿主/构建/加载命令/FDCL/环境变量），并可启动宿主。
+- `src/UI/Wpf/FdclPackWindow.cs`：FDCL 打包窗口（编译 .fdb / 导出内嵌 LSP / 验证读取）。
+- `src/UI/Wpf/ProjectDebugWindow.cs`：工程调试方案窗口（构建 / 启动宿主 / 复制命令）。
+- `docs/FDCL-BINARY-2026-12-09.md`。
+
+### 修改
+- `FdclSerializer.Load`：自动识别 `.fdb`，新增 `out error` 重载；密码错误不再静默返回空文档。
+- `FreeFdclRuntime/FdclProjectLoader`：支持 FDB1（Load / LoadFromBytes）、`.fdcl` JSON、`.fdb` 扩展名候选。
+- `FreeFdclRuntime/FdclLispApi`：新增 `fdcl:embed-load`（解码 → 临时 .fdb → 正常加载 → ShowForm）。
+- `FreeFdclRuntime/FdclSelfTest` + `FDCLTEST`：新增第 14 节 FDB1/loader/base64；设置 `FREEPRESS_FDCL_SELFTEST_FILE` 时把报告写文件，便于无头回归。
+- `ProjectProperties`：新增 `DebugHostKind/Path/Command/FdclPath/FdclKey/WorkingDir/Environment/Arguments` 并持久化。
+- `ProjectPropertiesWindow`：新增“调试（CAD / UG 联动）”区。
+- `CSharpPluginDebugger.Start`：支持工程属性指定的宿主、环境变量、工作目录；F5 插件调试接入。
+- `MainWindow`：新增 `project.debugPlan`、`fdcl.pack` 命令与“工具”菜单；`.fdb` 拖入/双击打开打包窗口；调试启动时输出 FDCL 加载命令。
+- `ProjectLoader` / `IdeProjectInfo`：工程树与识别纳入 `.fdb`。
+
+### 自测
+- IDE `--selftest` 42 条全通过（新增 FDB1 往返/错误密码/篡改、JSON 读取器、内嵌 LSP base64、调试方案 4 条）。
+- `ProjectMgmtCheck` 10 模板 `PROJECT-MGMT: ALL PASSED`，新增 `cad.fdcl` 压缩/加密/内嵌回归。
+- `--menutest` 全通过；`FreeFdclRuntime` net48/net8 与 `FreeFdclHost` 构建通过；部署目录复测 42 条全通过。
+
+### 已知限制
+- 无头 `accoreconsole` 无法 NETLOAD 带 WPF 的 FDCL 插件，真实 CAD 内弹窗仍需桌面 AutoCAD 手工验证一次。
+- 加密是防改包/防明文拷走，不是强 DRM。

@@ -51,6 +51,9 @@
     <EmbeddedResource Include="src\AutoCAD\Fdcl.bootstrap.lsp">
       <LogicalName>FreePressIde.Fdcl.Fdcl.bootstrap.lsp</LogicalName>
     </EmbeddedResource>
+    <!-- 二进制容器与 JSON 读取器与 IDE 共用一份源码，避免两边格式走偏 -->
+    <Compile Include="..\src\Fdcl\FdclBinary.cs" Link="Fdcl\FdclBinary.cs" />
+    <Compile Include="..\src\Fdcl\FdclJsonReader.cs" Link="Fdcl\FdclJsonReader.cs" />
   </ItemGroup>
 
   <!-- AutoCAD 2025 / .NET 8 -->

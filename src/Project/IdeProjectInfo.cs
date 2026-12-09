@@ -13,7 +13,11 @@ namespace FreePressIde.Project
         Lisp = 1,
         Mixed = 2,
         /// <summary>C++ 工程（.vcxproj）：ObjectARX / NX Open 二次开发。</summary>
-        Cpp = 3
+        Cpp = 3,
+        /// <summary>不由 IDE 直接编译的二次开发工程：DCL / OpenDCL / FDCL / BlockStyler / GRIP。</summary>
+        Other = 4,
+        /// <summary>同一解决方案里同时含 C++(ARX/NXOpen) 与 C# 工程。</summary>
+        MixedCpp = 5
     }
 
     /// <summary>
@@ -32,10 +36,22 @@ namespace FreePressIde.Project
         public static readonly string[] CppProjectExtensions = { ".vcxproj", ".vcproj" };
         public static readonly string[] LispSourceExtensions = { ".lsp", ".lisp", ".mnl" };
 
+        /// <summary>对话框资源：DCL / OpenDCL / FDCL / BlockStyler。它们不是编译目标，但要跟着工程树走。</summary>
+        public static readonly string[] DialogSourceExtensions = { ".dcl", ".odcl", ".fdcl", ".fdb", ".dlx" };
+
+        /// <summary>GRIP 源码与编译产物。</summary>
+        public static readonly string[] GripExtensions = { ".grip", ".grx" };
+
         /// <summary>工程文件路径；目录工程时为目录绝对路径。</summary>
         public string Path { get; set; }
         public string Name { get; set; }
         public ProjectKind Kind { get; set; }
+
+        /// <summary>
+        /// 细分类型（Kind=Other 时必填，例如「GRIP / GRX」「BlockStyler 对话框」）；
+        /// LISP 工程里带对话框资源时也会写成「AutoLISP + FDCL」，只用于显示与诊断。
+        /// </summary>
+        public string Flavor { get; set; }
 
         /// <summary>工程根目录（sln 所在目录 / csproj 所在目录 / lisp 工程文件所在目录 / 目录工程本身）。</summary>
         public string RootDirectory { get; set; }
@@ -65,12 +81,16 @@ namespace FreePressIde.Project
 
         public bool HasCSharp
         {
-            get { return Kind == ProjectKind.CSharp || Kind == ProjectKind.Mixed; }
+            get { return Kind == ProjectKind.CSharp || Kind == ProjectKind.Mixed || Kind == ProjectKind.MixedCpp; }
         }
 
         public bool HasCpp
         {
-            get { return Kind == ProjectKind.Cpp; }
+            get
+            {
+                return Kind == ProjectKind.Cpp || Kind == ProjectKind.MixedCpp
+                    || (Kind == ProjectKind.Mixed && !string.IsNullOrEmpty(CppProjectPath));
+            }
         }
 
         public string KindText
@@ -79,9 +99,13 @@ namespace FreePressIde.Project
             {
                 switch (Kind)
                 {
-                    case ProjectKind.Lisp: return "AutoLISP 工程";
+                    case ProjectKind.Lisp:
+                        return string.IsNullOrEmpty(Flavor) ? "AutoLISP 工程" : Flavor;
                     case ProjectKind.Mixed: return "混合工程 (LISP + C#)";
                     case ProjectKind.Cpp: return "C++ 工程 (ObjectARX / NX Open)";
+                    case ProjectKind.MixedCpp: return "混合工程 (C++ + C#)";
+                    case ProjectKind.Other:
+                        return string.IsNullOrEmpty(Flavor) ? "二次开发工程" : Flavor;
                     default: return "C#/.NET 工程";
                 }
             }
@@ -293,8 +317,17 @@ namespace FreePressIde.Project
             }
             info.Kind = cs && lisp ? ProjectKind.Mixed
                 : lisp ? ProjectKind.Lisp
-                : cpp && !cs ? ProjectKind.Cpp
+                : cpp && cs ? ProjectKind.MixedCpp
+                : cpp ? ProjectKind.Cpp
                 : ProjectKind.CSharp;
+            if (info.Kind == ProjectKind.Lisp)
+            {
+                info.Flavor = DescribeLispDialogFlavor(
+                    HasTopLevelFile(dir, "*.fdcl") || HasTopLevelFile(dir, "*.fdb"),
+                    HasTopLevelFile(dir, "*.odcl"),
+                    HasTopLevelFile(dir, "*.dcl"),
+                    HasTopLevelFile(dir, "*.dlx"));
+            }
             return info;
         }
 
@@ -336,6 +369,14 @@ namespace FreePressIde.Project
             {
                 info.CppProjectPath = cppProj;
             }
+
+            // 对话框 / GRIP 资源：这些目录以前会被误判成"空的 AutoLISP 工程"
+            bool hasFdcl = HasTopLevelFile(folder, "*.fdcl") || HasTopLevelFile(folder, "*.fdb");
+            bool hasOdcl = HasTopLevelFile(folder, "*.odcl");
+            bool hasDcl = HasTopLevelFile(folder, "*.dcl");
+            bool hasDlx = HasTopLevelFile(folder, "*.dlx");
+            bool hasGrip = HasTopLevelFile(folder, "*.grip") || HasTopLevelFile(folder, "*.grx");
+
             if (info.LispFiles.Count > 0 && cs)
             {
                 info.Kind = ProjectKind.Mixed;
@@ -343,16 +384,72 @@ namespace FreePressIde.Project
             else if (info.LispFiles.Count > 0)
             {
                 info.Kind = ProjectKind.Lisp;
+                info.Flavor = DescribeLispDialogFlavor(hasFdcl, hasOdcl, hasDcl, hasDlx);
             }
-            else if (cppProj != null && !cs)
+            else if (cs && cppProj != null)
+            {
+                info.Kind = ProjectKind.MixedCpp;
+            }
+            else if (cs)
+            {
+                info.Kind = ProjectKind.CSharp;
+            }
+            else if (cppProj != null)
             {
                 info.Kind = ProjectKind.Cpp;
             }
+            else if (hasGrip)
+            {
+                info.Kind = ProjectKind.Other;
+                info.Flavor = "GRIP / GRX 工程";
+            }
+            else if (hasFdcl)
+            {
+                info.Kind = ProjectKind.Other;
+                info.Flavor = "FDCL 界面工程";
+            }
+            else if (hasOdcl)
+            {
+                info.Kind = ProjectKind.Other;
+                info.Flavor = "OpenDCL 界面工程";
+            }
+            else if (hasDlx)
+            {
+                info.Kind = ProjectKind.Other;
+                info.Flavor = "BlockStyler 对话框工程";
+            }
+            else if (hasDcl)
+            {
+                info.Kind = ProjectKind.Other;
+                info.Flavor = "DCL 对话框工程";
+            }
             else
             {
-                info.Kind = cs ? ProjectKind.CSharp : ProjectKind.Lisp;
+                // 空目录仍按 LISP 处理（保持旧行为：可以直接在目录里新建 .lsp）
+                info.Kind = ProjectKind.Lisp;
             }
             return info;
+        }
+
+        private static bool HasTopLevelFile(string folder, string pattern)
+        {
+            try
+            {
+                return Directory.GetFiles(folder, pattern, SearchOption.TopDirectoryOnly).Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string DescribeLispDialogFlavor(bool fdcl, bool odcl, bool dcl, bool dlx)
+        {
+            if (fdcl) return "AutoLISP + FDCL 工程";
+            if (odcl) return "AutoLISP + OpenDCL 工程";
+            if (dlx) return "AutoLISP + BlockStyler 工程";
+            if (dcl) return "AutoLISP + DCL 工程";
+            return null;
         }
 
         /// <summary>递归扫描目录中的 LISP 源码（跳过 bin/obj/.git 等）。</summary>

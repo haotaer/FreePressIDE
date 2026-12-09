@@ -165,6 +165,16 @@ namespace FreePressIde.Debug
         /// </summary>
         public static PluginDebugResult Start(ProjectTargetInfo info, bool preferVs, Action<string> log)
         {
+            return Start(info, preferVs, log, null, null, null);
+        }
+
+        /// <summary>
+        /// 带工程调试属性的启动：hostExe 覆盖自动探测，environment/workingDir 一并写进 csproj.user 与进程。
+        /// 这样工程属性里选的宿主、FREEPRESS_FDCL_KEY 等环境变量在 F5 时真的生效，而不是只存不用。
+        /// </summary>
+        public static PluginDebugResult Start(ProjectTargetInfo info, bool preferVs, Action<string> log,
+            string hostExe, string environment, string workingDir)
+        {
             PluginDebugResult r = new PluginDebugResult();
             Action<string> write = log ?? (_ => { });
 
@@ -174,7 +184,23 @@ namespace FreePressIde.Debug
                 return r;
             }
 
-            PluginHost host = PickHost(info);
+            PluginHost host = null;
+            if (!string.IsNullOrEmpty(hostExe) && File.Exists(hostExe))
+            {
+                host = new PluginHost
+                {
+                    Kind = info.IsNxPlugin ? "NX" : "AutoCAD",
+                    Exe = hostExe,
+                    WorkingDir = !string.IsNullOrEmpty(workingDir) ? workingDir : Path.GetDirectoryName(hostExe),
+                    Environment = environment ?? string.Empty,
+                    Name = info.IsNxPlugin ? "NX（工程属性指定）" : "AutoCAD（工程属性指定）"
+                };
+                write("使用工程属性指定的宿主：" + hostExe);
+            }
+            else
+            {
+                host = PickHost(info);
+            }
             if (host == null)
             {
                 r.Message = info.IsNxPlugin

@@ -62,6 +62,60 @@ namespace FreePressIde.Project
             return p;
         }
 
+        /// <summary>
+        /// 异步执行一个进程并等待退出（多版本构建逐条跑，避免多个 dotnet 争同一份 obj/）。
+        /// 输出逐行回调，返回退出码。
+        /// </summary>
+        public static System.Threading.Tasks.Task<int> RunAsync(string fileName, string arguments,
+            string workingDirectory, Action<string> onLine)
+        {
+            System.Threading.Tasks.TaskCompletionSource<int> tcs =
+                new System.Threading.Tasks.TaskCompletionSource<int>();
+            ProcessStartInfo psi = new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                WorkingDirectory = string.IsNullOrEmpty(workingDirectory) ? Environment.CurrentDirectory : workingDirectory
+            };
+            Process p = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) { try { onLine?.Invoke(e.Data); } catch { } } };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null) { try { onLine?.Invoke(e.Data); } catch { } } };
+            p.Exited += (s, e) =>
+            {
+                try
+                {
+                    p.WaitForExit();
+                    tcs.TrySetResult(p.ExitCode);
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+                finally
+                {
+                    try { p.Dispose(); } catch { }
+                }
+            };
+            try
+            {
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+            }
+            catch (Exception ex)
+            {
+                try { p.Dispose(); } catch { }
+                tcs.TrySetException(ex);
+            }
+            return tcs.Task;
+        }
+
         /// <summary>解析一行 dotnet 输出为诊断（非诊断行返回 null）。</summary>
         public static BuildIssue ParseLine(string line)
         {

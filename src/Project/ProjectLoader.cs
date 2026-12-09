@@ -108,6 +108,10 @@ namespace FreePressIde.Project
             {
                 AddFileToTree(root, file, dir);
             }
+            // 工程声明的 .prj 往往只列 .lsp；DCL / OpenDCL / FDCL / BlockStyler 对话框是同一工程的
+            // 资源文件，不列出来用户就只能在资源管理器里找。按目录补齐（已在树上的不重复加）。
+            AddSiblingDialogFiles(root, dir);
+            AddSupportFiles(root, dir, null);
             if (root.Children.Count > 0)
             {
                 // 工程文件本身放最后，便于查看/编辑
@@ -131,6 +135,73 @@ namespace FreePressIde.Project
                 first.IsStartup = true;
             }
             return root;
+        }
+
+        /// <summary>把工程目录里的对话框 / GRIP 资源补进树（不做递归，避免把 bin、obj 拉进来）。</summary>
+        /// <summary>把工程文件、构建/部署脚本、说明文档挂到树上（顶层，不递归）。</summary>
+        private static void AddSupportFiles(ProjectNode root, string dir, string projectFile)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                return;
+            }
+            HashSet<string> known = new HashSet<string>(
+                EnumerateNodes(root).Where(n => !n.IsFolder && !string.IsNullOrEmpty(n.Path)).Select(n => n.Path),
+                StringComparer.OrdinalIgnoreCase);
+            Action<string> add = delegate(string f)
+            {
+                if (File.Exists(f) && known.Add(f))
+                {
+                    AddFileToTree(root, f, dir);
+                }
+            };
+            if (!string.IsNullOrEmpty(projectFile))
+            {
+                add(projectFile);
+            }
+            foreach (string pattern in new[] { "*.ps1", "*.bat", "*.cmd", "*.def", "*.md" })
+            {
+                try
+                {
+                    foreach (string f in Directory.GetFiles(dir, pattern, SearchOption.TopDirectoryOnly))
+                    {
+                        add(f);
+                    }
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static void AddSiblingDialogFiles(ProjectNode root, string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+            {
+                return;
+            }
+            HashSet<string> known = new HashSet<string>(
+                EnumerateNodes(root).Where(n => !n.IsFolder && !string.IsNullOrEmpty(n.Path)).Select(n => n.Path),
+                StringComparer.OrdinalIgnoreCase);
+            foreach (string ext in IdeProjectInfo.DialogSourceExtensions.Concat(IdeProjectInfo.GripExtensions))
+            {
+                string[] found;
+                try
+                {
+                    found = Directory.GetFiles(dir, "*" + ext, SearchOption.TopDirectoryOnly);
+                }
+                catch
+                {
+                    continue;
+                }
+                foreach (string f in found)
+                {
+                    if (known.Add(f))
+                    {
+                        AddFileToTree(root, f, dir);
+                    }
+                }
+            }
         }
 
         private static void MarkLispStartup(ProjectNode root, IdeProjectInfo info)
@@ -247,7 +318,11 @@ namespace FreePressIde.Project
             {
                 root.Kind = ProjectKind.Lisp;
             }
-            else if (hasCpp && !hasCSharp)
+            else if (hasCpp && hasCSharp)
+            {
+                root.Kind = ProjectKind.MixedCpp;
+            }
+            else if (hasCpp)
             {
                 root.Kind = ProjectKind.Cpp;
             }
@@ -272,6 +347,7 @@ namespace FreePressIde.Project
                 Kind = ProjectKind.Cpp
             };
             AddCppFiles(root, vcxprojPath);
+            AddSupportFiles(root, Path.GetDirectoryName(vcxprojPath) ?? string.Empty, null);
             if (root.Children.Count == 0)
             {
                 BuildFolderTree(root, Path.GetDirectoryName(vcxprojPath) ?? string.Empty);
@@ -329,8 +405,12 @@ namespace FreePressIde.Project
             {
                 AddFileToTree(root, file, dir);
             }
+            // 工程文件本身与构建/部署脚本也挂到树上：以前 csproj 工程的树里看不到 csproj，
+            // 想在 IDE 里改 HintPath 或跑 build.ps1 只能去资源管理器。
+            AddSupportFiles(root, dir, csprojPath);
             // 追加资源文件（图片/样式/配置），实现项目资源管理
-            string[] resExt = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".xaml", ".resx", ".json", ".ttf", ".svg", ".properties", ".lsp", ".lisp" };
+            string[] resExt = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".xaml", ".resx", ".json", ".ttf", ".svg", ".properties", ".lsp", ".lisp",
+                ".dcl", ".odcl", ".fdcl", ".fdb", ".dlx", ".grip", ".grx", ".def", ".md" };
             HashSet<string> known = new HashSet<string>(sourceFiles, StringComparer.OrdinalIgnoreCase);
             foreach (string f in Directory.GetFiles(dir, "*.*", SearchOption.AllDirectories))
             {
@@ -567,8 +647,41 @@ namespace FreePressIde.Project
                     Path = f,
                     IsFolder = false,
                     Parent = root,
-                    Kind = IdeProjectInfo.IsLispSource(f) ? ProjectKind.Lisp : ProjectKind.CSharp
+                    Kind = KindOfFile(f)
                 });
+            }
+        }
+
+        /// <summary>按扩展名给树节点定类型：决定双击默认打开方式、右键菜单与构建动作。</summary>
+        private static ProjectKind KindOfFile(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (Array.IndexOf(IdeProjectInfo.LispSourceExtensions, ext) >= 0) return ProjectKind.Lisp;
+            if (Array.IndexOf(IdeProjectInfo.CppProjectExtensions, ext) >= 0) return ProjectKind.Cpp;
+            switch (ext)
+            {
+                case ".cpp":
+                case ".c":
+                case ".cc":
+                case ".cxx":
+                case ".h":
+                case ".hpp":
+                case ".hxx":
+                    return ProjectKind.Cpp;
+                case ".dcl":
+                case ".odcl":
+                case ".fdcl":
+                case ".fdb":
+                case ".dlx":
+                case ".grip":
+                case ".grx":
+                    return ProjectKind.Other;
+                case ".cs":
+                case ".vb":
+                case ".fs":
+                    return ProjectKind.CSharp;
+                default:
+                    return ProjectKind.CSharp;
             }
         }
     }

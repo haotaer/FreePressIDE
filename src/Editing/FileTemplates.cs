@@ -732,6 +732,62 @@ namespace {ns}
 "}\n"
             });
 
+            list.Add(new FileTemplate
+            {
+                Category = "DCL",
+                Name = "FDCL 对话框（JSON）",
+                Extension = ".fdcl",
+                CodeLanguage = "JSON",
+                Body =
+"{\n" +
+"  \"sourcePath\": \"\",\n" +
+"  \"dialogs\": [\n" +
+"    {\n" +
+"      \"type\": \"Dialog\",\n" +
+"      \"key\": \"main\",\n" +
+"      \"name\": \"{name}\",\n" +
+"      \"properties\": [\n" +
+"        { \"name\": \"Text\", \"value\": \"{name}\", \"category\": \"常用\" },\n" +
+"        { \"name\": \"Width\", \"value\": \"420\", \"category\": \"布局\" },\n" +
+"        { \"name\": \"Height\", \"value\": \"220\", \"category\": \"布局\" }\n" +
+"      ],\n" +
+"      \"children\": [\n" +
+"        {\n" +
+"          \"type\": \"Label\", \"key\": \"lblTip\", \"name\": \"\",\n" +
+"          \"properties\": [ { \"name\": \"Text\", \"value\": \"FDCL 对话框\", \"category\": \"常用\" } ],\n" +
+"          \"children\": []\n" +
+"        },\n" +
+"        {\n" +
+"          \"type\": \"OkCancel\", \"key\": \"btns\", \"name\": \"\",\n" +
+"          \"properties\": [], \"children\": []\n" +
+"        }\n" +
+"      ]\n" +
+"    }\n" +
+"  ]\n" +
+"}\n"
+            });
+
+            list.Add(new FileTemplate
+            {
+                Category = "DCL",
+                Name = "OpenDCL 调用骨架 (.lsp)",
+                Extension = ".lsp",
+                CodeLanguage = "Lisp",
+                Body =
+";;; {name}.lsp —— OpenDCL 调用骨架（需要同目录 {name}.odcl）\n" +
+"(vl-load-com)\n" +
+"\n" +
+"(defun c:{symbol} ( / dclId)\n" +
+"  (setq dclId (dcl-Project-Load (findfile \"{name}.odcl\")))\n" +
+"  (if dclId\n" +
+"    (dcl-Form-Show \"MyProject/Form1\")\n" +
+"    (princ \"\\n找不到 {name}.odcl：请用 OpenDCL Studio 生成后放到本目录\")\n" +
+"  )\n" +
+"  (princ)\n" +
+")\n" +
+"(princ)\n"
+            });
+
             // ---------- 其他 ----------
             list.Add(new FileTemplate
             {

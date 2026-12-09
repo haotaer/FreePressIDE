@@ -26,6 +26,13 @@ namespace FreePressIde.UI.Wpf
         private CheckBox _autoCopyCheck;
         private TextBox _copyTargetBox;
         private TextBox _extraArgsBox;
+        private ComboBox _debugHostKindCombo;
+        private TextBox _debugHostPathBox;
+        private TextBox _debugCommandBox;
+        private TextBox _debugFdclBox;
+        private TextBox _debugFdclKeyBox;
+        private TextBox _debugEnvBox;
+        private TextBox _debugArgsBox;
         private Button _upBtn;
         private Button _downBtn;
         // 工具链
@@ -187,6 +194,48 @@ namespace FreePressIde.UI.Wpf
             };
             panel.Children.Add(_extraArgsBox);
 
+            // -- 调试（CAD / UG 联动） --
+            panel.Children.Add(MakeHeader("调试（CAD / UG 联动）"));
+            var debugPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+            var hostRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            hostRow.Children.Add(new TextBlock { Text = "宿主：", VerticalAlignment = VerticalAlignment.Center });
+            _debugHostKindCombo = new ComboBox { Width = 110, Margin = new Thickness(4, 0, 8, 0) };
+            _debugHostKindCombo.Items.Add("Auto");
+            _debugHostKindCombo.Items.Add("AutoCAD");
+            _debugHostKindCombo.Items.Add("NX");
+            _debugHostKindCombo.SelectedItem = string.IsNullOrEmpty(_props.DebugHostKind) ? "Auto" : _props.DebugHostKind;
+            if (_debugHostKindCombo.SelectedIndex < 0) _debugHostKindCombo.SelectedIndex = 0;
+            hostRow.Children.Add(_debugHostKindCombo);
+            hostRow.Children.Add(new TextBlock { Text = "exe：", VerticalAlignment = VerticalAlignment.Center });
+            _debugHostPathBox = new TextBox { Width = 260, Margin = new Thickness(4, 0, 0, 0), Text = _props.DebugHostPath ?? string.Empty, ToolTip = "留空自动探测；已停用的 CAD 不会被选" };
+            hostRow.Children.Add(_debugHostPathBox);
+            debugPanel.Children.Add(hostRow);
+
+            var cmdRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            cmdRow.Children.Add(new TextBlock { Text = "启动命令：", VerticalAlignment = VerticalAlignment.Center });
+            _debugCommandBox = new TextBox { Width = 320, Margin = new Thickness(4, 0, 0, 0), Text = _props.DebugCommand ?? string.Empty, ToolTip = "宿主起来后执行，如 c:free-cmdx 或 (free:main)" };
+            cmdRow.Children.Add(_debugCommandBox);
+            debugPanel.Children.Add(cmdRow);
+
+            var fdclRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            fdclRow.Children.Add(new TextBlock { Text = "联动 FDCL：", VerticalAlignment = VerticalAlignment.Center });
+            _debugFdclBox = new TextBox { Width = 240, Margin = new Thickness(4, 0, 8, 0), Text = _props.DebugFdclPath ?? string.Empty, ToolTip = "相对工程目录的 .fdcl / .fdb；调试时自动插入 fdcl:project-load" };
+            fdclRow.Children.Add(_debugFdclBox);
+            fdclRow.Children.Add(new TextBlock { Text = "键：", VerticalAlignment = VerticalAlignment.Center });
+            _debugFdclKeyBox = new TextBox { Width = 90, Margin = new Thickness(4, 0, 0, 0), Text = _props.DebugFdclKey ?? string.Empty, ToolTip = "留空用文件名" };
+            fdclRow.Children.Add(_debugFdclKeyBox);
+            debugPanel.Children.Add(fdclRow);
+
+            var envRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            envRow.Children.Add(new TextBlock { Text = "环境变量：", VerticalAlignment = VerticalAlignment.Center });
+            _debugEnvBox = new TextBox { Width = 260, Margin = new Thickness(4, 0, 8, 0), Text = _props.DebugEnvironment ?? string.Empty, ToolTip = "NAME=VALUE;NAME=VALUE，如 FREEPRESS_FDCL_KEY=xxx" };
+            envRow.Children.Add(_debugEnvBox);
+            envRow.Children.Add(new TextBlock { Text = "参数：", VerticalAlignment = VerticalAlignment.Center });
+            _debugArgsBox = new TextBox { Width = 120, Margin = new Thickness(4, 0, 0, 0), Text = _props.DebugArguments ?? string.Empty, ToolTip = "传给宿主的启动参数" };
+            envRow.Children.Add(_debugArgsBox);
+            debugPanel.Children.Add(envRow);
+            panel.Children.Add(debugPanel);
+
             // -- 工具链设置 --
             panel.Children.Add(MakeHeader("编译工具链"));
             var tcPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
@@ -247,7 +296,7 @@ namespace FreePressIde.UI.Wpf
                 _props.CadTargets = ToolchainDiscoveryService.Instance.AutoDetectCadVersions();
             }
             foreach (var t in _props.CadTargets)
-                _cadTargetsList.Items.Add((t.IsEnabled ? "☑ " : "☐ ") + t.CadName + " " + t.CadVersion + " [" + t.TargetFramework + "]");
+                _cadTargetsList.Items.Add(DescribeCadTarget(t));
             panel.Children.Add(_cadTargetsList);
             var cadBtnRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             _addCadTargetBtn = new Button { Content = "+ 添加 CAD 版本", Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 8, 0) };
@@ -255,7 +304,7 @@ namespace FreePressIde.UI.Wpf
             {
                 var newTarget = new CadVersionTarget { CadVersion = "2024", TargetFramework = "net48", OutputSubDir = "CAD2024", IsEnabled = true };
                 _props.CadTargets.Add(newTarget);
-                _cadTargetsList.Items.Add("☑ " + newTarget.CadName + " " + newTarget.CadVersion + " [" + newTarget.TargetFramework + "]");
+                _cadTargetsList.Items.Add(DescribeCadTarget(newTarget));
             };
             _removeCadTargetBtn = new Button { Content = "− 删除选中", Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 8, 0) };
             _removeCadTargetBtn.Click += (s, e) =>
@@ -267,8 +316,11 @@ namespace FreePressIde.UI.Wpf
                     _cadTargetsList.Items.RemoveAt(idx);
                 }
             };
+            var detectSdkBtn = new Button { Content = "检测本机 SDK", Padding = new Thickness(6, 2, 6, 2) };
+            detectSdkBtn.Click += (s, e) => RefreshCadTargetList();
             cadBtnRow.Children.Add(_addCadTargetBtn);
             cadBtnRow.Children.Add(_removeCadTargetBtn);
+            cadBtnRow.Children.Add(detectSdkBtn);
             panel.Children.Add(cadBtnRow);
             _autoNetLoadCheck = new CheckBox
             {
@@ -357,6 +409,37 @@ namespace FreePressIde.UI.Wpf
             Content = scroll;
         }
 
+        private string DescribeCadTarget(CadVersionTarget target)
+        {
+            if (target == null)
+            {
+                return string.Empty;
+            }
+            string sdk = ProjectPreflight.ResolveCadSdk(target, _props);
+            bool ready = sdk != null && System.IO.Directory.Exists(System.IO.Path.Combine(sdk, "inc"));
+            return (target.IsEnabled ? "☑ " : "☐ ") + target.CadName + " " + target.CadVersion
+                + " [" + target.TargetFramework + "] · " + (ready ? "SDK ✔" : "SDK ✘");
+        }
+
+        /// <summary>重新按当前配置探测 SDK，把"能不能编"直接标在版本列表里。</summary>
+        private void RefreshCadTargetList()
+        {
+            if (_cadTargetsList == null)
+            {
+                return;
+            }
+            int selected = _cadTargetsList.SelectedIndex;
+            _cadTargetsList.Items.Clear();
+            foreach (CadVersionTarget target in _props.CadTargets)
+            {
+                _cadTargetsList.Items.Add(DescribeCadTarget(target));
+            }
+            if (selected >= 0 && selected < _cadTargetsList.Items.Count)
+            {
+                _cadTargetsList.SelectedIndex = selected;
+            }
+        }
+
         private void MoveItem(int delta)
         {
             int i = _lispOrderList.SelectedIndex;
@@ -387,6 +470,14 @@ namespace FreePressIde.UI.Wpf
             _props.AutoCopyOutput = _autoCopyCheck.IsChecked == true;
             _props.CopyTargetDir = _copyTargetBox.Text.Trim();
             _props.ExtraBuildArgs = _extraArgsBox.Text.Trim();
+            // 调试（CAD / UG 联动）
+            _props.DebugHostKind = _debugHostKindCombo.SelectedItem?.ToString() ?? "Auto";
+            _props.DebugHostPath = _debugHostPathBox.Text.Trim();
+            _props.DebugCommand = _debugCommandBox.Text.Trim();
+            _props.DebugFdclPath = _debugFdclBox.Text.Trim();
+            _props.DebugFdclKey = _debugFdclKeyBox.Text.Trim();
+            _props.DebugEnvironment = _debugEnvBox.Text.Trim();
+            _props.DebugArguments = _debugArgsBox.Text.Trim();
             // 工具链
             _props.PreferredMsbuildPath = _msbuildPathBox.Text.Trim();
             _props.VcVarsPath = _vcvarsPathBox.Text.Trim();

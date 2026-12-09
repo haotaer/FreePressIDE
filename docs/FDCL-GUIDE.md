@@ -362,6 +362,31 @@ KeyBindings.Count(来自表单属性) = 3
 
 > `OpenDCL Project` v9 明文格式暂不支持，导入时会明确提示，改用 base64 或 DCL。
 
+### 8.7 二进制 `.fdb` 与一键内嵌（2026-12）
+
+除了上面的 `dcl-Project-Import`，`工具 > FDCL 打包` 可以把设计器里的 `.fdcl` 编译成 FDB1 二进制（可 Deflate、可 AES-256 加密），CAD 运行时直接认 `.fdb`：
+
+```lisp
+(fdcl:project-load "D:/Proj/Panel.fdb" "Panel")
+(fdcl:form-show "Panel/MainForm")
+```
+
+加密包在 CAD 进程里先设环境变量（或在 LSP 里用 `fdcl:set-key` 如果后续提供）：
+
+```
+set FREEPRESS_FDCL_KEY=你的密码
+```
+
+“导出内嵌 LSP”会生成只含一个原语的命令，不再需要单独分发文件：
+
+```lisp
+(defun c:MYPANEL ()
+  (fdcl:embed-load (strcat "FDB1…" "…") "Panel" "MainForm")
+  (princ))
+```
+
+`fdcl:embed-load` 会解码到 `%TEMP%\FreePress\fdcl-embed\` 后走正常加载，控件/事件/断点与普通项目一致。密码可作第 4 个参数传入（仅内部调试建议）。格式与安全细节见 `FDCL-BINARY-2026-12-09.md`。
+
 ---
 
 ## 8.5 FDCL Studio 设计器：复制、对齐、Z 序、Tab 序

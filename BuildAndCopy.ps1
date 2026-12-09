@@ -123,7 +123,7 @@ try {
         if (Test-Path -LiteralPath $docsSrc) {
             $docsDst = Join-Path $TargetDir 'docs'
             New-Item -ItemType Directory -Force -Path $docsDst | Out-Null
-            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'ODCL-COMPAT-FUNCTIONS.md', 'IDE-DCL-函数资料.md')) {
+            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'ODCL-COMPAT-FUNCTIONS.md', 'IDE-DCL-函数资料.md', 'PROJECT-MGMT-2026-12-09.md', 'PROJECT-MGMT-2.0-2026-12-09.md', 'FDCL-BINARY-2026-12-09.md')) {
                 $docSrc = Join-Path $docsSrc $docName
                 if (Test-Path -LiteralPath $docSrc) {
                     Copy-Item -LiteralPath $docSrc -Destination $docsDst -Force

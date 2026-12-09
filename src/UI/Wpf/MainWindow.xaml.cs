@@ -312,6 +312,11 @@ namespace FreePressIde
         private Editing.GoToBracketController _gotoBracket;
         private Editing.InPlaceReplaceController _inPlaceReplace;
 
+        // 工程目录结构变化的监听（新增/删除/重命名），节流后刷新工程树
+        private ProjectWatcher _projectWatcher;
+        private PreflightWindow _preflightWindow;
+        private bool _multiBuildBusy;
+
         private void InitializePanelPart()
         {
             try
@@ -1520,6 +1525,8 @@ namespace FreePressIde
             PopulateTree(root);
             UpdateProjectStatus();
             RefreshOpenProjectMenu();
+            WatchProjectDirectory(info.RootDirectory);
+            PersistWorkspace();
             SetStatus("已切换到: " + info.Name + "（" + info.KindText + "）");
             Log("已切换到工程: " + info.Path + "  [" + info.Describe() + "]，构建/运行/调试目标已随之切换。");
         }
@@ -1808,6 +1815,8 @@ namespace FreePressIde
             PopulateTree(root);
             UpdateProjectStatus();
             RefreshOpenProjectMenu();
+            WatchProjectDirectory(info != null ? info.RootDirectory : null);
+            PersistWorkspace();
             SetStatus("已打开: " + PathUtil.ShortName(normalized) + "（" + (info != null ? info.KindText : "未知类型") + "）");
             Log("已打开工程: " + normalized + (info != null ? "  [" + info.Describe() + "]" : ""));
 
@@ -2284,6 +2293,16 @@ namespace FreePressIde
                     editor.FilePath = target;
                     AddEditorTab(editor, Path.GetFileName(target));
                     editor.MarkSaved();
+                    // 新文件在工程目录里就同步进工程文件（.prj / 老式 csproj / vcxproj）
+                    string projectFile = EffectiveProjectFile();
+                    if (!string.IsNullOrEmpty(projectFile) && ProjectFileEditor.IsSupported(projectFile))
+                    {
+                        ProjectEditResult added = ProjectFileEditor.AddFiles(projectFile, new[] { target });
+                        if (added.Changed)
+                        {
+                            Log("新文件已加入工程：" + Path.GetFileName(target));
+                        }
+                    }
                     Log("已新建文件: " + target);
                     SetStatus("已新建 " + Path.GetFileName(target));
                     if (!string.IsNullOrEmpty(_activeProjectPath))
@@ -2429,6 +2448,9 @@ namespace FreePressIde
                         case ".fdcl":
                             OpenFdclDesignerForPath(file);
                             break;
+                        case ".fdb":
+                            new FdclPackWindow(file) { Owner = this }.ShowDialog();
+                            break;
                         case ".sln":
                         case ".csproj":
                         case ".fplisp":
@@ -2485,6 +2507,10 @@ namespace FreePressIde
                             case ".odcl":
                             case ".fdcl":
                                 OpenFdclDesignerForPath(path);
+                                files++;
+                                break;
+                            case ".fdb":
+                                new FdclPackWindow(path) { Owner = this }.ShowDialog();
                                 files++;
                                 break;
                             case ".sln":
@@ -3108,7 +3134,7 @@ namespace FreePressIde
             }
             if (_project != null)
             {
-                return _project.Kind == ProjectKind.Lisp;
+                return _project.Kind == ProjectKind.Lisp || _project.Kind == ProjectKind.Mixed;
             }
             return editor != null && editor.CodeLanguage == "Lisp" && !string.IsNullOrEmpty(editor.FilePath);
         }
@@ -3121,7 +3147,7 @@ namespace FreePressIde
         /// <summary>当前文件是否属于当前打开的 LISP 工程（决定状态栏显示"工程"还是"单文件"）。</summary>
         private bool IsFileInLispProject(string file)
         {
-            if (_project == null || _project.Kind != ProjectKind.Lisp || string.IsNullOrEmpty(file))
+            if (_project == null || (_project.Kind != ProjectKind.Lisp && _project.Kind != ProjectKind.Mixed) || string.IsNullOrEmpty(file))
             {
                 return false;
             }
@@ -3394,6 +3420,11 @@ namespace FreePressIde
 
         private void Build()
         {
+            if (_multiBuildBusy)
+            {
+                Log("多版本构建正在进行中，请等待完成。");
+                return;
+            }
             if (IsLispTarget())
             {
                 BuildLisp();
@@ -3403,6 +3434,12 @@ namespace FreePressIde
             if (IsCppTarget())
             {
                 BuildCpp();
+                return;
+            }
+            // 对话框 / GRIP 工程：没有 csproj，构建 = 跑工程目录里的 build*.ps1
+            if (_project != null && _project.Kind == ProjectKind.Other)
+            {
+                BuildOtherProject();
                 return;
             }
             string target = ResolveBuildTarget();
@@ -3421,6 +3458,18 @@ namespace FreePressIde
             // 读取项目属性：Debug/Release 配置 + 额外参数
             ProjectProperties props = ProjectProperties.Load(_activeProjectPath);
             string cfgDesc = props.Configuration == BuildConfiguration.Release ? "Release" : "Debug";
+
+            // CAD 工程：按属性里的版本目标逐版本构建（1 个版本也走这里，保证版本/SDK 显式传入）。
+            if (CadBuildPlanner.IsCadCsproj(target))
+            {
+                List<CadBuildStep> steps = CadBuildPlanner.Plan(target, props);
+                if (steps.Count > 0)
+                {
+                    BuildCadVersions(target, props, steps, cfgDesc);
+                    return;
+                }
+            }
+
             buildOutput.Items.Clear();
             bottomTabs.SelectedIndex = 0;
             SetStatus("正在构建（" + cfgDesc + "）…");
@@ -3437,6 +3486,12 @@ namespace FreePressIde
                     if (issue != null && issue.IsError)
                     {
                         Log("构建错误: " + issue.Message);
+                        string advice = BuildDiagnostics.Format(issue);
+                        if (!string.IsNullOrEmpty(advice))
+                        {
+                            buildOutput.Items.Add("   " + advice);
+                            Log("诊断: " + advice);
+                        }
                     }
                 });
             }, props.Configuration, props.ExtraBuildArgs);
@@ -3481,7 +3536,157 @@ namespace FreePressIde
             _buildProcess.EnableRaisingEvents = true;
         }
 
+        /// <summary>
+        /// CAD 多版本构建：逐个版本执行 dotnet build，日志按版本分组。
+        /// 版本与 SDK 都通过 -p: 显式传入，不再依赖 csproj 里写死的默认值。
+        /// </summary>
+        private async void BuildCadVersions(string target, ProjectProperties props, List<CadBuildStep> steps, string cfgDesc)
+        {
+            _multiBuildBusy = true;
+            try
+            {
+                buildOutput.Items.Clear();
+                bottomTabs.SelectedIndex = 0;
+                UpdateTargetStatus();
+                Log("开始 CAD 构建（" + steps.Count + " 个版本 · " + cfgDesc + "）→ " + target);
+                SetStatus("正在构建 " + steps.Count + " 个 CAD 版本…");
+
+                string config = props.Configuration == BuildConfiguration.Release ? "Release" : "Debug";
+                int success = 0;
+                int failed = 0;
+                HashSet<string> advised = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (CadBuildStep step in steps)
+                {
+                    string header = "=== " + step + " · SDK " + (step.SdkAvailable ? step.SdkRoot : "缺失") + " ===";
+                    buildOutput.Items.Add(header);
+                    Log(header);
+                    if (!step.SdkAvailable)
+                    {
+                        Log("  警告：没有找到该版本 SDK，构建大概率失败（可先跑「工程 → 工程体检」）。");
+                    }
+                    string args = "build \"" + target + "\" -c " + config + " "
+                        + CadBuildPlanner.MergeArguments(step, props.ExtraBuildArgs);
+                    int exit = await BuildService.RunAsync("dotnet", args,
+                        Path.GetDirectoryName(target), line =>
+                        {
+                            SafeUi(() =>
+                            {
+                                BuildIssue issue = BuildService.ParseLine(line);
+                                buildOutput.Items.Add(issue != null
+                                    ? issue.IsError ? "❌ " + line : "⚠ " + line
+                                    : line);
+                                if (issue != null && issue.IsError && advised.Add(issue.Code ?? line))
+                                {
+                                    string advice = BuildDiagnostics.Format(issue);
+                                    if (!string.IsNullOrEmpty(advice))
+                                    {
+                                        buildOutput.Items.Add("   " + advice);
+                                        Log("  诊断: " + advice);
+                                    }
+                                }
+                            });
+                        });
+                    if (exit == 0)
+                    {
+                        success++;
+                        buildOutput.Items.Add("✔ AutoCAD " + step.Version + " 构建成功");
+                        Log("✔ AutoCAD " + step.Version + " 构建成功");
+                    }
+                    else
+                    {
+                        failed++;
+                        buildOutput.Items.Add("✘ AutoCAD " + step.Version + " 构建失败（退出码 " + exit + "）");
+                        Log("✘ AutoCAD " + step.Version + " 构建失败（退出码 " + exit + "）");
+                    }
+                }
+
+                SetStatus("CAD 构建完成：" + success + " 成功 / " + failed + " 失败");
+                Log("CAD 多版本构建结束：" + success + " 成功 / " + failed + " 失败。");
+                if (failed == 0 && props.AutoCopyOutput && !string.IsNullOrEmpty(props.CopyTargetDir))
+                {
+                    CopyBuildOutput(target, props);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("CAD 多版本构建异常: " + ex.Message);
+                SetStatus("CAD 构建失败：" + ex.Message);
+            }
+            finally
+            {
+                _multiBuildBusy = false;
+            }
+        }
+
         /// <summary>构建成功后自动执行 ConfuserEx 混淆。</summary>
+        /// <summary>
+        /// GRIP 等没有 csproj / vcxproj 的工程：构建 = 执行工程目录下的 build*.ps1。
+        /// 以前按 C# 路径找 .csproj，找不到就报"没有可构建目标"，用户只能去资源管理器手跑脚本。
+        /// </summary>
+        private void BuildOtherProject()
+        {
+            string dir = _project.RootDirectory;
+            if (string.IsNullOrEmpty(dir))
+            {
+                dir = Path.GetDirectoryName(_project.Path);
+            }
+            string script = null;
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+            {
+                script = Directory.GetFiles(dir, "build*.ps1", SearchOption.TopDirectoryOnly).FirstOrDefault();
+            }
+            if (script == null)
+            {
+                Log("「" + _project.KindText + "」没有 build*.ps1：DCL/OpenDCL/FDCL 由 CAD 运行时加载，不需要编译；"
+                    + "GRIP 请用 gripnc 手动编译或把 build-grip.ps1 放进工程目录。");
+                SetStatus("该工程类型没有可执行的构建脚本");
+                UpdateTargetStatus();
+                return;
+            }
+            if (_buildProcess != null && !_buildProcess.HasExited)
+            {
+                Log("构建正在进行中。");
+                return;
+            }
+            buildOutput.Items.Clear();
+            bottomTabs.SelectedIndex = 0;
+            SetStatus("正在构建（" + Path.GetFileName(script) + "）…");
+            Log("开始构建（" + _project.KindText + "）→ " + script);
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "pwsh",
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -NoPause",
+                WorkingDirectory = dir,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true
+            };
+            var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+            process.OutputDataReceived += (s, e) =>
+            {
+                if (e.Data != null) SafeUi(() => buildOutput.Items.Add(e.Data));
+            };
+            process.ErrorDataReceived += (s, e) =>
+            {
+                if (e.Data != null) SafeUi(() => buildOutput.Items.Add("❌ " + e.Data));
+            };
+            process.Exited += (s, e) => SafeUi(() =>
+            {
+                int code = 0;
+                try { code = process.ExitCode; } catch { }
+                SetStatus("构建完成 (退出码 " + code + ")。");
+                Log("构建结束，退出码 " + code + "。");
+            });
+            _buildProcess = process;
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            UpdateTargetStatus();
+        }
+
         private void RunObfuscationAfterBuild(string projectPath, ProjectProperties props)
         {
             Task.Run(() =>
@@ -5217,7 +5422,18 @@ namespace FreePressIde
                 SetStatus("插件调试：构建失败");
                 return;
             }
-            PluginDebugResult result = CSharpPluginDebugger.Start(info, true, Log);
+            ProjectProperties debugProps = ProjectProperties.Load(
+                _project != null && !string.IsNullOrEmpty(_project.RootDirectory)
+                    ? _project.RootDirectory
+                    : Path.GetDirectoryName(target));
+            PluginDebugResult result = CSharpPluginDebugger.Start(info, true, Log,
+                debugProps.DebugHostPath, debugProps.DebugEnvironment, debugProps.DebugWorkingDir);
+            DebugProjectPlan debugPlan = ProjectDebugPlanner.Plan(target, debugProps);
+            foreach (string loadCommand in debugPlan.LoadCommands)
+            {
+                Log("加载：" + loadCommand);
+                AppendRunNote("加载：" + loadCommand);
+            }
             if (!string.IsNullOrEmpty(result.Command))
             {
                 Log("命令：" + result.Command);

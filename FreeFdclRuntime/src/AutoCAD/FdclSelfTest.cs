@@ -639,6 +639,35 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
             }
 
+            // 14) FDB1 二进制 / 加密 / 内嵌 base64（IDE 打包 → CAD 读取）
+            try
+            {
+                string fdclJson = "{\"sourcePath\":\"\",\"dialogs\":[{\"type\":\"Dialog\",\"key\":\"fdb\","
+                    + "\"name\":\"FdbSelfTest\",\"properties\":[{\"name\":\"Width\",\"value\":\"300\",\"category\":\"布局\"}],"
+                    + "\"children\":[{\"type\":\"TextBox\",\"key\":\"txt\",\"name\":\"输入\","
+                    + "\"properties\":[{\"name\":\"Value\",\"value\":\"abc\",\"category\":\"常用\"}],\"children\":[]}]}]}";
+                byte[] fdb = FdclBinary.Compile(fdclJson, "pw", true);
+                string round, why;
+                bool binaryOk = FdclBinary.TryRead(fdb, "pw", out round, out why);
+                bool rejected = !FdclBinary.TryRead(fdb, "bad", out round, out why);
+                report.AppendLine("14) FDB1 binary: " + (binaryOk ? "read OK" : "FAILED " + why)
+                                  + ", wrong password rejected=" + rejected.ToString().ToLowerInvariant());
+
+                string loadError;
+                FdclProjectInfo binInfo = FdclProjectLoader.LoadFromBytes(fdb, "FdbSelfTest", "(binary)", out loadError);
+                report.AppendLine("   runtime loader: " + (binInfo != null && binInfo.Doc.Dialogs.Count == 1
+                    ? "OK, form=" + binInfo.Doc.Dialogs[0].Name
+                    : "FAILED " + loadError));
+
+                string base64 = Convert.ToBase64String(fdb);
+                byte[] decoded = Convert.FromBase64String(base64);
+                report.AppendLine("   embedded base64: " + (decoded.Length == fdb.Length ? "OK" : "FAILED"));
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("14) FDB1 FAILED " + ex.Message);
+            }
+
             report.AppendLine("=== done ===");
             return report.ToString();
         }

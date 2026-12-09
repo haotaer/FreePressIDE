@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Xml.Linq;
 using FreePressIde.Lisp;
 using FreePressIde.Project;
 
@@ -44,6 +45,7 @@ namespace FreePressIde
             Try("UG DLX 块模板库（真实 .dlx 抽取）", TestDlxTemplateCatalog);
             Try("UG DLX 新建/加块/保存往返 + 代码生成", TestDlxDocumentRoundtrip);
             Try("UG DLX 真实文件往返不失真", TestDlxRealFileRoundtrip);
+            Try("CAD/UG 全类型模板工程（建工程 + 识别 + 建树）", TestDevProjectTemplates);
             Try("C++ 配置展开按当前 Configuration|Platform", TestCppExpandConfig);
             Try("C++ 产物定位不跨配置", TestCppOutputConfigScoped);
             Try("CAD 启动统一走 CadHosts（跳过已停用 2016）", TestCadPickSkipsRetired);
@@ -54,6 +56,16 @@ namespace FreePressIde
             Try("编辑器红底范围（诊断/运行期错误行）", TestEditorDiagBackground);
             Try("C# 调试器异常停机解析（含异常消息）", TestCSharpExceptionStopParse);
             Try("实用组件接入自检（25 项不漏报）", TestWiringAudit);
+            Try("工程引用编辑（.prj / csproj / vcxproj 加/删/改名）", TestProjectFileEditor);
+            Try("工程体检（SDK / 失效引用）与一键修复", TestProjectPreflight);
+            Try("CAD 多版本构建计划（按属性展开版本）", TestCadBuildPlanner);
+            Try("构建失败诊断建议（MSB4019 等）", TestBuildDiagnostics);
+            Try("模板能力清单与 AI 工程工具", TestTemplateGuidesAndTools);
+            Try("工作区持久化（已打开工程恢复）", TestWorkspaceSettings);
+            Try("FDCL 二进制编译/读取/加密（FDB1）", TestFdclBinary);
+            Try("FDCL JSON 读取器（CAD 运行时同款）", TestFdclJsonReader);
+            Try("FDCL 内嵌 LSP（base64 往返）", TestFdclLispEmbed);
+            Try("工程调试方案（CAD/UG 宿主 + FDCL 联动）", TestProjectDebugPlan);
 
             Log.AppendLine();
             Log.AppendLine(_failed == 0 ? "SELFTEST: ALL PASSED" : "SELFTEST: " + _failed + " FAILED");
@@ -142,13 +154,20 @@ namespace FreePressIde
         private static void TestFolderProject()
         {
             string dir = @"D:\FreePress\APP";
-            Check(Directory.Exists(dir), "缺少 " + dir);
+            if (!Directory.Exists(dir))
+            {
+                // 换机器/换目录时用临时目录现造一个，不再因为"本机没有 D:\FreePress\APP"判红
+                dir = Path.Combine(TempDir(), "FolderProject");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "a.lsp"), "(defun c:a () (princ))\n", new UTF8Encoding(false));
+                Note("本机没有 D:\\FreePress\\APP，改用临时目录 fixture");
+            }
             string error;
             IdeProjectInfo info = IdeProjectInfo.Detect(dir, out error);
             Check(info != null, "识别失败: " + error);
             Check(info.HasLisp, "目录工程应识别为 LISP/混合");
             Check(info.LispFiles.Count > 0, "未扫描到 lsp 文件");
-            Note(info.Describe());
+            Note(info.Describe() + " / " + info.KindText);
         }
 
         /// <summary>一个 sln 里同时挂 C# 工程与 LISP 工程——这是"同时支持"的核心场景。</summary>
@@ -749,6 +768,87 @@ namespace FreePressIde
             Note(Path.GetFileName(path) + "：" + blocks + " 个块往返一致，标题 " + again.Title);
         }
 
+        /// <summary>
+        /// CAD / UG 全部工程模板真建一次：文件非空、工程文件可解析、目录能识别、工程树挂得上。
+        /// 这一项直接对应「从模板新建工程」入口，任何模板退化都会红。
+        /// </summary>
+        private static void TestDevProjectTemplates()
+        {
+            string root = Path.Combine(TempDir(), "DevTemplates");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            Directory.CreateDirectory(root);
+
+            int count = 0;
+            foreach (FreePressIde.Editing.DevProjectTemplate template in FreePressIde.Editing.DevProjectTemplates.All)
+            {
+                string name = "T_" + template.Id.Replace('.', '_');
+                List<string> files;
+                string dir = FreePressIde.Editing.DevProjectTemplates.Create(template.Id, root, name, "2024", out files);
+                Check(Directory.Exists(dir), template.Id + " 没有创建工程目录");
+                Check(files != null && files.Count > 0, template.Id + " 没有生成任何文件");
+                foreach (string f in files)
+                {
+                    Check(File.Exists(f), template.Id + " 声明了但没生成: " + f);
+                    Check(new FileInfo(f).Length > 0, template.Id + " 生成了空文件: " + Path.GetFileName(f));
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    if (ext == ".csproj" || ext == ".vcxproj" || ext == ".dlx")
+                    {
+                        XDocument.Load(f);   // XML 不合法会抛，直接判红
+                    }
+                    if (ext == ".vcxproj")
+                    {
+                        string text = File.ReadAllText(f);
+                        Check(!text.Contains("$(VCToolsPath)"),
+                            template.Id + " 的 vcxproj 仍引用 $(VCToolsPath)，MSBuild 会报 MSB4019");
+                        Check(text.Contains("$(VCTargetsPath)"), template.Id + " 的 vcxproj 没有用 $(VCTargetsPath) 导入 C++ 属性表");
+                    }
+                    if (ext == ".prj")
+                    {
+                        string error;
+                        IdeProjectInfo prj = IdeProjectInfo.Detect(f, out error);
+                        Check(prj != null && prj.HasLisp, template.Id + " 的 .prj 识别失败: " + error);
+                        Check(prj.LispFiles.Count > 0, template.Id + " 的 .prj 没有解析出源码");
+                    }
+                    if (ext == ".fdcl")
+                    {
+                        FreePressIde.Fdcl.FdclDocument doc = FreePressIde.Fdcl.FdclSerializer.Load(f);
+                        Check(doc != null && doc.Dialogs.Count > 0, template.Id + " 的 .fdcl 解析不出对话框");
+                    }
+                    if (ext == ".dcl")
+                    {
+                        FreePressIde.Dcl.DclDocument doc = FreePressIde.Dcl.DclParser.Parse(File.ReadAllText(f));
+                        Check(doc != null && doc.Dialogs.Count > 0, template.Id + " 的 .dcl 解析不出对话框");
+                    }
+                }
+
+                // 目录识别：GRIP / BlockStyler 以前会变成"空的 AutoLISP 工程"
+                string detectError;
+                IdeProjectInfo info = IdeProjectInfo.Detect(dir, out detectError);
+                Check(info != null, template.Id + " 目录识别失败: " + detectError);
+                Check(!string.IsNullOrEmpty(info.KindText), template.Id + " KindText 为空");
+                if (template.Id == "ug.grip")
+                {
+                    Check(info.Kind == ProjectKind.Other, "GRIP 目录应识别为 Other，实际 " + info.Kind);
+                }
+                if (template.Id == "ug.blockstyler")
+                {
+                    Check(info.Kind == ProjectKind.CSharp, "BlockStyler 目录（含 csproj）应识别为 CSharp，实际 " + info.Kind);
+                }
+                if (template.Id == "cad.dcl" || template.Id == "cad.fdcl" || template.Id == "cad.opendcl")
+                {
+                    Check(info.HasLisp, template.Id + " 应识别为 LISP 工程，实际 " + info.Kind);
+                }
+
+                string treeError;
+                ProjectNode tree = ProjectLoader.Open(dir, out treeError);
+                Check(tree != null, template.Id + " 建树失败: " + treeError);
+                Check(CountNodes(tree) > 1, template.Id + " 工程树只有根节点");
+
+                count++;
+            }
+            Note("模板 " + count + " 个：建工程 / XML / 识别 / 建树全部通过");
+        }
+
         // ---------------- 六条修复的回归 ----------------
 
         private static void TestCppExpandConfig()
@@ -999,6 +1099,396 @@ namespace FreePressIde
                 }
             }
             return count;
+        }
+
+        private static void TestProjectFileEditor()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressEdit_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string a = Path.Combine(dir, "a.lsp");
+                string b = Path.Combine(dir, "b.lsp");
+                string c = Path.Combine(dir, "c.lsp");
+                File.WriteAllText(a, "; a");
+                File.WriteAllText(b, "; b");
+                string prj = Path.Combine(dir, "demo.prj");
+                File.WriteAllText(prj, "# FreeLisp Project\nfile=a.lsp\n");
+
+                ProjectEditResult r = ProjectFileEditor.AddFiles(prj, new[] { b });
+                Check(r.Changed, "加入 .prj 未生效");
+                string text = File.ReadAllText(prj);
+                Check(text.Contains("file=b.lsp"), "加入后没有写成相对路径：" + text);
+
+                File.Move(a, c);
+                r = ProjectFileEditor.ReplacePath(prj, a, c);
+                Check(r.Changed, "重命名后 .prj 引用没有同步");
+                text = File.ReadAllText(prj);
+                Check(text.Contains("file=c.lsp") && !text.Contains("file=a.lsp"), "重命名后 .prj 仍是旧名：" + text);
+
+                r = ProjectFileEditor.RemoveFiles(prj, new[] { c });
+                Check(r.Changed && !File.ReadAllText(prj).Contains("c.lsp"), "从 .prj 移除未生效");
+
+                // 老式 csproj：显式 Compile Include
+                string cs = Path.Combine(dir, "Legacy.csproj");
+                File.WriteAllText(cs,
+                    "<Project ToolsVersion=\"15.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n"
+                    + "  <ItemGroup>\n    <Compile Include=\"A.cs\" />\n  </ItemGroup>\n</Project>");
+                string csA = Path.Combine(dir, "A.cs");
+                string csB = Path.Combine(dir, "B.cs");
+                string csD = Path.Combine(dir, "D.cs");
+                File.WriteAllText(csA, "class A { }");
+                File.WriteAllText(csB, "class B { }");
+                r = ProjectFileEditor.AddFiles(cs, new[] { csB });
+                Check(r.Changed && File.ReadAllText(cs).Contains("B.cs"), "老式 csproj 加入 B.cs 失败");
+                File.Move(csA, csD);
+                r = ProjectFileEditor.ReplacePath(cs, csA, csD);
+                Check(r.Changed && File.ReadAllText(cs).Contains("D.cs") && !File.ReadAllText(cs).Contains("A.cs"),
+                    "老式 csproj 重命名未同步");
+                r = ProjectFileEditor.RemoveFiles(cs, new[] { csD });
+                Check(r.Changed && !File.ReadAllText(cs).Contains("D.cs"), "老式 csproj 移除失败");
+
+                // 失效引用：写入不存在的文件后应能被找出来并清掉
+                File.WriteAllText(cs, File.ReadAllText(cs).Replace("</ItemGroup>",
+                    "  <Compile Include=\"Ghost.cs\" />\n  </ItemGroup>"));
+                List<string> missing = ProjectFileEditor.FindMissingReferences(cs);
+                Check(missing.Any(m => m.EndsWith("Ghost.cs", StringComparison.OrdinalIgnoreCase)), "没有发现失效引用");
+                r = ProjectFileEditor.RemoveMissingReferences(cs);
+                Check(r.Changed && !File.ReadAllText(cs).Contains("Ghost.cs"), "清理失效引用失败");
+
+                // vcxproj：.h 应落到 ClInclude
+                string vcx = Path.Combine(dir, "Native.vcxproj");
+                File.WriteAllText(vcx,
+                    "<Project DefaultTargets=\"Build\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n"
+                    + "  <ItemGroup>\n    <ClCompile Include=\"m.cpp\" />\n  </ItemGroup>\n</Project>");
+                string cpp = Path.Combine(dir, "m.cpp");
+                string header = Path.Combine(dir, "m.h");
+                File.WriteAllText(cpp, "int main(){return 0;}");
+                File.WriteAllText(header, "#pragma once");
+                r = ProjectFileEditor.AddFiles(vcx, new[] { header });
+                Check(r.Changed && File.ReadAllText(vcx).Contains("<ClInclude Include=\"m.h\""), "vcxproj 加入头文件失败");
+
+                // SDK 风格 csproj：默认隐式包含，加入应说明；移除要写 Compile Remove
+                string sdk = Path.Combine(dir, "Sdk.csproj");
+                File.WriteAllText(sdk,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFramework>net8.0</TargetFramework>\n  </PropertyGroup>\n</Project>");
+                string s1 = Path.Combine(dir, "S1.cs");
+                File.WriteAllText(s1, "class S1 { }");
+                r = ProjectFileEditor.AddFiles(sdk, new[] { s1 });
+                Check(!r.Changed && r.Message.Contains("自动包含"), "SDK 工程加入应提示自动包含：" + r.Message);
+                r = ProjectFileEditor.RemoveFiles(sdk, new[] { s1 });
+                Check(r.Changed && File.ReadAllText(sdk).Contains("Compile Remove=\"S1.cs\""), "SDK 工程排除文件失败");
+
+                Note("prj / 老式 csproj / vcxproj / SDK csproj 的加、删、改名与失效引用清理均通过");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestProjectPreflight()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressPreflight_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string cs = Path.Combine(dir, "Cad.csproj");
+                File.WriteAllText(cs,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n"
+                    + "    <TargetFramework>net48</TargetFramework>\n"
+                    + "    <AcadVersion>2099</AcadVersion>\n"
+                    + "    <AcadSdkRoot>D:\\NoSuchObjectArx\\ObjectARX 2099</AcadSdkRoot>\n"
+                    + "  </PropertyGroup>\n  <ItemGroup>\n"
+                    + "    <Reference Include=\"AcMgd\"><HintPath>$(AcadSdkRoot)\\inc\\AcMgd.dll</HintPath></Reference>\n"
+                    + "    <Compile Include=\"Ghost.cs\" />\n"
+                    + "  </ItemGroup>\n</Project>");
+                List<PreflightIssue> issues = ProjectPreflight.Check(cs);
+                Check(issues.Any(i => i.Code == "CAD-SDK"), "没有发现 SDK 不可用");
+                Check(issues.Any(i => i.Code == "CAD-DECL"), "没有发现 AcadSdkRoot 声明无效");
+                PreflightIssue refs = issues.FirstOrDefault(i => i.Code == "REFS");
+                Check(refs != null && refs.FixId == "refs:prune", "没有发现失效引用问题");
+
+                string fix = ProjectPreflight.ApplyFix(refs, cs);
+                Check(!File.ReadAllText(cs).Contains("Ghost.cs"), "一键清理失效引用失败：" + fix);
+
+                List<PreflightIssue> after = ProjectPreflight.Check(cs);
+                Check(!after.Any(i => i.Code == "REFS"), "清理后仍报失效引用");
+                Note("发现 SDK/声明/引用问题，并成功一键清理失效引用");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestCadBuildPlanner()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressPlanner_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string cs = Path.Combine(dir, "Cad.csproj");
+                File.WriteAllText(cs,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n"
+                    + "    <TargetFramework>net48</TargetFramework>\n"
+                    + "    <AcadVersion>2024</AcadVersion>\n"
+                    + "    <AcadSdkRoot>D:\\ObjectARX\\ObjectARX 2024</AcadSdkRoot>\n"
+                    + "  </PropertyGroup>\n  <ItemGroup>\n"
+                    + "    <Reference Include=\"AcMgd\" />\n  </ItemGroup>\n</Project>");
+                Check(CadBuildPlanner.IsCadCsproj(cs), "CAD csproj 未被识别");
+
+                ProjectProperties props = new ProjectProperties();
+                props.CadTargets.Add(new CadVersionTarget { CadVersion = "2015", IsEnabled = true });
+                props.CadTargets.Add(new CadVersionTarget { CadVersion = "2016", IsEnabled = true });
+                props.CadTargets.Add(new CadVersionTarget { CadVersion = "2027", IsEnabled = false });
+                List<CadBuildStep> steps = CadBuildPlanner.Plan(cs, props);
+                Check(steps.Count == 2, "应展开 2 个版本，实际 " + steps.Count);
+                Check(steps[0].Arguments.Contains("-p:AcadVersion=2015"), "第一个版本参数不对：" + steps[0].Arguments);
+                Check(steps[1].Arguments.Contains("-p:AcadVersion=2016"), "第二个版本参数不对：" + steps[1].Arguments);
+                string merged = CadBuildPlanner.MergeArguments(steps[0], "-p:Version=1.2.3");
+                Check(merged.Contains("-p:Version=1.2.3"), "额外参数未合并");
+                Note("两个启用版本各生成一条 dotnet build，禁用的 2027 被忽略");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestBuildDiagnostics()
+        {
+            BuildIssue issue = BuildService.ParseLine(
+                "Foo.vcxproj(12,3): error MSB4019: The imported project \"x\" was not found.");
+            Check(issue != null && issue.IsError, "诊断行解析失败");
+            string advice = BuildDiagnostics.Advice(issue);
+            Check(!string.IsNullOrEmpty(advice) && advice.Contains("VCTargetsPath"), "MSB4019 建议不正确：" + advice);
+
+            BuildIssue link = BuildService.ParseLine("m.obj : error LNK1104: cannot open file 'acdb20.lib'");
+            string linkAdvice = BuildDiagnostics.Advice(link);
+            Check(!string.IsNullOrEmpty(linkAdvice) && linkAdvice.Contains("ac1st"), "LNK1104 建议不完整：" + linkAdvice);
+            Note("MSB4019 / LNK1104 都能给出可执行的修复建议");
+        }
+
+        private static void TestTemplateGuidesAndTools()
+        {
+            string[] ids =
+            {
+                "cad.csharp.multi", "cad.arx.cpp.multi", "cad.lsp", "cad.dcl", "cad.opendcl",
+                "cad.fdcl", "ug.nxopen.csharp", "ug.nxopen.cpp", "ug.grip", "ug.blockstyler"
+            };
+            foreach (string id in ids)
+            {
+                Editing.DevTemplateGuide guide = Editing.DevTemplateGuides.For(id, "Demo");
+                Check(guide != null && !string.IsNullOrEmpty(guide.Requires) && guide.Steps.Count >= 3,
+                    "模板说明缺失: " + id);
+            }
+            Check(FreePressIde.Ai.IdeToolRegistry.Find("ide_project_add_files") != null, "缺少 AI 工程加文件工具");
+            Check(FreePressIde.Ai.IdeToolRegistry.Find("ide_project_rename_file") != null, "缺少 AI 工程改名工具");
+            Check(FreePressIde.Ai.IdeToolRegistry.Find("ide_project_preflight") != null, "缺少 AI 工程体检工具");
+            Note("10 个模板都有依赖/产物/加载说明与至少 3 步操作；AI 工程工具已注册");
+        }
+
+        private static void TestWorkspaceSettings()
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "fp_settings_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".json");
+            string old = Environment.GetEnvironmentVariable("FREEPRESS_IDE_CONFIG");
+            try
+            {
+                Environment.SetEnvironmentVariable("FREEPRESS_IDE_CONFIG", temp);
+                UI.Wpf.IdeSettings settings = new UI.Wpf.IdeSettings();
+                settings.OpenProjects = new List<string> { @"D:\FreePress", @"D:\FreePressIDE" };
+                settings.ActiveProject = @"D:\FreePressIDE";
+                settings.Save();
+
+                UI.Wpf.IdeSettings loaded = UI.Wpf.IdeSettings.Load();
+                Check(loaded.OpenProjects.Count == 2, "工作区工程数没有恢复");
+                Check(loaded.OpenProjects[1] == @"D:\FreePressIDE", "工作区工程路径不一致");
+                Check(loaded.ActiveProject == @"D:\FreePressIDE", "活动工程没有恢复");
+                Note("openProjects / activeProject 写入后可正确读回");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("FREEPRESS_IDE_CONFIG", old);
+                try { File.Delete(temp); } catch { }
+            }
+        }
+
+        private static FreePressIde.Fdcl.FdclDocument BuildFdclFixture()
+        {
+            var doc = new FreePressIde.Fdcl.FdclDocument();
+            var dialog = new FreePressIde.Fdcl.FdclControl(FreePressIde.Fdcl.FdclControlType.Dialog)
+            {
+                Name = "TestDlg",
+                Key = "dlg"
+            };
+            dialog.Properties.Add(new FreePressIde.Fdcl.FdclProperty("Title", "测试对话框"));
+            dialog.Properties.Add(new FreePressIde.Fdcl.FdclProperty("Width", 420));
+
+            var label = new FreePressIde.Fdcl.FdclControl(FreePressIde.Fdcl.FdclControlType.Label)
+            {
+                Name = "提示",
+                Key = "lbl"
+            };
+            label.Properties.Add(new FreePressIde.Fdcl.FdclProperty("Text", "请输入"));
+            dialog.Children.Add(label);
+
+            var edit = new FreePressIde.Fdcl.FdclControl(FreePressIde.Fdcl.FdclControlType.TextBox)
+            {
+                Name = "名称",
+                Key = "txtName"
+            };
+            edit.Properties.Add(new FreePressIde.Fdcl.FdclProperty("Value", "abc"));
+            dialog.Children.Add(edit);
+
+            doc.Dialogs.Add(dialog);
+            return doc;
+        }
+
+        private static void TestFdclBinary()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressFdb_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                FreePressIde.Fdcl.FdclDocument doc = BuildFdclFixture();
+                string json = FreePressIde.Fdcl.FdclSerializer.Serialize(doc);
+
+                byte[] plain = FreePressIde.Fdcl.FdclBinary.Compile(json, string.Empty, false);
+                byte[] compressed = FreePressIde.Fdcl.FdclBinary.Compile(json, string.Empty, true);
+                byte[] encrypted = FreePressIde.Fdcl.FdclBinary.Compile(json, "s3cret", true);
+
+                Check(FreePressIde.Fdcl.FdclBinary.IsBinary(plain), "未加密包不是 FDB1");
+                Check(FreePressIde.Fdcl.FdclBinary.IsBinary(encrypted), "加密包不是 FDB1");
+                Check(compressed.Length < plain.Length, "压缩包没有变小");
+
+                string text, error;
+                Check(FreePressIde.Fdcl.FdclBinary.TryRead(plain, string.Empty, out text, out error), "明文包读取失败：" + error);
+                Check(text.Contains("TestDlg"), "明文包内容不完整");
+                Check(FreePressIde.Fdcl.FdclBinary.TryRead(compressed, string.Empty, out text, out error), "压缩包读取失败：" + error);
+                Check(FreePressIde.Fdcl.FdclBinary.TryRead(encrypted, "s3cret", out text, out error), "加密包读取失败：" + error);
+                Check(text == json, "往返 JSON 不一致");
+
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(encrypted, string.Empty, out text, out error), "空密码不应解开加密包");
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(encrypted, "wrong", out text, out error), "错误密码不应解开加密包");
+
+                byte[] tampered = (byte[])encrypted.Clone();
+                tampered[tampered.Length - 1] ^= 0xFF;
+                Check(!FreePressIde.Fdcl.FdclBinary.TryRead(tampered, "s3cret", out text, out error), "篡改后的包没有被 HMAC 拦住");
+
+                string fdb = Path.Combine(dir, "demo.fdb");
+                File.WriteAllBytes(fdb, encrypted);
+                Environment.SetEnvironmentVariable(FreePressIde.Fdcl.FdclBinary.PasswordEnvironmentVariable, "s3cret");
+                string loadError;
+                FreePressIde.Fdcl.FdclDocument loaded = FreePressIde.Fdcl.FdclSerializer.Load(fdb, out loadError);
+                Check(loaded.Dialogs.Count == 1 && loaded.Dialogs[0].Name == "TestDlg",
+                    "FdclSerializer 没有按环境变量密码读回二进制：" + loadError);
+
+                string fdbText = Path.Combine(dir, "demo.fdcl");
+                File.WriteAllText(fdbText, json);
+                Check(FreePressIde.Fdcl.FdclSerializer.Load(fdbText).Dialogs.Count == 1, "文本 .fdcl 读取回归失败");
+                Note("明文/压缩/加密往返一致；错误密码与篡改均被拒绝；环境变量密码可直接读 .fdb");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(FreePressIde.Fdcl.FdclBinary.PasswordEnvironmentVariable, null);
+                try { Directory.Delete(dir, true); } catch { }
+            }
+        }
+
+        private static void TestFdclJsonReader()
+        {
+            string json = FreePressIde.Fdcl.FdclSerializer.Serialize(BuildFdclFixture());
+            FreePressIde.Fdcl.FdclDocument doc = FreePressIde.Fdcl.FdclJsonReader.Parse(json);
+            Check(doc.Dialogs.Count == 1, "JSON 读取器没解析出对话框");
+            FreePressIde.Fdcl.FdclControl dialog = doc.Dialogs[0];
+            Check(dialog.Name == "TestDlg" && dialog.Key == "dlg", "对话框名称/key 丢失");
+            Check(dialog.Children.Count == 2, "子控件数量不对：" + dialog.Children.Count);
+            FreePressIde.Fdcl.FdclControl edit = dialog.Children.FirstOrDefault(c => c.Key == "txtName");
+            Check(edit != null, "找不到 txtName");
+            Check(edit != null && edit.GetText("Value") == "abc", "文本属性没有读回");
+            FreePressIde.Fdcl.FdclProperty width = dialog.Get("Width");
+            Check(width != null && width.Value is int && (int)width.Value == 420, "数字属性没有还原成 int");
+
+            FreePressIde.Fdcl.FdclDocument broken = FreePressIde.Fdcl.FdclJsonReader.Parse("{ dialogs: [");
+            Check(broken.Dialogs.Count == 0, "坏 JSON 应返回空文档而不是崩溃");
+            Note("对话框/控件/字符串/数字属性均还原；坏 JSON 安全降级");
+        }
+
+        private static void TestFdclLispEmbed()
+        {
+            string json = FreePressIde.Fdcl.FdclSerializer.Serialize(BuildFdclFixture());
+            byte[] binary = FreePressIde.Fdcl.FdclBinary.Compile(json, "pw", true);
+            FreePressIde.Fdcl.FdclEmbedResult embed =
+                FreePressIde.Fdcl.FdclLispEmbedder.Embed(binary, "TestCmd", "demo", "TestDlg", "pw");
+
+            Check(embed.Code.Contains("(defun c:TestCmd"), "生成的 LSP 没有命令函数");
+            Check(embed.Code.Contains("fdcl:embed-load"), "生成的 LSP 没有调用 fdcl:embed-load");
+            Check(embed.Code.Contains("\"pw\""), "密码没有传给运行时");
+            string extracted = FreePressIde.Fdcl.FdclLispEmbedder.ExtractBase64(embed.Code);
+            Check(Convert.FromBase64String(extracted).SequenceEqual(binary), "LSP 里的 base64 与原始二进制不一致");
+
+            int open = embed.Code.Count(c => c == '(');
+            int close = embed.Code.Count(c => c == ')');
+            Check(open == close, "生成的 LSP 括号不平衡：" + open + "/" + close);
+            Note("内嵌 LSP 自包含，base64 解码后与 .fdb 完全一致，括号平衡");
+        }
+
+        private static void TestProjectDebugPlan()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FreePressDebugPlan_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string fdcl = Path.Combine(dir, "Panel.fdcl");
+                File.WriteAllText(fdcl, FreePressIde.Fdcl.FdclSerializer.Serialize(BuildFdclFixture()));
+
+                string csproj = Path.Combine(dir, "CadPlugin.csproj");
+                File.WriteAllText(csproj,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n"
+                    + "    <TargetFramework>net48</TargetFramework>\n    <AcadVersion>2015</AcadVersion>\n"
+                    + "    <AcadSdkRoot>D:\\ObjectARX\\ObjectARX 2015</AcadSdkRoot>\n  </PropertyGroup>\n"
+                    + "  <ItemGroup>\n    <Reference Include=\"AcMgd\" />\n  </ItemGroup>\n</Project>");
+
+                ProjectProperties props = new ProjectProperties
+                {
+                    DebugHostPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "notepad.exe"),
+                    DebugCommand = "(c:cadtest)",
+                    DebugFdclPath = "Panel.fdcl",
+                    DebugFdclKey = "panel",
+                    DebugEnvironment = "FREEPRESS_FDCL_KEY=pw"
+                };
+                props.Save(csproj);
+                ProjectProperties loaded = ProjectProperties.Load(csproj);
+                Check(loaded.DebugFdclPath == "Panel.fdcl", "工程属性没有保存 DebugFdclPath");
+                Check(loaded.DebugEnvironment.Contains("FREEPRESS_FDCL_KEY"), "工程属性没有保存调试环境变量");
+
+                DebugProjectPlan plan = ProjectDebugPlanner.Plan(csproj, loaded);
+                Check(plan.Kind == "CAD .NET", "CAD 插件类型识别错误：" + plan.Kind);
+                Check(plan.HostExe.EndsWith("notepad.exe", StringComparison.OrdinalIgnoreCase), "没有采用工程属性里的宿主");
+                Check(plan.LoadCommands.Any(c => c.Contains("fdcl:project-load")), "调试方案没有 FDCL 加载命令");
+                Check(plan.LoadCommands.Any(c => c.Contains("(c:cadtest)")), "调试方案没有启动命令");
+
+                string prj = Path.Combine(dir, "LispDemo.prj");
+                File.WriteAllText(prj, "# test\nfile=a.lsp\n");
+                File.WriteAllText(Path.Combine(dir, "a.lsp"), "(defun c:demo () (princ))");
+                DebugProjectPlan lispPlan = ProjectDebugPlanner.Plan(prj, new ProjectProperties());
+                Check(lispPlan.Kind == "AutoLISP", "LISP 工程类型识别错误：" + lispPlan.Kind);
+                Check(lispPlan.LoadCommands.Any(c => c.Contains("a.lsp")), "LISP 调试方案没有 load 命令");
+
+                string nx = Path.Combine(dir, "NxPlugin.csproj");
+                File.WriteAllText(nx,
+                    "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n"
+                    + "    <TargetFramework>net48</TargetFramework>\n  </PropertyGroup>\n"
+                    + "  <ItemGroup>\n    <Reference Include=\"NXOpen\" />\n  </ItemGroup>\n</Project>");
+                DebugProjectPlan nxPlan = ProjectDebugPlanner.Plan(nx, new ProjectProperties());
+                Check(nxPlan.Kind == "NX .NET", "NX 工程类型识别错误：" + nxPlan.Kind);
+                Note("CAD .NET / AutoLISP / NX 三类工程都给出宿主、加载命令与 FDCL 联动；属性可持久化");
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static int CountNodes(ProjectNode node)        {            int n = 1;

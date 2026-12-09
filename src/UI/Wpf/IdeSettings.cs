@@ -44,6 +44,12 @@ namespace FreePressIde.UI.Wpf
         /// <summary>最近打开的工程，最新的在前。</summary>
         public List<string> RecentProjects = new List<string>();
 
+        /// <summary>上次退出时还开着的工程（工作区），启动时恢复。</summary>
+        public List<string> OpenProjects = new List<string>();
+
+        /// <summary>上次退出时处于活动状态的工程。</summary>
+        public string ActiveProject = string.Empty;
+
         public const int MaxRecent = 15;
 
         public static string ConfigDirectory
@@ -97,6 +103,8 @@ namespace FreePressIde.UI.Wpf
                     settings.FontSize = ReadDouble(root, "fontSize", settings.FontSize);
                     settings.RecentFiles = ReadStringList(root, "recentFiles");
                     settings.RecentProjects = ReadStringList(root, "recentProjects");
+                    settings.OpenProjects = ReadStringList(root, "openProjects");
+                    settings.ActiveProject = ReadString(root, "activeProject", settings.ActiveProject);
                 }
             }
             catch
@@ -121,7 +129,9 @@ namespace FreePressIde.UI.Wpf
                     { "wordWrap", WordWrap },
                     { "fontSize", FontSize },
                     { "recentFiles", RecentFiles ?? new List<string>() },
-                    { "recentProjects", RecentProjects ?? new List<string>() }
+                    { "recentProjects", RecentProjects ?? new List<string>() },
+                    { "openProjects", OpenProjects ?? new List<string>() },
+                    { "activeProject", ActiveProject ?? string.Empty }
                 };
                 string json = JsonSerializer.Serialize(payload,
                     new JsonSerializerOptions

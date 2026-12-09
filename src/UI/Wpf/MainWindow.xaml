@@ -177,6 +177,8 @@
                 <MenuItem Header="NX Open API 查询..." x:Name="miNxApi"/>
                 <MenuItem Header="几何计算（距离 / 角度 / 中点）..." x:Name="miGeometry"/>
                 <MenuItem Header="ODCL 扩展控件检测" x:Name="miOpenDclCheck"/>
+                <MenuItem Header="FDCL 打包（二进制 / 加密 / 内嵌 LSP）..." x:Name="miFdclPack"/>
+                <MenuItem Header="工程调试方案（CAD / UG 联动 + FDCL）..." x:Name="miProjectDebugPlan"/>
                 <MenuItem Header="实用组件接入自检" x:Name="miWiringAudit"/>
                 <MenuItem Header="组件工具台（公差 / BOM / 表达式 / 坐标 / XAML 校验）..." x:Name="miComponentHub"/>
                 <MenuItem Header="表达式交互窗口..." x:Name="miInteractive" InputGestureText="Ctrl+Alt+I"/>

@@ -66,6 +66,32 @@ namespace FreePressIde.Project
         /// <summary>NETLOAD 时的 AutoCAD 可执行路径。</summary>
         public string AutoCadExePath = string.Empty;
 
+        // ── 工程调试（CAD / UG 联动） ───────────────────────────────
+
+        /// <summary>调试宿主类型：Auto / AutoCAD / NX。</summary>
+        public string DebugHostKind = "Auto";
+
+        /// <summary>调试宿主 exe 路径（留空自动探测，已停用的 CAD 不会被选）。</summary>
+        public string DebugHostPath = string.Empty;
+
+        /// <summary>宿主起来后要执行的命令（NETLOAD/插件命令/LISP 启动命令）。</summary>
+        public string DebugCommand = string.Empty;
+
+        /// <summary>随工程一起加载的 FDCL 文件（.fdcl / .fdb，留空不加载）。</summary>
+        public string DebugFdclPath = string.Empty;
+
+        /// <summary>FDCL 项目键（留空用文件名）。</summary>
+        public string DebugFdclKey = string.Empty;
+
+        /// <summary>调试宿主工作目录（留空用宿主目录 / 工程目录）。</summary>
+        public string DebugWorkingDir = string.Empty;
+
+        /// <summary>调试环境变量（NAME=VALUE;NAME=VALUE）。</summary>
+        public string DebugEnvironment = string.Empty;
+
+        /// <summary>传给宿主的启动参数（如 acad.exe /b script.scr）。</summary>
+        public string DebugArguments = string.Empty;
+
         // ── UG(NX) 二次开发 ─────────────────────────────────────────
 
         /// <summary>NX 开发配置。</summary>
@@ -141,6 +167,14 @@ namespace FreePressIde.Project
                     props.ArxSdkPath = ReadString(root, "arxSdkPath", string.Empty);
                     props.AutoNetLoad = ReadBool(root, "autoNetLoad", false);
                     props.AutoCadExePath = ReadString(root, "autoCadExePath", string.Empty);
+                    props.DebugHostKind = ReadString(root, "debugHostKind", "Auto");
+                    props.DebugHostPath = ReadString(root, "debugHostPath", string.Empty);
+                    props.DebugCommand = ReadString(root, "debugCommand", string.Empty);
+                    props.DebugFdclPath = ReadString(root, "debugFdclPath", string.Empty);
+                    props.DebugFdclKey = ReadString(root, "debugFdclKey", string.Empty);
+                    props.DebugWorkingDir = ReadString(root, "debugWorkingDir", string.Empty);
+                    props.DebugEnvironment = ReadString(root, "debugEnvironment", string.Empty);
+                    props.DebugArguments = ReadString(root, "debugArguments", string.Empty);
                     props.IsNxProject = ReadBool(root, "isNxProject", false);
                     props.UseCppArx = ReadBool(root, "useCppArx", false);
                     props.VcToolsetVersion = ReadString(root, "vcToolsetVersion", "v143");
@@ -215,6 +249,14 @@ namespace FreePressIde.Project
                     { "arxSdkPath", ArxSdkPath ?? string.Empty },
                     { "autoNetLoad", AutoNetLoad },
                     { "autoCadExePath", AutoCadExePath ?? string.Empty },
+                    { "debugHostKind", DebugHostKind ?? "Auto" },
+                    { "debugHostPath", DebugHostPath ?? string.Empty },
+                    { "debugCommand", DebugCommand ?? string.Empty },
+                    { "debugFdclPath", DebugFdclPath ?? string.Empty },
+                    { "debugFdclKey", DebugFdclKey ?? string.Empty },
+                    { "debugWorkingDir", DebugWorkingDir ?? string.Empty },
+                    { "debugEnvironment", DebugEnvironment ?? string.Empty },
+                    { "debugArguments", DebugArguments ?? string.Empty },
                     { "isNxProject", IsNxProject },
                     { "useCppArx", UseCppArx },
                     { "vcToolsetVersion", VcToolsetVersion ?? "v143" },
