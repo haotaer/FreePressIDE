@@ -79,7 +79,7 @@ F5 插件调试也接入了工程属性：`CSharpPluginDebugger.Start(..., hostE
 
 ## 六、自测与结果
 
-IDE `--selftest` 新增 4 条，合计 42 条全通过：
+IDE `--selftest` 基础 42 条，本轮再新增许可证/增量编译 2 条，合计 44 条全通过：
 
 1. FDB1 明文/压缩/加密往返；错误密码与篡改被拒；环境变量密码可读；文本 `.fdcl` 回归。
 2. `FdclJsonReader` 还原对话框/子控件/字符串/数字属性；坏 JSON 安全降级。
@@ -88,7 +88,7 @@ IDE `--selftest` 新增 4 条，合计 42 条全通过：
 
 `tools/project-mgmt-check` 新增 `cad.fdcl` 打包回归：压缩/加密往返 1 个对话框、内嵌 LSP base64 一致；10 模板仍 `PROJECT-MGMT: ALL PASSED`。
 
-运行时构建：`FreeFdclRuntime` net48 + net8 双目标通过；`FreeFdclHost` 通过；部署到 `D:\FreePressIDE` 后 42 条自测仍全通过。
+运行时构建：`FreeFdclRuntime` net48 + net8 双目标通过；`FreeFdclHost` 通过；部署到 `D:\FreePressIDE` 后 44 条自测仍全通过。
 
 ### 已知限制
 
@@ -112,7 +112,7 @@ IDE `--selftest` 新增 4 条，合计 42 条全通过：
 
 ### 7.2 FDCL 增量编译
 
-- `FdclIncrementalCompiler` 以“对话框”为单位缓存：`<output>.fdb.cache` 保存每个 dialog 的 SHA-256 与 JSON。
+- `FdclIncrementalCompiler` 以“对话框”为单位缓存：`panel.fdb.cache` 保存每个 dialog 的 SHA-256 与 JSON。
 - 源文件、密码、压缩开关、许可证都没变、产物存在 → 直接跳过，不写盘。
 - 只改一个窗体时，未变化对话框复用缓存 JSON，不重新序列化；返回 `ChangedDialogs`，打包日志显示“已重编 N 个变化项：…”。
 - 最终 `.fdb` 仍是完整 FDB1/2 容器，运行时不需要改；缓存只影响编译过程。
