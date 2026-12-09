@@ -1495,6 +1495,9 @@ namespace FreePressIde
                 string text, error;
                 Check(FreePressIde.Fdcl.FdclBinary.TryReadFile(output, "incremental", out text, out error), "增量产物读不回：" + error);
                 Check(text.Contains("SecondDlg") && text.Contains("333"), "增量产物缺少对话框或修改");
+                FreePressIde.Fdcl.FdclDocument reparsed = FreePressIde.Fdcl.FdclSerializer.Deserialize(text);
+                Check(reparsed.Dialogs.Count == 2, "增量产物不是合法文档（对话框数 " + reparsed.Dialogs.Count + "）");
+                Check(reparsed.Dialogs[0].Children.Count == 2, "增量产物把第一个对话框的子控件丢了");
                 Note("首次全编、二次跳过、改一个窗体只报告该窗体；产物仍可读");
             }
             finally

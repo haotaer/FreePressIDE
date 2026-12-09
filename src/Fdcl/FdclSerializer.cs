@@ -37,6 +37,13 @@ namespace FreePressIde.Fdcl
             return JsonSerializer.Serialize(dto, Options);
         }
 
+        /// <summary>序列化单个对话框（增量编译复用未变化窗体时使用）。</summary>
+        public static string SerializeDialog(FdclControl dialog)
+        {
+            if (dialog == null) return "{}";
+            return JsonSerializer.Serialize(ToDto(dialog), Options);
+        }
+
         /// <summary>从 JSON 字符串反序列化为 FdclDocument。</summary>
         public static FdclDocument Deserialize(string json)
         {

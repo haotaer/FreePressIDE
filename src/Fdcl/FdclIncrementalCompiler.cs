@@ -65,9 +65,7 @@ namespace FreePressIde.Fdcl
             foreach (FdclControl dialog in doc.Dialogs)
             {
                 string name = string.IsNullOrEmpty(dialog.Name) ? "dialog" : dialog.Name;
-                var single = new FdclDocument();
-                single.Dialogs.Add(dialog);
-                string json = FdclSerializer.Serialize(single);
+                string json = FdclSerializer.SerializeDialog(dialog);
                 string hash = Hash(json);
                 string cachedJson = cached != null ? cached.Find(name) : null;
                 string cachedHash = cached != null ? cached.FindHash(name) : null;
