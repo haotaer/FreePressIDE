@@ -124,6 +124,8 @@ FreePressIde.exe --open <文件> --caret 12,8                      # 把光标�
 
 `.lsp` 里用 `(write-line "...")` 拼出来的 DCL（本工程 `Free_Circles.lsp` / `Free_Filter.lsp` / `Free_Environment_Init.lsp` / `Free_LayerBatchConvert.lsp` 都是这种写法）同样支持：`DclExtractor` 会把静态段拼回整段 DCL、把 `(strcat ...)` 动态段标注为"动态"并给出行号，再交给同一个预览/设计器。
 
+可直接加载的 DCL / FDCL 全功能示例（全瓦片、参数表单、`fdcl:ui-*`、`.fdcl` 文件工程）见 [`examples/README.md`](examples/README.md)。
+
 ### DCL 设计器能做什么
 
 | 能力 | 入口 | 说明 |

@@ -101,6 +101,11 @@
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       <Link>cad\%(RecursiveDir)%(Filename)%(Extension)</Link>
     </Content>
+    <Content Include="examples\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Link>examples\%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </Content>
   </ItemGroup>
 
   <!-- net4.8 子工程（FreeDebugger / FreeFdclRuntime）独立构建，不参与主工程编译 -->

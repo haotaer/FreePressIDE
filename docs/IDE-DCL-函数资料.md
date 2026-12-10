@@ -3,6 +3,9 @@
 编辑器里所有 `dcl-*` 函数的补全、调用提示和参数个数检查，来自一份随 DLL 内嵌的资料表
 `src\Core\Data\OpenDclFunctions.tsv`。
 
+标准 DCL 的可运行示例（全瓦片、参数表单）在 [`examples/README.md`](../examples/README.md)，
+对应文件为 `examples/dcl-all-tiles.*`、`examples/dcl-params.*`。
+
 ## 这份资料里有什么、没有什么
 
 **有什么**：函数名、完整签名、返回类型、参数名、最少/最多参数个数。

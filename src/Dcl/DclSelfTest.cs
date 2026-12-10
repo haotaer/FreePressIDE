@@ -47,7 +47,65 @@ namespace FreePressIde.Dcl
                     }
                     sb.AppendLine(document.Describe());
 
-                    // 2) 序列化往返：parse → write → parse，结构与属性数必须一致
+                    // 1b) examples 目录下的 DCL / FDCL 示例必须全部可解析：示例是用户第一入口，
+                //     不能出现“文档能看、文件本身解析不了”。
+                string examplesDir = Path.Combine(AppContext.BaseDirectory, "examples");
+                if (Directory.Exists(examplesDir))
+                {
+                    string[] exampleDcl = Directory.GetFiles(examplesDir, "*.dcl", SearchOption.TopDirectoryOnly);
+                    int dclOk = 0;
+                    StringBuilder dclBad = new StringBuilder();
+                    for (int i = 0; i < exampleDcl.Length; i++)
+                    {
+                        try
+                        {
+                            DclDocument doc;
+                            string err;
+                            if (DclParser.TryParse(File.ReadAllText(exampleDcl[i]), out doc, out err) && doc.Dialogs.Count > 0)
+                            {
+                                dclOk++;
+                            }
+                            else
+                            {
+                                dclBad.AppendLine("       · " + Path.GetFileName(exampleDcl[i]) + ": " + err);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            dclBad.AppendLine("       · " + Path.GetFileName(exampleDcl[i]) + ": " + ex.Message);
+                        }
+                    }
+                    check(exampleDcl.Length > 0 && dclOk == exampleDcl.Length, "examples/*.dcl 全部可解析",
+                        "共 " + exampleDcl.Length + " 个，通过 " + dclOk + " 个" + Environment.NewLine + dclBad);
+
+                    string[] exampleFdcl = Directory.GetFiles(examplesDir, "*.fdcl", SearchOption.TopDirectoryOnly);
+                    int fdclOk = 0;
+                    StringBuilder fdclBad = new StringBuilder();
+                    for (int i = 0; i < exampleFdcl.Length; i++)
+                    {
+                        try
+                        {
+                            FreePressIde.Fdcl.FdclDocument doc =
+                                FreePressIde.Fdcl.FdclJsonReader.Parse(File.ReadAllText(exampleFdcl[i]));
+                            if (doc != null && doc.Dialogs.Count > 0)
+                            {
+                                fdclOk++;
+                            }
+                            else
+                            {
+                                fdclBad.AppendLine("       · " + Path.GetFileName(exampleFdcl[i]) + ": 0 个 dialog");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            fdclBad.AppendLine("       · " + Path.GetFileName(exampleFdcl[i]) + ": " + ex.Message);
+                        }
+                    }
+                    check(exampleFdcl.Length == 0 || fdclOk == exampleFdcl.Length, "examples/*.fdcl 全部可解析",
+                        "共 " + exampleFdcl.Length + " 个，通过 " + fdclOk + " 个" + Environment.NewLine + fdclBad);
+                }
+
+                // 2) 序列化往返：parse → write → parse，结构与属性数必须一致
                     string text = document.ToSource();
                     DclDocument again;
                     string error2;

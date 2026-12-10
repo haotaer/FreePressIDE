@@ -11,6 +11,7 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 
 - 兼容层能力面（函数/控件/事件/格式的完整清单）：见 `ODCL-COMPAT-FUNCTIONS.md`
 - 纯 LISP 动态界面 API（`fdcl:ui-*` 全部函数）：见 `FDCL-UI-API.md`
+- 可直接加载的 DCL / FDCL 示例与命令：见 [`examples/README.md`](../examples/README.md)
 
 ---
 

@@ -1,0 +1,117 @@
+{
+  "sourcePath": "",
+  "dialogs": [
+    {
+      "type": "Dialog",
+      "key": "FileDemo",
+      "name": "FileDemo",
+      "properties": [
+        { "name": "Header", "value": "FDCL 文件工程示例", "category": "常用" },
+        { "name": "Width", "value": "560", "category": "布局" },
+        { "name": "Height", "value": "360", "category": "布局" },
+        { "name": "Theme", "value": "light", "category": "外观" },
+        { "name": "Resizable", "value": "true", "category": "外观" },
+        { "name": "Shortcuts", "value": "enter=btnOk;escape=btnCancel", "category": "交互" }
+      ],
+      "children": [
+        {
+          "type": "Label",
+          "key": "lblTip",
+          "name": "",
+          "properties": [
+            { "name": "Text", "value": "这个对话框来自 fdcl-file-demo.fdcl，不是 LISP 动态建界面。", "category": "常用" },
+            { "name": "Left", "value": "18", "category": "布局" },
+            { "name": "Top", "value": "16", "category": "布局" },
+            { "name": "Width", "value": "520", "category": "布局" },
+            { "name": "Height", "value": "24", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "TextBox",
+          "key": "txtName",
+          "name": "",
+          "properties": [
+            { "name": "Text", "value": "FreePress", "category": "常用" },
+            { "name": "Placeholder", "value": "输入零件名称", "category": "常用" },
+            { "name": "Left", "value": "18", "category": "布局" },
+            { "name": "Top", "value": "52", "category": "布局" },
+            { "name": "Width", "value": "240", "category": "布局" },
+            { "name": "Height", "value": "30", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "ComboBox",
+          "key": "cboMat",
+          "name": "",
+          "properties": [
+            { "name": "Items", "value": "SPCC|S355MC|HC800LA", "category": "数据" },
+            { "name": "SelectedIndex", "value": "0", "category": "数据" },
+            { "name": "Left", "value": "18", "category": "布局" },
+            { "name": "Top", "value": "94", "category": "布局" },
+            { "name": "Width", "value": "240", "category": "布局" },
+            { "name": "Height", "value": "30", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "CheckBox",
+          "key": "chkComp",
+          "name": "",
+          "properties": [
+            { "name": "Content", "value": "启用回弹补偿", "category": "常用" },
+            { "name": "IsChecked", "value": "true", "category": "常用" },
+            { "name": "Left", "value": "18", "category": "布局" },
+            { "name": "Top", "value": "136", "category": "布局" },
+            { "name": "Width", "value": "240", "category": "布局" },
+            { "name": "Height", "value": "26", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "Label",
+          "key": "lblStatus",
+          "name": "",
+          "properties": [
+            { "name": "Text", "value": "就绪。点“确定”读取控件值。", "category": "常用" },
+            { "name": "Left", "value": "18", "category": "布局" },
+            { "name": "Top", "value": "190", "category": "布局" },
+            { "name": "Width", "value": "520", "category": "布局" },
+            { "name": "Height", "value": "40", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "Button",
+          "key": "btnOk",
+          "name": "",
+          "properties": [
+            { "name": "Content", "value": "确定", "category": "常用" },
+            { "name": "IsDefault", "value": "true", "category": "行为" },
+            { "name": "Accent", "value": "#2563EB", "category": "外观" },
+            { "name": "Left", "value": "330", "category": "布局" },
+            { "name": "Top", "value": "280", "category": "布局" },
+            { "name": "Width", "value": "96", "category": "布局" },
+            { "name": "Height", "value": "34", "category": "布局" }
+          ],
+          "children": []
+        },
+        {
+          "type": "Button",
+          "key": "btnCancel",
+          "name": "",
+          "properties": [
+            { "name": "Content", "value": "取消", "category": "常用" },
+            { "name": "Variant", "value": "secondary", "category": "外观" },
+            { "name": "Left", "value": "438", "category": "布局" },
+            { "name": "Top", "value": "280", "category": "布局" },
+            { "name": "Width", "value": "96", "category": "布局" },
+            { "name": "Height", "value": "34", "category": "布局" }
+          ],
+          "children": []
+        }
+      ]
+    }
+  ]
+}
