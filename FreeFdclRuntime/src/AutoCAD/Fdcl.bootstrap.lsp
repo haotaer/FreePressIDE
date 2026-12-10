@@ -80,45 +80,140 @@
 ;;; 事件派发（.NET 侧用 SendStringToExecute 调进来）
 ;;;   c:Proj/Form#OnInitialize
 ;;;   c:Proj/Form/Tile#OnClicked / #OnSelChanged / #OnEditChanged / #OnDblClicked / #OnScroll
+;;;
+;;; 回调异常的处理原则（三条，改之前先读一遍）：
+;;;   1) 处理函数出错**不能打断 CAD**：一律 vl-catch-all-apply，且本文件里的
+;;;      每一层都不允许把错误抛出函数体；
+;;;   2) 出错要留痕：交给 .NET 的 (fdcl:report-error) 记账 —— 主日志、计数、
+;;;      命令行一行可读提示都由它负责，本文件只负责把"谁、什么错"传过去；
+;;;   3) 同一个处理函数连续失败太多次要停用（.NET 侧计数，超过阈值
+;;;      fdcl:callback-enabled 返回 nil），否则一个坏按钮能被回环刷到卡死。
+;;;
+;;; 用户还可以绑 *fdcl-error-handler* 自己接管：
+;;;   (defun my-handler (name msg) ... )   (setq *fdcl-error-handler* 'my-handler)
+;;; 返回值含义：T = 已处理（按默认策略继续），nil = 也按默认策略继续。
+;;; 想中止整个表单，请在处理函数里自己 (fdcl:form-close ...)，不要在这里抛错。
 ;;; ---------------------------------------------------------------------------
-(defun fdcl:_ev (name / sym r)
+;;; 符号是否"可调用"。
+;;; ★ 这里不能用 vl-catch-all-apply 去试：AutoLISP 的 vl-catch-all-apply
+;;;   **拦不住 "无函数定义"**（实测直接把错误抛到顶层，整条表达式作废），
+;;;   而 eval 一个没绑定的符号只会安静地返回 nil。所以先用 eval 探测。
+(defun fdcl:_fnp (sym / v)
+  (setq v (vl-catch-all-apply 'eval (list sym)))
+  (if (vl-catch-all-error-p v) nil (if v T nil))
+)
+
+(defun fdcl:_fail (name msg form / r h)
+  ;; 记账：.NET 侧负责写主日志、计数、命令行提示；返回值这里不用
+  (if (fdcl:_fnp 'fdcl:report-error)
+    (vl-catch-all-apply 'fdcl:report-error (list name msg form))
+    ;; .NET 侧没加载（比如只 load 了本垫片）时，至少留一行可读提示
+    (princ (strcat "\n[Fdcl] handler failed " (if name name "?") ": " msg))
+  )
+  ;; 用户自定义钩子：它自己出错也照样吞掉
+  (if (and (boundp '*fdcl-error-handler*) (setq h (eval '*fdcl-error-handler*)))
+    (vl-catch-all-apply h (list name msg))
+  )
+  (princ)
+)
+
+;;; 回调是否还能调用。.NET 侧没加载 / 调用失败时按"能用"处理：
+;;; 宁可多报一次错，也不要把正常回调误停用。
+(defun fdcl:_enabled (name / r)
+  (if (not (fdcl:_fnp 'fdcl:callback-enabled))
+    T
+    (progn
+      (setq r (vl-catch-all-apply 'fdcl:callback-enabled (list name)))
+      (if (vl-catch-all-error-p r) T (if (fdcl:_v r) T nil))
+    )
+  )
+)
+
+;;; 安全调用：把处理函数整个包在错误捕获里，成功/失败都回写账本。
+;;; 返回 T 表示调用成功，nil 表示失败（失败时已由 fdcl:_fail 记过账）。
+(defun fdcl:_call (sym form / r nm)
+  (setq nm (vl-symbol-name sym))
+  (cond
+    ((not (fdcl:_fnp sym))
+      (fdcl:_fail nm "no function definition" form)
+      nil)
+    (T
+      (setq r (vl-catch-all-apply sym nil))
+      (if (vl-catch-all-error-p r)
+        (progn (fdcl:_fail nm (vl-catch-all-error-message r) form) nil)
+        (progn
+          ;; 成功一次就把连续失败计数清零，避免"偶发失败累积到停用"
+          (if (fdcl:_fnp 'fdcl:note-callback-ok)
+            (vl-catch-all-apply 'fdcl:note-callback-ok (list nm))
+          )
+          T
+        )
+      )
+    )
+  )
+)
+
+;;; 把 "c:Proj/Form#OnXxx" 这类字符串解析成符号；解析失败返回 nil。
+(defun fdcl:_sym (name / s)
+  (setq s (vl-catch-all-apply 'read (list name)))
+  (if (vl-catch-all-error-p s) nil s)
+)
+
+(defun fdcl:_ev (name / sym)
   (if (= (type name) 'LIST) (setq name (car name)))
   (if (and name (= (type name) 'STR))
     (progn
-      (setq sym (read name))
-      (if (not (boundp sym))
-        (princ (strcat "\n[Fdcl] no handler defined: " name))
-        (progn
-          (setq r (vl-catch-all-apply sym nil))
-          (if (vl-catch-all-error-p r)
-            (princ (strcat "\n[Fdcl] handler failed " name ": " (vl-catch-all-error-message r)))
-          )
-        )
+      (setq sym (fdcl:_sym name))
+      (cond
+        ((null sym)
+          (fdcl:_fail name "unreadable event name" nil))
+        ;; 已被停用的回调直接跳过：界面不会因为一个坏处理函数而反复报错
+        ((not (fdcl:_enabled name))
+          (princ (strcat "\n[Fdcl] handler disabled after repeated failures: " name
+                         " -- run (fdcl:clear-errors) to re-enable")))
+        (T (fdcl:_call sym nil))
       )
     )
   )
   (princ)
 )
 
+;;; 表单是否还开着（.NET 侧没加载就当没开）。
+(defun fdcl:_alive (form / r)
+  (if (not (fdcl:_fnp 'fdcl:form-active))
+    nil
+    (progn
+      (setq r (vl-catch-all-apply 'fdcl:form-active (list form)))
+      (if (vl-catch-all-error-p r) nil (if (fdcl:_v r) T nil))
+    )
+  )
+)
+
 ;;; 标准按钮：跑完 handler 后按 ODCL 语义关闭表单。
-(defun fdcl:_evbtn (name form / sym r)
+;;; ★ 处理函数失败时**不**关闭表单：否则用户看到"点了确定、界面关掉、什么都没发生"，
+;;;   数据没保存还查不出原因。这正是原版 ODCL 行为里最坑的一处。
+(defun fdcl:_evbtn (name form / sym ok)
   (if (= (type name) 'LIST) (setq name (car name)))
   (if (and name (= (type name) 'STR))
     (progn
-      (setq sym (read name))
-      (if (boundp sym)
-        (progn
-          (setq r (vl-catch-all-apply sym nil))
-          (if (vl-catch-all-error-p r)
-            (princ (strcat "\n[Fdcl] handler failed " name ": " (vl-catch-all-error-message r)))
-          )
-        )
-        (princ (strcat "\n[Fdcl] no handler defined: " name))
+      (setq sym (fdcl:_sym name))
+      (cond
+        ((null sym)
+          (fdcl:_fail name "unreadable event name" form))
+        ((not (fdcl:_enabled name))
+          (princ (strcat "\n[Fdcl] handler disabled after repeated failures: " name
+                         " -- run (fdcl:clear-errors) to re-enable")))
+        (T (setq ok (fdcl:_call sym form)))
       )
     )
   )
-  (if (and form (fdcl:_v (fdcl:form-active form)))
-    (fdcl:form-close form "accept")
+  (if ok
+    (if (and form (fdcl:_alive form))
+      (if (fdcl:_fnp 'fdcl:form-close) (fdcl:form-close form "accept"))
+    )
+    (if (and name (= (type name) 'STR))
+      (princ "\n[Fdcl] handler did not complete; form stays open.")
+    )
   )
   (princ)
 )

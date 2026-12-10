@@ -2,9 +2,9 @@
 # FreeDebugger（CAD 侧调试器）编译脚本  —— AutoCAD / 中望 / 浩辰 三平台
 # ----------------------------------------------------------------------------
 # 产物直接写进 IDE 发布目录，不再二次拷贝（文件名都是 FreeDebugger.dll）：
-#   D:\FreePressIDE\FreeDebugger.dll            AutoCAD 2016~2024（net4.8）
-#   D:\FreePressIDE\zwcad\FreeDebugger.dll      中望 ZWCAD
-#   D:\FreePressIDE\gstarcad\FreeDebugger.dll   浩辰 GstarCAD
+#   D:\FreePressIDE\FreeDebugger.dll               AutoCAD 2016~2024（net4.8）
+#   D:\FreePressIDE\cad\zwcad\FreeDebugger.dll      中望 ZWCAD
+#   D:\FreePressIDE\cad\gstarcad\FreeDebugger.dll   浩辰 GstarCAD
 #
 # 用法：双击，或 powershell -ExecutionPolicy Bypass -File build-FreeDebugger.ps1
 #       自动化调用加 -NoPause（不等待回车）
@@ -45,10 +45,12 @@ function Complete-Build {
 }
 
 # 每个平台的工程与「产物应该在的位置」（csproj 的 OutputPath 已指向这里）
+# 中望 / 浩辰落在 <IDE>\cad\<flavor>\，和 IDE 侧 CadBootstrap.PluginDirectory 完全一致：
+# 「加载到 CAD」直接 NETLOAD 这个文件，手工 NETLOAD 也走同一份，不会出现两份旧拷贝。
 $platformsMap = [ordered]@{
     AutoCAD  = @{ Proj = 'FreeDebugger.csproj';                              Out = @($ideDir) }
-    ZWCAD    = @{ Proj = 'Platforms\ZWCAD\FreeDebugger.ZwCad.csproj';        Out = @((Join-Path $ideDir 'zwcad')) }
-    GstarCAD = @{ Proj = 'Platforms\GstarCAD\FreeDebugger.GstarCad.csproj';  Out = @((Join-Path $ideDir 'gstarcad')) }
+    ZWCAD    = @{ Proj = 'Platforms\ZWCAD\FreeDebugger.ZwCad.csproj';        Out = @((Join-Path $ideDir 'cad\zwcad')) }
+    GstarCAD = @{ Proj = 'Platforms\GstarCAD\FreeDebugger.GstarCad.csproj';  Out = @((Join-Path $ideDir 'cad\gstarcad')) }
 }
 
 # NETLOAD 时同目录必须能找到 native 依赖

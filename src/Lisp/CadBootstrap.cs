@@ -44,7 +44,7 @@ namespace FreePressIde.Lisp
     public static class CadBootstrap
     {
         /// <summary>
-        /// 插件位置：AutoCAD 版直接放 IDE 根目录（FreeLispDebugger.dll 与 FreePressIde.Fdcl.dll 同目录，
+        /// 插件位置：AutoCAD 版直接放 IDE 根目录（FreeDebugger.dll 与 FreePressIde.Fdcl.dll 同目录，
         /// FREEPRESSLOAD 才能一起加载）；中望 / 浩辰各自落在 cad\zwcad、cad\gstarcad。
         /// </summary>
         public static string PluginDirectory(CadProductKind kind)

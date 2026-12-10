@@ -28,7 +28,11 @@
     <ZwApiDir Condition="Exists('$(ZwCadRoot)\ZwManaged.dll')">$(ZwCadRoot)</ZwApiDir>
     <ZwApiDir Condition="'$(ZwApiDir)' == ''">$(PackagesRoot)\zwcad.netapi.20.20.0\lib\net46</ZwApiDir>
 
-    <OutputPath>D:\FreePressIDE\zwcad\</OutputPath>
+    <!--
+      产物落在 <IDE>\cad\zwcad\：IDE 的 CadBootstrap.PluginDirectory(ZWCAD) 与
+      CadConnection.FindBridgeDll 都按这个目录找插件，「加载到 CAD」才装得进去。
+    -->
+    <OutputPath>D:\FreePressIDE\cad\zwcad\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
@@ -59,6 +63,15 @@
 
   <ItemGroup>
     <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
+  </ItemGroup>
+
+  <!-- net4.8 运行时需要的 native 库：CAD 进程按 <dll目录>\x64\ 找。
+       中望的插件目录是独立子目录，必须自己带一份，不能指望 IDE 根目录那份。 -->
+  <ItemGroup Condition="Exists('..\..\cad\acad\x64\SQLite.Interop.dll')">
+    <None Include="..\..\cad\acad\x64\SQLite.Interop.dll">
+      <Link>x64\SQLite.Interop.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

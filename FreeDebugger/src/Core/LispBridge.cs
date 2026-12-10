@@ -160,6 +160,17 @@ namespace FreePress.Debugger.Core
         public static void WriteRuntimeError(
             string source, string message, string filePath, int line, string command, string stack)
         {
+            WriteRuntimeError(source, message, filePath, line, command, stack, string.Empty);
+        }
+
+        /// <summary>
+        /// 额外带一组 "key=value" 行（错误分类、现场变量、图纸名、平台等）。
+        /// 编辑器按 key 取值，不认识的键会被忽略，所以老版本 IDE 读新文件也不会出错。
+        /// </summary>
+        public static void WriteRuntimeError(
+            string source, string message, string filePath, int line, string command, string stack,
+            string extraFields)
+        {
             EnsureRoot();
             string id = DateTime.UtcNow.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture)
                 + "_" + Guid.NewGuid().ToString("N").Substring(0, 6);
@@ -173,6 +184,13 @@ namespace FreePress.Debugger.Core
             if (!string.IsNullOrEmpty(stack))
             {
                 text.AppendLine("stack=" + Escape(stack));
+            }
+            if (!string.IsNullOrEmpty(extraFields))
+            {
+                // 附加字段由调用方拼好，值里可能有换行，统一按行写入。
+                text.Append(extraFields.EndsWith("\n", StringComparison.Ordinal)
+                    ? extraFields
+                    : extraFields + "\n");
             }
             File.WriteAllText(RuntimeErrorPath(id), text.ToString(), new UTF8Encoding(false));
         }

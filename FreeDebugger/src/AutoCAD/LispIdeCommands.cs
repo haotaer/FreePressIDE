@@ -3,9 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using Autodesk.AutoCAD.ApplicationServices;
-using Autodesk.AutoCAD.EditorInput;
-using Autodesk.AutoCAD.Runtime;
 using FreePress.Debugger.Core;
 using FreePress.Debugger.UI;
 
@@ -38,6 +35,10 @@ namespace FreePress.Debugger.AutoCAD
         /// </summary>
         public static void InstallHost()
         {
+            // 第一件事：装兜底。之后任何回调里漏出来的异常都只会变成一条日志，
+            // 不会从托管代码逃到 CAD 的原生事件循环里把进程带走。
+            CrashGuard.Install();
+
             CadErrorMonitor.ErrorReported += OnCadErrorReported;
             CadErrorMonitor.Install();
 

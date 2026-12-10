@@ -2,10 +2,10 @@
 # FreeFdclRuntime（FDCL / ODCL 兼容层）编译脚本  —— AutoCAD / 中望 / 浩辰 三平台
 # ----------------------------------------------------------------------------
 # 产物直接写进 IDE 发布目录，不再二次拷贝：
-#   D:\FreePressIDE\FreePressIde.Fdcl.dll            AutoCAD 2016~2024（net4.8）
-#   D:\FreePressIDE\net8\FreePressIde.Fdcl.dll       AutoCAD 2025+（net8）
-#   D:\FreePressIDE\zwcad\FreePressIde.Fdcl.dll      中望 ZWCAD
-#   D:\FreePressIDE\gstarcad\FreePressIde.Fdcl.dll   浩辰 GstarCAD
+#   D:\FreePressIDE\FreePressIde.Fdcl.dll              AutoCAD 2016~2024（net4.8）
+#   D:\FreePressIDE\net8\FreePressIde.Fdcl.dll         AutoCAD 2025+（net8）
+#   D:\FreePressIDE\cad\zwcad\FreePressIde.Fdcl.dll    中望 ZWCAD
+#   D:\FreePressIDE\cad\gstarcad\FreePressIde.Fdcl.dll 浩辰 GstarCAD
 #
 # 用法：双击，或 powershell -ExecutionPolicy Bypass -File build-FreeFdclRuntime.ps1
 #       自动化调用加 -NoPause（不等待回车）
@@ -46,10 +46,11 @@ function Complete-Build {
 }
 
 # 每个平台的工程与「产物应该在的位置」（csproj 的 OutputPath 已指向这里）
+# 中望 / 浩辰与调试器同目录（<IDE>\cad\<flavor>\），FREEPRESSLOAD 与 IDE 都能一起找到两个 DLL。
 $platformsMap = [ordered]@{
     AutoCAD  = @{ Proj = 'FreeFdclRuntime.csproj'; Out = @($ideDir, (Join-Path $ideDir 'net8')); Frameworks = @('net48', 'net8.0-windows') }
-    ZWCAD    = @{ Proj = 'Platforms\ZWCAD\FreeFdclRuntime.ZwCad.csproj';         Out = @((Join-Path $ideDir 'zwcad')) }
-    GstarCAD = @{ Proj = 'Platforms\GstarCAD\FreeFdclRuntime.GstarCad.csproj';   Out = @((Join-Path $ideDir 'gstarcad')) }
+    ZWCAD    = @{ Proj = 'Platforms\ZWCAD\FreeFdclRuntime.ZwCad.csproj';         Out = @((Join-Path $ideDir 'cad\zwcad')) }
+    GstarCAD = @{ Proj = 'Platforms\GstarCAD\FreeFdclRuntime.GstarCad.csproj';   Out = @((Join-Path $ideDir 'cad\gstarcad')) }
 }
 
 Write-Host ('=' * 60)

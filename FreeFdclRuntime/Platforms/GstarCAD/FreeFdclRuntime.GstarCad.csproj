@@ -19,6 +19,8 @@
     <TargetFramework>net48</TargetFramework>
     <OutputType>Library</OutputType>
     <UseWPF>true</UseWPF>
+    <!-- FdclUiBuilder 的 FolderPicker 用 System.Windows.Forms.FolderBrowserDialog -->
+    <UseWindowsForms>true</UseWindowsForms>
     <LangVersion>latest</LangVersion>
     <AssemblyName>FreePressIde.Fdcl</AssemblyName>
     <RootNamespace>FreePressIde.Fdcl</RootNamespace>
@@ -28,17 +30,32 @@
     <DefineConstants>$(DefineConstants);CAD_GSTARCAD</DefineConstants>
 
     <PackagesRoot Condition="'$(PackagesRoot)' == ''">D:\FreePressProjects\packages</PackagesRoot>
-    <!-- 装了浩辰的话优先用安装目录自带的托管程序集，否则回退 NuGet 包 -->
+    <!--
+      三家来源，优先级从高到低：
+        1) 本机装了浩辰 → 直接用安装目录自带的托管程序集（版本与本机 CAD 完全一致）
+        2) packages 目录里已解包的 gstarcad.net → 离线机器也能编
+        3) 都没有（例如干净的 CI）→ 走 PackageReference 从 nuget.org 还原官方 SDK
+      ★ 不要给 GstarApiDir 兜一个"永远非空"的默认值：空值就是"没有本地 SDK"的信号，
+        下面两个 ItemGroup 靠它二选一。
+    -->
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('C:\Program Files\Gstarsoft\GstarCAD2024\GcMgd.dll')">C:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('C:\Program Files\Gstarsoft\GstarCAD 2024\GcMgd.dll')">C:\Program Files\Gstarsoft\GstarCAD 2024</GstarCadRoot>
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('D:\Program Files\Gstarsoft\GstarCAD2024\GcMgd.dll')">D:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
     <GstarCadRoot Condition="'$(GstarCadRoot)' == ''">C:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
-    <GstarApiDir Condition="Exists('$(GstarCadRoot)\GcMgd.dll')">$(GstarCadRoot)</GstarApiDir>
-    <GstarApiDir Condition="'$(GstarApiDir)' == ''">$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48</GstarApiDir>
 
-    <OutputPath>D:\FreePressIDE\gstarcad\</OutputPath>
+    <GstarApiDir Condition="'$(GstarApiDir)' == '' AND Exists('$(GstarCadRoot)\GcMgd.dll')">$(GstarCadRoot)</GstarApiDir>
+    <GstarApiDir Condition="'$(GstarApiDir)' == '' AND Exists('$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48\GcMgd.dll')">$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48</GstarApiDir>
+
+    <!-- 产物落在 <IDE>\cad\gstarcad\，与 IDE 侧 CadBootstrap.PluginDirectory(GstarCAD) 一致 -->
+    <OutputPath>D:\FreePressIDE\cad\gstarcad\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="..\..\src\**\*.cs" />
+    <!-- 二进制容器 / JSON 读取器 / 许可证与 IDE 共用同一份源码（仓库根 src\Fdcl），同 AutoCAD 版 -->
+    <Compile Include="..\..\..\src\Fdcl\FdclBinary.cs" Link="Fdcl\FdclBinary.cs" />
+    <Compile Include="..\..\..\src\Fdcl\FdclJsonReader.cs" Link="Fdcl\FdclJsonReader.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -47,7 +64,8 @@
     </EmbeddedResource>
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- 有本地 SDK：直接引用安装目录 / 已解包目录里的托管程序集，不复制进产物 -->
+  <ItemGroup Condition="'$(GstarApiDir)' != ''">
     <Reference Include="GcMgd">
       <HintPath>$(GstarApiDir)\GcMgd.dll</HintPath>
       <Private>false</Private>
@@ -60,6 +78,15 @@
       <HintPath>$(GstarApiDir)\GcDbMgd.dll</HintPath>
       <Private>false</Private>
     </Reference>
+  </ItemGroup>
+
+  <!-- 没有本地 SDK：从 nuget.org 还原浩辰官方 SDK（20.24.0 = GstarCAD 2024）。
+       ExcludeAssets="runtime"：只要编译引用，绝不把浩辰的 CAD 程序集复制进产物目录，
+       否则 NETLOAD 时会和 CAD 自带的同名程序集打架。 -->
+  <ItemGroup Condition="'$(GstarApiDir)' == ''">
+    <PackageReference Include="gstarcad.net" Version="20.24.0">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
   </ItemGroup>
 
 </Project>

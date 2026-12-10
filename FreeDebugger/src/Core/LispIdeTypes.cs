@@ -237,6 +237,18 @@ namespace FreePress.Debugger.Core
         /// <summary>true 表示这次暂停由”单步”触发，而不是断点。</summary>
         public bool IsStep { get; set; }
 
+        /// <summary>
+        /// true 表示这次暂停是「异常暂停」：LISP 已经报错，暂停是为了看现场，不是执行到了断点。
+        /// 异常暂停之后程序不会再继续执行——调用方的表达式已经失败并正在展开调用栈。
+        /// </summary>
+        public bool IsError { get; set; }
+
+        /// <summary>异常暂停时的错误消息（IsError 为 true 时有效）。</summary>
+        public string ErrorMessage { get; set; }
+
+        /// <summary>异常暂停时的函数调用栈文本（最内层在前），可能为空。</summary>
+        public string Stack { get; set; }
+
         /// <summary>触发本次暂停的步进方式（用户下一步想怎么走，回填到 StepKind）。</summary>
         public LispStepKind StepKind { get; set; }
 
@@ -263,6 +275,8 @@ namespace FreePress.Debugger.Core
             Line = line;
             Variables = variables ?? new List<LispVariable>();
             History = new List<LispTraceRecord>();
+            ErrorMessage = string.Empty;
+            Stack = string.Empty;
         }
     }
 

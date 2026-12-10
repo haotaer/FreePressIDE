@@ -1,9 +1,6 @@
 ﻿using System;
 using System.IO;
 using System.Text;
-using Autodesk.AutoCAD.ApplicationServices;
-using Autodesk.AutoCAD.EditorInput;
-using Autodesk.AutoCAD.Runtime;
 using FreePress.Debugger.Core;
 using FreePress.Debugger.UI;
 
@@ -15,6 +12,9 @@ namespace FreePress.Debugger.AutoCAD
     {
         public void Initialize()
         {
+            // 先装兜底再干别的：Initialize 里抛异常等于 NETLOAD 失败，用户只看到"没反应"。
+            CrashGuard.Install();
+
             try
             {
                 LispIdeCommands.InstallHost();
@@ -23,12 +23,14 @@ namespace FreePress.Debugger.AutoCAD
                 if (document != null)
                 {
                     document.Editor.WriteMessage(
-                        "\nFreeDebugger 已加载。独立 IDE 可经文件桥连接本 CAD；LSPCHECK 检查文件，LSPDBG 打开旧版加载窗口。");
+                        "\nFreeDebugger 已加载（" + CadPlatform.DisplayName
+                        + "）。独立 IDE 可经文件桥连接本 CAD；LSPCHECK 检查文件，LSPDBG 打开旧版加载窗口。");
                 }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
                 // Initialize 可能在没有文档时被调用，忽略输出失败。
+                LispCrashLog.Write(ex, "ExtensionApplication.Initialize");
             }
         }
 
@@ -97,6 +99,48 @@ namespace FreePress.Debugger.AutoCAD
                 throw;
             }
             return null;
+        }
+
+        [CommandMethod("LSPDBG_ERRINFO", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        public static void ShowLastError()
+        {
+            Document document = AcApp.DocumentManager.MdiActiveDocument;
+            if (document == null)
+            {
+                return;
+            }
+
+            CadErrorSnapshot snapshot = CadErrorSnapshot.Last;
+            if (snapshot == null)
+            {
+                document.Editor.WriteMessage(
+                    "\n[FreeDebugger] 本次会话还没有记录到运行期错误。"
+                    + "\n  崩溃日志目录：" + LispCrashLog.DirectoryPath + "\n");
+                return;
+            }
+
+            StringBuilder report = new StringBuilder();
+            report.AppendLine();
+            report.AppendLine("[FreeDebugger] 最近一次错误快照（本次会话第 "
+                + CadErrorSnapshot.TotalCount.ToString() + " 条）");
+            report.Append(snapshot.ToText());
+            report.AppendLine("崩溃日志目录：" + LispCrashLog.DirectoryPath);
+            document.Editor.WriteMessage(report.ToString());
+        }
+
+        [CommandMethod("LSPDBG_ERRBREAK", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        public static void ToggleErrorBreak()
+        {
+            Document document = AcApp.DocumentManager.MdiActiveDocument;
+            if (document == null)
+            {
+                return;
+            }
+
+            LispBreakpointRuntime.BreakOnError = !LispBreakpointRuntime.BreakOnError;
+            document.Editor.WriteMessage(
+                "\n[FreeDebugger] 出错暂停：" + (LispBreakpointRuntime.BreakOnError ? "开" : "关")
+                + "（仅在调试会话里生效；暂停时可用 LSPDBG_ERRINFO 查看现场）\n");
         }
 
         [CommandMethod("LSPDBG")]

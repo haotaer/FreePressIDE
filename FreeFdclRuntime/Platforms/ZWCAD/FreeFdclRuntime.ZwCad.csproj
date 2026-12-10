@@ -15,6 +15,8 @@
     <TargetFramework>net48</TargetFramework>
     <OutputType>Library</OutputType>
     <UseWPF>true</UseWPF>
+    <!-- FdclUiBuilder 的 FolderPicker 用 System.Windows.Forms.FolderBrowserDialog -->
+    <UseWindowsForms>true</UseWindowsForms>
     <LangVersion>latest</LangVersion>
     <AssemblyName>FreePressIde.Fdcl</AssemblyName>
     <RootNamespace>FreePressIde.Fdcl</RootNamespace>
@@ -29,12 +31,22 @@
     <ZwApiDir Condition="Exists('$(ZwCadRoot)\ZwManaged.dll')">$(ZwCadRoot)</ZwApiDir>
     <ZwApiDir Condition="'$(ZwApiDir)' == ''">$(PackagesRoot)\zwcad.netapi.20.20.0\lib\net46</ZwApiDir>
 
-    <OutputPath>D:\FreePressIDE\zwcad\</OutputPath>
+    <!--
+      产物落在 <IDE>\cad\zwcad\，与 IDE 侧 CadBootstrap.PluginDirectory(ZWCAD) 一致：
+      「加载到 CAD」和中望里的 NETLOAD 都按这个目录找 DLL，两个 DLL 必须同目录。
+    -->
+    <OutputPath>D:\FreePressIDE\cad\zwcad\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="..\..\src\**\*.cs" />
+    <!--
+      二进制容器 / JSON 读取器 / 许可证与 IDE 共用同一份源码（在仓库根 src\Fdcl 下），
+      与 AutoCAD 版 FreeFdclRuntime.csproj 的 Link 保持一致，避免两边格式走偏。
+    -->
+    <Compile Include="..\..\..\src\Fdcl\FdclBinary.cs" Link="Fdcl\FdclBinary.cs" />
+    <Compile Include="..\..\..\src\Fdcl\FdclJsonReader.cs" Link="Fdcl\FdclJsonReader.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -227,6 +227,102 @@ namespace FreePressIde.Fdcl.AutoCAD
             });
         }
 
+        // ================= 回调异常 =================
+        //
+        // 这些原语给 bootstrap 的 fdcl:_ev / fdcl:_evbtn 用，也可以被用户脚本直接调：
+        //   (fdcl:report-error "c:P/Form/Btn1#OnClicked" "no function definition: FOO")
+        //   (fdcl:callback-enabled "处理函数名")   → T / nil（连续失败过多会被停用）
+        //   (fdcl:last-error)                      → 最近一条错误文本 / nil
+        //   (fdcl:error-count ["处理函数名"])       → 次数
+        //   (fdcl:error-report)                    → 多行摘要（FDCLINFO 也用它）
+        //   (fdcl:clear-errors)                    → 清账本并恢复所有被停用的回调
+
+        [LispFunction("fdcl:report-error")]
+        public static ResultBuffer ReportError(ResultBuffer args)
+        {
+            return Guard("fdcl:report-error", delegate
+            {
+                string handler = Lisp.Text(args, 0);
+                string message = Lisp.Text(args, 1);
+                string form = Lisp.Text(args, 2);
+
+                if (string.IsNullOrEmpty(message))
+                {
+                    message = "(无错误消息)";
+                }
+
+                // 记一条账，返回值告诉 LISP 侧还能不能继续调用这个处理函数。
+                bool stillEnabled = FdclErrorLog.Record(handler, message, form);
+
+                // 用户自定义错误钩子：*fdcl-error-handler* 绑定一个函数，接收 (处理函数 消息)。
+                // 它的异常同样不能冒出去，所以整段包在 fdcl:_safe-call 里（bootstrap 里实现）。
+                if (!string.IsNullOrEmpty(handler))
+                {
+                    Lisp.Write("[Fdcl] 回调出错：" + handler + " —— " + message);
+                }
+
+                return stillEnabled ? Lisp.ToT() : Lisp.ToNil();
+            });
+        }
+
+        [LispFunction("fdcl:callback-enabled")]
+        public static ResultBuffer CallbackEnabled(ResultBuffer args)
+        {
+            return Guard("fdcl:callback-enabled", delegate
+            {
+                string handler = Lisp.Text(args, 0);
+                return FdclErrorLog.IsEnabled(handler) ? Lisp.ToT() : Lisp.ToNil();
+            });
+        }
+
+        [LispFunction("fdcl:note-callback-ok")]
+        public static ResultBuffer NoteCallbackOk(ResultBuffer args)
+        {
+            return Guard("fdcl:note-callback-ok", delegate
+            {
+                FdclErrorLog.NoteSuccess(Lisp.Text(args, 0));
+                return Lisp.ToT();
+            });
+        }
+
+        [LispFunction("fdcl:last-error")]
+        public static ResultBuffer LastError(ResultBuffer args)
+        {
+            return Guard("fdcl:last-error", delegate
+            {
+                FdclErrorLog.Entry entry = FdclErrorLog.Last;
+                return entry == null ? Lisp.ToNil() : Lisp.ToStr(entry.ToString());
+            });
+        }
+
+        [LispFunction("fdcl:error-count")]
+        public static ResultBuffer ErrorCount(ResultBuffer args)
+        {
+            return Guard("fdcl:error-count", delegate
+            {
+                return Lisp.ToInt(FdclErrorLog.CountOf(Lisp.Text(args, 0)));
+            });
+        }
+
+        [LispFunction("fdcl:error-report")]
+        public static ResultBuffer ErrorReport(ResultBuffer args)
+        {
+            return Guard("fdcl:error-report", delegate
+            {
+                return Lisp.ToStr(FdclErrorLog.Describe());
+            });
+        }
+
+        [LispFunction("fdcl:clear-errors")]
+        public static ResultBuffer ClearErrors(ResultBuffer args)
+        {
+            return Guard("fdcl:clear-errors", delegate
+            {
+                FdclErrorLog.Clear();
+                return Lisp.ToT();
+            });
+        }
+
         // ================= 表单 =================
 
         [LispFunction("fdcl:form-show")]

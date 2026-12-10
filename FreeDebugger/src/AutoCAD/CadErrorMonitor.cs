@@ -1,10 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
-using Autodesk.AutoCAD.ApplicationServices;
-using Autodesk.AutoCAD.EditorInput;
+using System.IO;
+using System.Text;
 using FreePress.Debugger.Core;
-using Application = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace FreePress.Debugger.AutoCAD
 {
@@ -73,6 +72,10 @@ namespace FreePress.Debugger.AutoCAD
         /// <summary>最近一次由 *error* 上报的取消/退出时间，用于抑制命令级重复上报。</summary>
         private static DateTime _lastLispAbortUtc = DateTime.MinValue;
 
+        /// <summary>上报链重入标记（按线程）：防止"上报出错又触发上报"无限套娃。</summary>
+        [ThreadStatic]
+        private static bool _reporting;
+
         /// <summary>捕获到错误时触发。</summary>
         public static event EventHandler<CadErrorEventArgs> ErrorReported;
 
@@ -121,12 +124,19 @@ namespace FreePress.Debugger.AutoCAD
 
         private static void OnDocumentCreated(object sender, DocumentCollectionEventArgs e)
         {
-            HookDocument(e != null ? e.Document : null);
+            // 这是 CAD 直接回调进来的：异常绝不能逃出去。
+            CrashGuard.Run("文档创建回调", delegate
+            {
+                HookDocument(e != null ? e.Document : null);
+            });
         }
 
         private static void OnDocumentActivated(object sender, DocumentCollectionEventArgs e)
         {
-            HookDocument(e != null ? e.Document : null);
+            CrashGuard.Run("文档切换回调", delegate
+            {
+                HookDocument(e != null ? e.Document : null);
+            });
         }
 
         private static void HookDocument(Document document)
@@ -150,27 +160,33 @@ namespace FreePress.Debugger.AutoCAD
 
         private static void OnCommandFailed(object sender, CommandEventArgs e)
         {
-            // *error* 已经在同一秒内上报过取消/退出，不再重复报“命令失败”。
-            if (IsRecentLispAbort())
+            CrashGuard.Run("命令失败回调", delegate
             {
-                return;
-            }
+                // *error* 已经在同一秒内上报过取消/退出，不再重复报“命令失败”。
+                if (IsRecentLispAbort())
+                {
+                    return;
+                }
 
-            string name = e != null && !string.IsNullOrEmpty(e.GlobalCommandName) ? e.GlobalCommandName : "未知命令";
-            string detail = ReadLispError();
-            Raise("命令", "命令失败：" + name + (string.IsNullOrEmpty(detail) ? string.Empty : "；" + detail));
+                string name = e != null && !string.IsNullOrEmpty(e.GlobalCommandName) ? e.GlobalCommandName : "未知命令";
+                string detail = ReadLispError();
+                Raise("命令", "命令失败：" + name + (string.IsNullOrEmpty(detail) ? string.Empty : "；" + detail));
+            });
         }
 
         private static void OnCommandCancelled(object sender, CommandEventArgs e)
         {
-            if (IsRecentLispAbort())
+            CrashGuard.Run("命令取消回调", delegate
             {
-                return;
-            }
+                if (IsRecentLispAbort())
+                {
+                    return;
+                }
 
-            string name = e != null && !string.IsNullOrEmpty(e.GlobalCommandName) ? e.GlobalCommandName : "未知命令";
-            string detail = ReadLispError();
-            Raise("命令", "命令被取消：" + name + (string.IsNullOrEmpty(detail) ? string.Empty : "；" + detail));
+                string name = e != null && !string.IsNullOrEmpty(e.GlobalCommandName) ? e.GlobalCommandName : "未知命令";
+                string detail = ReadLispError();
+                Raise("命令", "命令被取消：" + name + (string.IsNullOrEmpty(detail) ? string.Empty : "；" + detail));
+            });
         }
 
         private static bool IsRecentLispAbort()
@@ -180,33 +196,45 @@ namespace FreePress.Debugger.AutoCAD
 
         private static string ReadLispError()
         {
+            int code = ReadErrNo();
+            return code != 0 ? "ERRNO=" + code.ToString(CultureInfo.InvariantCulture) : string.Empty;
+        }
+
+        /// <summary>读系统变量 ERRNO（读不到或非数字返回 0）。</summary>
+        private static int ReadErrNo()
+        {
             try
             {
                 object errno = AcApp.GetSystemVariable("ERRNO");
                 int code;
                 if (errno != null
-                    && int.TryParse(Convert.ToString(errno, CultureInfo.InvariantCulture), out code)
-                    && code != 0)
+                    && int.TryParse(Convert.ToString(errno, CultureInfo.InvariantCulture), out code))
                 {
-                    return "ERRNO=" + code.ToString(CultureInfo.InvariantCulture);
+                    return code;
                 }
             }
             catch (Exception)
             {
-                // 忽略。
+                // 某些 CAD 版本/阶段取不到系统变量。
             }
-            return string.Empty;
+            return 0;
         }
 
         private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
         {
-            Exception exception = e != null ? e.ExceptionObject as Exception : null;
-            if (exception == null)
+            CrashGuard.Run("AppDomain 未处理异常", delegate
             {
-                return;
-            }
+                Exception exception = e != null ? e.ExceptionObject as Exception : null;
+                if (exception == null)
+                {
+                    return;
+                }
 
-            Raise(".NET", "未处理异常：" + exception.GetType().Name + ": " + exception.Message);
+                // 进程级未处理异常：先落盘再上报，CAD 可能马上就结束了。
+                LispCrashLog.Write(exception, "AppDomain.UnhandledException"
+                    + (e.IsTerminating ? "（进程即将终止）" : string.Empty));
+                Raise(".NET", "未处理异常：" + exception.GetType().Name + ": " + exception.Message);
+            });
         }
 
         /// <summary>供其他 .NET 插件/命令主动上报异常。</summary>
@@ -217,8 +245,23 @@ namespace FreePress.Debugger.AutoCAD
                 return;
             }
 
+            // 命令处理、事件回调里的异常先落一份完整堆栈：
+            // 命令行只有一句消息，事后要查是哪一行抛的只能靠这个文件。
+            string logPath = LispCrashLog.Write(exception, context);
+
+            // 已经在"上报错误"的过程里：只落日志，不再往下走，避免套娃。
+            if (_reporting)
+            {
+                return;
+            }
+
             string prefix = string.IsNullOrEmpty(context) ? string.Empty : context + "：";
-            Raise(".NET", prefix + exception.GetType().Name + ": " + exception.Message);
+            string message = prefix + exception.GetType().Name + ": " + exception.Message;
+            if (!string.IsNullOrEmpty(logPath))
+            {
+                message += "（详情见 " + logPath + "）";
+            }
+            Raise(".NET", message);
         }
 
         /// <summary>上报一条 AutoLISP 运行期错误（由 LISP 侧 *error* 监视器调用）。</summary>
@@ -261,6 +304,10 @@ namespace FreePress.Debugger.AutoCAD
             Raise(args);
         }
 
+        /// <summary>
+        /// 上报一条错误。整个上报过程都在兜底里跑：上报本身出错也只是多一条日志，
+        /// 不能反过来把 CAD 的 *error* 处理链弄崩。
+        /// </summary>
         private static void Raise(CadErrorEventArgs args)
         {
             if (!_enabled || args == null)
@@ -268,6 +315,25 @@ namespace FreePress.Debugger.AutoCAD
                 return;
             }
 
+            // 上报链自己再触发上报（CrashGuard → ReportException → Raise）时直接停手。
+            if (_reporting)
+            {
+                return;
+            }
+
+            _reporting = true;
+            try
+            {
+                CrashGuard.Run("错误上报", delegate { RaiseCore(args); });
+            }
+            finally
+            {
+                _reporting = false;
+            }
+        }
+
+        private static void RaiseCore(CadErrorEventArgs args)
+        {
             // 调试运行时附带“最后执行的语句 + 当时的变量值”：
             // AutoLISP 报错本身没有行号也没有调用栈，这是唯一能还原出错现场的信息。
             if (string.Equals(args.Source, "AutoLISP", StringComparison.OrdinalIgnoreCase)
@@ -325,12 +391,43 @@ namespace FreePress.Debugger.AutoCAD
             _lastSignature = signature;
             _lastRaiseUtc = DateTime.UtcNow;
 
+            // 现场快照：把能拿到的信息一次固化，命令行、文件桥、异常暂停都用同一份。
+            CadErrorSnapshot snapshot = BuildSnapshot(args);
+
+            // 异常断点：调试会话里出错就先停一下，把现场交给暂停处理器（IDE 面板）。
+            // 注意顺序——先暂停再写命令行，用户看到的第一反馈才是"停在哪一行"。
+            if (string.Equals(args.Source, "AutoLISP", StringComparison.OrdinalIgnoreCase)
+                && LispBreakpointRuntime.Enabled
+                && LispBreakpointRuntime.BreakOnError)
+            {
+                try
+                {
+                    LispBreakpointRuntime.RaiseErrorBreak(
+                        snapshot.Message, snapshot.FilePath, snapshot.Line,
+                        snapshot.Variables, snapshot.Stack);
+                }
+                catch (Exception ex)
+                {
+                    // 暂停失败不能影响错误本身的上报。
+                    LispCrashLog.Write(ex, "异常暂停");
+                }
+            }
+
             try
             {
                 Document document = AcApp.DocumentManager.MdiActiveDocument;
                 if (document != null)
                 {
                     document.Editor.WriteMessage("\n[FreeDebugger] " + args.ToText() + "\n");
+                    if (snapshot.HasLocation)
+                    {
+                        document.Editor.WriteMessage(
+                            "  出错现场：变量 " + snapshot.Variables.Count.ToString(CultureInfo.InvariantCulture)
+                            + " 个，调用栈 " + (string.IsNullOrEmpty(snapshot.Stack)
+                                ? "无"
+                                : snapshot.Stack.Replace("\r\n", " | ").Replace("\n", " | "))
+                            + "。输入 LSPDBG_ERRINFO 可再查看完整快照。\n");
+                    }
                 }
             }
             catch (Exception)
@@ -342,7 +439,8 @@ namespace FreePress.Debugger.AutoCAD
             try
             {
                 LispBridge.WriteRuntimeError(
-                    args.Source, args.Message, args.FilePath, args.Line, args.Command, args.Stack);
+                    args.Source, args.Message, args.FilePath, args.Line, args.Command, args.Stack,
+                    BuildExtraFields(snapshot));
             }
             catch (Exception)
             {
@@ -361,6 +459,105 @@ namespace FreePress.Debugger.AutoCAD
                     // 上报给 IDE 失败时不影响 CAD。
                 }
             }
+        }
+
+        /// <summary>把 CadErrorEventArgs 补齐成完整快照（分类、变量、轨迹、图纸名、平台、ERRNO）。</summary>
+        private static CadErrorSnapshot BuildSnapshot(CadErrorEventArgs args)
+        {
+            CadErrorSnapshot snapshot = new CadErrorSnapshot();
+            snapshot.Source = args.Source ?? string.Empty;
+            snapshot.Message = args.Message ?? string.Empty;
+            snapshot.FilePath = args.FilePath ?? string.Empty;
+            snapshot.Line = args.Line;
+            snapshot.Command = args.Command ?? string.Empty;
+            snapshot.Stack = args.Stack ?? string.Empty;
+            snapshot.ErrNo = ReadErrNo();
+
+            try
+            {
+                ErrorExplanation explanation = LispErrorExplainer.Explain(snapshot.Message);
+                if (explanation != null)
+                {
+                    snapshot.Category = explanation.Category ?? string.Empty;
+                    snapshot.FriendlyMessage = explanation.FriendlyMessage ?? string.Empty;
+                    snapshot.Suggestion = explanation.Suggestion ?? string.Empty;
+                }
+            }
+            catch (Exception)
+            {
+                // 解释失败时保留原始消息即可。
+            }
+
+            try
+            {
+                snapshot.Product = CadPlatform.DisplayName;
+            }
+            catch (Exception)
+            {
+                // 平台探测失败不影响上报。
+            }
+
+            try
+            {
+                Document document = AcApp.DocumentManager.MdiActiveDocument;
+                if (document != null)
+                {
+                    snapshot.DocumentName = Path.GetFileName(document.Name ?? string.Empty);
+                }
+            }
+            catch (Exception)
+            {
+                // 没有文档上下文时留空。
+            }
+
+            if (LispBreakpointRuntime.TraceEnabled)
+            {
+                try
+                {
+                    snapshot.Variables = LispBreakpointRuntime.LastTraceVariables
+                        ?? new List<LispVariable>();
+                    snapshot.RecentTrace = LispBreakpointRuntime.RecentTrace(20);
+                }
+                catch (Exception)
+                {
+                    // 取不到轨迹就只报位置。
+                }
+            }
+
+            return CadErrorSnapshot.Record(snapshot);
+        }
+
+        /// <summary>文件桥的附加字段（IDE 只认 key=value，未知键会被忽略，老版本也不受影响）。</summary>
+        private static string BuildExtraFields(CadErrorSnapshot snapshot)
+        {
+            if (snapshot == null)
+            {
+                return string.Empty;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            AppendField(sb, "category", snapshot.Category);
+            AppendField(sb, "friendly", snapshot.FriendlyMessage);
+            AppendField(sb, "suggestion", snapshot.Suggestion);
+            AppendField(sb, "product", snapshot.Product);
+            AppendField(sb, "doc", snapshot.DocumentName);
+            if (snapshot.ErrNo != 0)
+            {
+                AppendField(sb, "errno", snapshot.ErrNo.ToString(CultureInfo.InvariantCulture));
+            }
+
+            string variables = LispVariableSnapshot.FormatLine(snapshot.Variables);
+            AppendField(sb, "vars", variables);
+            return sb.ToString();
+        }
+
+        private static void AppendField(StringBuilder sb, string key, string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return;
+            }
+            sb.Append(key).Append('=').Append(value.Replace("\r", " ").Replace("\n", " ")).Append('\n');
         }
     }
 }

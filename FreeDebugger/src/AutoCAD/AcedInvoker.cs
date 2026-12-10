@@ -62,8 +62,10 @@ namespace FreePress.Debugger.AutoCAD
     }
 
     /// <summary>
-    /// 通过 accore.dll / acad.exe 导出的 acedInvoke 调用 AutoLISP 表达式。
-    /// 必须在 AutoCAD 主线程、命令上下文中调用。
+    /// 通过 CAD 内核模块导出的 acedInvoke 调用 AutoLISP 表达式。
+    /// AutoCAD 在 accore.dll / acad.exe 上导出，中望 / 浩辰沿用同一套 ARX 接口
+    /// （模块名见 CadPlatform.InvokeModules，找不到时兜底枚举全部已加载模块）。
+    /// 必须在 CAD 主线程、命令上下文中调用。
     /// </summary>
     public static class AcedInvoker
     {
@@ -79,8 +81,10 @@ namespace FreePress.Debugger.AutoCAD
         private static AcedInvokeDelegate _invoke;
         private static bool _initialized;
         private static string _unavailableReason = string.Empty;
+        private static string _channelName = string.Empty;
 
-        public static bool IsAvailable
+        /// <summary>是否具备 acedInvoke 原生通道（能直接拿到返回值）。</summary>
+        public static bool IsDirectAvailable
         {
             get
             {
@@ -89,21 +93,76 @@ namespace FreePress.Debugger.AutoCAD
             }
         }
 
+        /// <summary>
+        /// 能不能求值。有 acedInvoke 走原生通道；没有则走命令行 + 结果回写通道
+        /// （中望 / 浩辰常见情况），只要当前有活动文档就仍然可用。
+        /// </summary>
+        public static bool IsAvailable
+        {
+            get
+            {
+                EnsureInitialized();
+                if (_invoke != null)
+                {
+                    return true;
+                }
+                return HasActiveDocument();
+            }
+        }
+
+        /// <summary>当前实际使用的求值通道，给日志 / 命令行提示用。</summary>
+        public static string ChannelName
+        {
+            get
+            {
+                EnsureInitialized();
+                if (_invoke != null)
+                {
+                    return _channelName;
+                }
+                return HasActiveDocument() ? "命令通道（Editor.Command + 结果回写）" : "无";
+            }
+        }
+
         public static string UnavailableReason
         {
-            get { return _unavailableReason; }
+            get
+            {
+                EnsureInitialized();
+                if (_invoke != null || HasActiveDocument())
+                {
+                    return string.Empty;
+                }
+                return string.IsNullOrEmpty(_unavailableReason)
+                    ? "没有活动文档，无法执行 AutoLISP。"
+                    : _unavailableReason;
+            }
+        }
+
+        private static bool HasActiveDocument()
+        {
+            try
+            {
+                return AcApp.DocumentManager.MdiActiveDocument != null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         /// <summary>
         /// 直接调用一个 AutoLISP 函数：第一个 resbuf 是函数名，后续 resbuf 是字符串参数。
         /// 这是 acedInvoke 的原生用法，不需要把参数拼进表达式里，也不受表达式长度限制。
+        /// 只有原生通道能用；没有 acedInvoke 的 CAD 上请改用 EvalCatch / LoadFile。
         /// </summary>
         public static string InvokeFunction(string functionName, params string[] arguments)
         {
             EnsureInitialized();
             if (_invoke == null)
             {
-                throw new InvalidOperationException(_unavailableReason);
+                throw new InvalidOperationException(
+                    "本 CAD 没有可用的 acedInvoke 导出（当前通道：" + ChannelName + "），不能按 resbuf 直接调函数。");
             }
 
             ResultBuffer args = new ResultBuffer();
@@ -129,14 +188,8 @@ namespace FreePress.Debugger.AutoCAD
 
         public static string EvalCatch(string code)
         {
-            EnsureInitialized();
-            if (_invoke == null)
-            {
-                throw new InvalidOperationException(_unavailableReason);
-            }
-
             string expression = BuildCatchExpression(code);
-            return InvokeExpression(expression, "eval");
+            return Evaluate(expression, "eval");
         }
 
         public static string LoadFile(string path)
@@ -173,7 +226,7 @@ namespace FreePress.Debugger.AutoCAD
             // 3) 最后：最朴素的形式，与在命令行输入 (load "路径") 完全一致。
             try
             {
-                return InvokeExpression(expression, "eval");
+                return Evaluate(expression, "eval");
             }
             catch (Exception ex)
             {
@@ -255,6 +308,32 @@ namespace FreePress.Debugger.AutoCAD
                 "\"OK|done\" (strcat \"OK|\" __FreeDebugger_text__)))))";
         }
 
+        /// <summary>
+        /// 统一的求值入口：有 acedInvoke 就走原生通道，否则走命令行 + 结果回写通道。
+        /// 两条通道的返回协议一致：成功 "OK|文本"，LISP 报错 "ERR|消息"。
+        /// </summary>
+        private static string Evaluate(string expression, string call)
+        {
+            EnsureInitialized();
+            if (_invoke != null)
+            {
+                return InvokeExpression(expression, call);
+            }
+
+            try
+            {
+                return LispCommandChannel.Run(expression);
+            }
+            catch (AcedInvokeException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new AcedInvokeException(-5001, call + " " + Shorten(expression), ex.Message);
+            }
+        }
+
         private static string InvokeExpression(string expression, string call)
         {
             ResultBuffer args = new ResultBuffer();
@@ -332,15 +411,20 @@ namespace FreePress.Debugger.AutoCAD
                 return false;
             }
 
-            // 32 位 AutoCAD 的 Cdecl 导出有时带前导下划线。
-            address = GetProcAddress(module, "acedInvoke");
-            if (address != IntPtr.Zero)
+            // 导出名按平台候选表逐个试：AutoCAD 是 acedInvoke，
+            // 中望 / 浩辰可能换成 zcedInvoke / gcedInvoke 等形式；
+            // 32 位构建的 Cdecl 导出有时还带前导下划线。
+            string[] names = FreePress.Debugger.Core.CadPlatform.InvokeExports;
+            for (int i = 0; i < names.Length; i++)
             {
-                return true;
+                address = GetProcAddress(module, names[i]);
+                if (address != IntPtr.Zero)
+                {
+                    _channelName = "acedInvoke 原生通道（" + names[i] + "）";
+                    return true;
+                }
             }
-
-            address = GetProcAddress(module, "_acedInvoke");
-            return address != IntPtr.Zero;
+            return false;
         }
 
         private static void EnsureInitialized()
@@ -352,7 +436,9 @@ namespace FreePress.Debugger.AutoCAD
 
             List<string> tried = new List<string>();
 
-            string[] preferred = new[] { "accore.dll", "acad.exe" };
+            // 三家 CAD 的内核模块名不同（AutoCAD: accore.dll / acad.exe；
+            // 中望/浩辰走各自的 ARX 内核模块），候选表在 CadPlatform 里。
+            string[] preferred = FreePress.Debugger.Core.CadPlatform.InvokeModules;
             for (int i = 0; i < preferred.Length; i++)
             {
                 IntPtr handle = GetModuleHandle(preferred[i]);
@@ -371,14 +457,23 @@ namespace FreePress.Debugger.AutoCAD
                 }
             }
 
+            // 兜底：把进程里所有已加载模块都查一遍（模块名不可预期的 OEM 版靠这一步）。
             try
             {
                 Process process = Process.GetCurrentProcess();
                 foreach (ProcessModule module in process.Modules)
                 {
                     string name = module.ModuleName ?? string.Empty;
-                    if (string.Equals(name, "accore.dll", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(name, "acad.exe", StringComparison.OrdinalIgnoreCase))
+                    bool alreadyTried = false;
+                    for (int i = 0; i < preferred.Length; i++)
+                    {
+                        if (string.Equals(name, preferred[i], StringComparison.OrdinalIgnoreCase))
+                        {
+                            alreadyTried = true;
+                            break;
+                        }
+                    }
+                    if (alreadyTried)
                     {
                         continue;
                     }
@@ -400,9 +495,11 @@ namespace FreePress.Debugger.AutoCAD
             }
 
             _unavailableReason =
-                "当前进程中没有找到 acedInvoke 导出函数（已尝试 accore.dll、acad.exe" +
-                (tried.Count > 0 ? "，" + string.Join("、", tried.ToArray()) : string.Empty) +
-                "）。请确认本插件是在 AutoCAD 内通过 NETLOAD 加载的。";
+                "当前进程中没有找到 acedInvoke 导出函数（已尝试 "
+                + string.Join("、", preferred)
+                + (tried.Count > 0 ? "，其中已加载：" + string.Join("、", tried.ToArray()) : string.Empty)
+                + "）。请确认本插件是在 " + FreePress.Debugger.Core.CadPlatform.DisplayName
+                + " 内通过 NETLOAD 加载的，且加载的是对应平台的 DLL。";
             // 不缓存失败：如果第一次调用发生在 accore.dll 尚未加载时，后续加载仍可重试。
             _initialized = false;
         }

@@ -24,11 +24,23 @@
     <DefineConstants>$(DefineConstants);CAD_GSTARCAD</DefineConstants>
 
     <PackagesRoot Condition="'$(PackagesRoot)' == ''">D:\FreePressProjects\packages</PackagesRoot>
+    <!--
+      三家来源，优先级从高到低：
+        1) 本机装了浩辰 → 用安装目录自带的托管程序集
+        2) packages 目录里已解包的 gstarcad.net → 离线也能编
+        3) 都没有 → 走 PackageReference 从 nuget.org 还原官方 SDK
+      ★ GstarApiDir 为空 = "没有本地 SDK"，下面两个 ItemGroup 靠它二选一。
+    -->
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('C:\Program Files\Gstarsoft\GstarCAD2024\GcMgd.dll')">C:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('C:\Program Files\Gstarsoft\GstarCAD 2024\GcMgd.dll')">C:\Program Files\Gstarsoft\GstarCAD 2024</GstarCadRoot>
+    <GstarCadRoot Condition="'$(GstarCadRoot)' == '' AND Exists('D:\Program Files\Gstarsoft\GstarCAD2024\GcMgd.dll')">D:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
     <GstarCadRoot Condition="'$(GstarCadRoot)' == ''">C:\Program Files\Gstarsoft\GstarCAD2024</GstarCadRoot>
-    <GstarApiDir Condition="Exists('$(GstarCadRoot)\GcMgd.dll')">$(GstarCadRoot)</GstarApiDir>
-    <GstarApiDir Condition="'$(GstarApiDir)' == ''">$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48</GstarApiDir>
 
-    <OutputPath>D:\FreePressIDE\gstarcad\</OutputPath>
+    <GstarApiDir Condition="'$(GstarApiDir)' == '' AND Exists('$(GstarCadRoot)\GcMgd.dll')">$(GstarCadRoot)</GstarApiDir>
+    <GstarApiDir Condition="'$(GstarApiDir)' == '' AND Exists('$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48\GcMgd.dll')">$(PackagesRoot)\gstarcad.net.20.24.0\lib\net48</GstarApiDir>
+
+    <!-- 产物落在 <IDE>\cad\gstarcad\：与 IDE 的 CadBootstrap.PluginDirectory(GstarCAD) 对齐 -->
+    <OutputPath>D:\FreePressIDE\cad\gstarcad\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
 
@@ -45,7 +57,8 @@
     </EmbeddedResource>
   </ItemGroup>
 
-  <ItemGroup>
+  <!-- 有本地 SDK：直接引用安装目录 / 已解包目录里的托管程序集，不复制进产物 -->
+  <ItemGroup Condition="'$(GstarApiDir)' != ''">
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="GcMgd">
       <HintPath>$(GstarApiDir)\GcMgd.dll</HintPath>
@@ -61,8 +74,26 @@
     </Reference>
   </ItemGroup>
 
+  <!-- 没有本地 SDK：从 nuget.org 还原浩辰官方 SDK（20.24.0 = GstarCAD 2024）。
+       ExcludeAssets="runtime"：只取编译引用，不把 CAD 程序集复制进产物目录。 -->
+  <ItemGroup Condition="'$(GstarApiDir)' == ''">
+    <Reference Include="Microsoft.CSharp" />
+    <PackageReference Include="gstarcad.net" Version="20.24.0">
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="System.Data.SQLite.Core" Version="1.0.118" />
+  </ItemGroup>
+
+  <!-- net4.8 运行时需要的 native 库：CAD 进程按 <dll目录>\x64\ 找。
+       浩辰的插件目录是独立子目录，必须自己带一份。 -->
+  <ItemGroup Condition="Exists('..\..\cad\acad\x64\SQLite.Interop.dll')">
+    <None Include="..\..\cad\acad\x64\SQLite.Interop.dll">
+      <Link>x64\SQLite.Interop.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
   </ItemGroup>
 
 </Project>

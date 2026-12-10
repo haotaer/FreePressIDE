@@ -89,10 +89,42 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             get
             {
+                // 宿主是 net8 的独立 exe，三平台共用一份，部署在 IDE 根目录：
+                //   D:\FreePressIDE\FreeFdclHost.exe
+                // 而中望 / 浩辰的插件在更深一层（D:\FreePressIDE\cad\zwcad\、cad\gstarcad\），
+                // 所以从本目录开始逐级往上找，最多三层。
                 string dir = null;
                 try { dir = Path.GetDirectoryName(typeof(FdclIpc).Assembly.Location); } catch { }
                 if (string.IsNullOrEmpty(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
-                return Path.Combine(dir ?? ".", "FreeFdclHost.exe");
+
+                const string HostName = "FreeFdclHost.exe";
+                string current = (dir ?? ".").TrimEnd('\\', '/');
+                string local = Path.Combine(current, HostName);
+                if (File.Exists(local))
+                {
+                    return local;
+                }
+
+                for (int level = 0; level < 3; level++)
+                {
+                    try
+                    {
+                        string parent = Path.GetDirectoryName(current);
+                        if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                        {
+                            break;
+                        }
+                        current = parent;
+                        string candidate = Path.Combine(current, HostName);
+                        if (File.Exists(candidate))
+                        {
+                            return candidate;
+                        }
+                    }
+                    catch { break; }
+                }
+
+                return local;
             }
         }
 

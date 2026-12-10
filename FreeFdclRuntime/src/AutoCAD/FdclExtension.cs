@@ -27,6 +27,10 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             try
             {
+                // 第一件事：装兜底。后面无论哪一步抛异常（包括 WPF 事件里的），
+                // 都只会变成一条日志，不会把 CAD 进程带走。
+                FdclGuard.Install();
+
                 Assembly assembly = typeof(FdclExtension).Assembly;
                 string path = SafeLocation(assembly);
                 FdclSession.Log(string.Format(
@@ -409,7 +413,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                     catch (Exception ex) { FdclSession.Log("Idle 补路径失败：" + ex.Message); }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // 这里以前是空 catch：Idle 里炸了没人知道。至少留条痕迹。
+                try { FdclSession.Log("Idle 处理异常：" + ex.Message); } catch { }
+                FdclGuard.Handle(ex, "FDCL 首次空闲");
+            }
         }
 
         public static void QueueLoad(string bootstrapPath)
@@ -492,6 +501,18 @@ namespace FreePressIde.Fdcl.AutoCAD
                 builder.AppendLine("  · " + host.FullPath + "  控件 " + host.Tiles.Count + " 个");
             }
             if (formCount == 0) builder.AppendLine("  （无）");
+
+            // 回调异常账本：一个坏按钮被停用了多少次、最近错在哪，都在这两行里。
+            builder.AppendLine("回调异常：");
+            builder.AppendLine("  " + FdclErrorLog.Describe().TrimEnd());
+            if (FdclGuard.InterceptCount > 0)
+            {
+                builder.AppendLine("  内部异常已拦截 " + FdclGuard.InterceptCount + " 次："
+                                   + (FdclGuard.LastError ?? "（无详情）"));
+            }
+            builder.AppendLine("  崩溃日志目录：" + FdclGuard.CrashDirectory
+                               + "（异常详情，CAD 不会因为这些异常退出）");
+
             builder.AppendLine("日志：" + FdclSession.LogPath);
             return builder.ToString();
         }

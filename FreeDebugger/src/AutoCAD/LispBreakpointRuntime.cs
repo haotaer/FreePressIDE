@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
-using Autodesk.AutoCAD.DatabaseServices;
-using Autodesk.AutoCAD.Runtime;
 using FreePress.Debugger.Core;
+// CAD 类型全部走 PlatformUsings.cs 的平台别名（AutoCAD / ZWCAD / GstarCAD），此处不要写死命名空间。
 
 namespace FreePress.Debugger.AutoCAD
 {
@@ -63,6 +62,30 @@ namespace FreePress.Debugger.AutoCAD
         /// <summary>是否记录执行轨迹（调试运行时开启，普通加载不开启）。</summary>
         public static bool TraceEnabled { get; set; }
 
+        /// <summary>
+        /// 出错是否暂停（异常断点）。
+        ///
+        /// LISP 报错时程序已经失败、栈正在展开，暂停只是为了**看现场**，不可能再往下执行；
+        /// 所以这里的暂停是"事后检查点"，不是断点那种可继续的暂停。
+        /// 只在调试会话里生效（Enabled 为 false 时不拦），默认开启。
+        /// </summary>
+        public static bool BreakOnError { get; set; } = true;
+
+        /// <summary>本次会话因异常暂停过几次。</summary>
+        public static int ErrorBreakCount { get; private set; }
+
+        /// <summary>
+        /// 用户在异常暂停里选了"停止调试"。置位后，下一次插桩调用直接抛停止标记，
+        /// 把运行彻底停下来（异常本身已经无法取消，只能让后续语句不再执行）。
+        /// </summary>
+        public static bool StopRequested { get; private set; }
+
+        /// <summary>请求停止调试运行。</summary>
+        public static void RequestStop()
+        {
+            StopRequested = true;
+        }
+
         /// <summary>设为 true 后，下一次执行到任意语句会暂停一次，即“单步”。</summary>
         public static bool StepRequested { get; set; }
 
@@ -102,6 +125,8 @@ namespace FreePress.Debugger.AutoCAD
             LastHitLine = 0;
             HitCount = 0;
             StepRequested = false;
+            StopRequested = false;
+            ErrorBreakCount = 0;
             _records.Clear();
             _reported = 0;
             LastTraceFile = string.Empty;
@@ -165,6 +190,52 @@ namespace FreePress.Debugger.AutoCAD
         public static LispBreakAction RaiseBreak(
             string filePath, int line, List<LispVariable> variables, bool isStep)
         {
+            return RaisePause(filePath, line, variables, isStep, false, null, null);
+        }
+
+        /// <summary>
+        /// 触发一次「异常暂停」：LISP 已经报错，停在这里是为了看现场。
+        ///
+        /// 与断点的区别：
+        ///   1) 不会"继续执行"——异常已经发生，栈正在展开，暂停只是给用户一个检查点；
+        ///   2) 变量/调用栈直接取错误现场的（插桩轨迹的最后一条 + LispFrameRuntime）；
+        ///   3) 用户可以选择"停止调试"，该意图通过 <see cref="StopRequested"/> 传递给后续插桩调用。
+        /// </summary>
+        public static LispBreakAction RaiseErrorBreak(
+            string errorMessage, string filePath, int line, List<LispVariable> variables, string stack)
+        {
+            ErrorBreakCount++;
+            LispBreakAction action = RaisePause(
+                filePath, line, variables, false, true, errorMessage, stack);
+            if (action == LispBreakAction.Stop)
+            {
+                RequestStop();
+            }
+            return action;
+        }
+
+        /// <summary>断点 / 单步 / 异常暂停的共同实现。</summary>
+        private static LispBreakAction RaisePause(
+            string filePath, int line, List<LispVariable> variables,
+            bool isStep, bool isError, string errorMessage, string stack)
+        {
+            // 暂停处理器是 IDE/窗口代码，跑在我们的调用栈上；它要是抛异常，
+            // 会一路穿到 CAD 的 *error* 处理里。这里兜住，最坏情况就是"没停"。
+            try
+            {
+                return RaisePauseCore(filePath, line, variables, isStep, isError, errorMessage, stack);
+            }
+            catch (Exception ex)
+            {
+                LispCrashLog.Write(ex, "断点/异常暂停");
+                return LispBreakAction.Continue;
+            }
+        }
+
+        private static LispBreakAction RaisePauseCore(
+            string filePath, int line, List<LispVariable> variables,
+            bool isStep, bool isError, string errorMessage, string stack)
+        {
             LastHitFile = filePath ?? string.Empty;
             LastHitLine = line;
             HitCount++;
@@ -178,9 +249,19 @@ namespace FreePress.Debugger.AutoCAD
             // 暂停窗口可能出现在 CAD 进程里，这条记录保证变量值不会只存在于弹窗中。
             try
             {
-                string summary = (isStep ? "[单步] " : "[断点] ")
-                    + LastHitFile + ":" + line.ToString(CultureInfo.InvariantCulture)
-                    + "  第 " + HitCount.ToString(CultureInfo.InvariantCulture) + " 次命中";
+                string summary;
+                if (isError)
+                {
+                    summary = "[异常] " + (errorMessage ?? string.Empty)
+                        + "  " + LastHitFile + ":" + line.ToString(CultureInfo.InvariantCulture);
+                }
+                else
+                {
+                    summary = (isStep ? "[单步] " : "[断点] ")
+                        + LastHitFile + ":" + line.ToString(CultureInfo.InvariantCulture)
+                        + "  第 " + HitCount.ToString(CultureInfo.InvariantCulture) + " 次命中";
+                }
+
                 if (variables.Count > 0)
                 {
                     summary += "  变量: " + LispVariableSnapshot.FormatLine(variables);
@@ -205,11 +286,28 @@ namespace FreePress.Debugger.AutoCAD
             LispBreakEventArgs args = new LispBreakEventArgs(filePath, line, variables);
             args.HitCount = HitCount;
             args.IsStep = isStep;
+            args.IsError = isError;
+            args.ErrorMessage = errorMessage ?? string.Empty;
+            args.Stack = stack ?? string.Empty;
             args.History = RecentTrace(30);
             EventHandler<LispBreakEventArgs> handler = BreakHit;
             if (handler != null)
             {
-                handler(null, args);
+                try
+                {
+                    handler(null, args);
+                }
+                catch (System.Exception ex)
+                {
+                    // 暂停界面自己的异常不能把 CAD 的 *error* 处理链也带崩。
+                    LispCrashLog.Write(ex, "断点/异常暂停处理器");
+                }
+            }
+
+            if (isError)
+            {
+                // 异常暂停的默认动作是"看完就结束这次运行检查"，不主动改 StopRequested，
+                // 除非处理器明确要求停止（上面已经处理）。
             }
             return args.Action;
         }
@@ -329,9 +427,33 @@ namespace FreePress.Debugger.AutoCAD
         [LispFunction(FunctionName)]
         public static ResultBuffer BreakPoint(ResultBuffer args)
         {
+            try
+            {
+                return BreakPointCore(args);
+            }
+            catch (Exception ex)
+            {
+                // 「停止调试」是有意为之的错误，必须原样传给 LISP 才能真的停下来。
+                if (ex is InvalidOperationException && IsStopMessage(ex.Message))
+                {
+                    throw;
+                }
+                LispCrashLog.Write(ex, "断点回调 __freelsp_break");
+                return null;
+            }
+        }
+
+        private static ResultBuffer BreakPointCore(ResultBuffer args)
+        {
             if (!Enabled)
             {
                 return null;
+            }
+
+            // 用户在上一次异常暂停里选了"停止调试"：从这里起不再执行任何插桩语句。
+            if (StopRequested)
+            {
+                throw new InvalidOperationException(StopMarker);
             }
 
             string filePath;
@@ -402,6 +524,19 @@ namespace FreePress.Debugger.AutoCAD
         [LispFunction(RuleFunctionName)]
         public static ResultBuffer RulePoint(ResultBuffer args)
         {
+            try
+            {
+                return RulePointCore(args);
+            }
+            catch (Exception ex)
+            {
+                LispCrashLog.Write(ex, "断点规则注册 __freelsp_rule");
+                return null;
+            }
+        }
+
+        private static ResultBuffer RulePointCore(ResultBuffer args)
+        {
             string filePath;
             int line;
             string mode;
@@ -457,9 +592,32 @@ namespace FreePress.Debugger.AutoCAD
         [LispFunction(TraceFunctionName)]
         public static ResultBuffer TracePoint(ResultBuffer args)
         {
+            try
+            {
+                return TracePointCore(args);
+            }
+            catch (Exception ex)
+            {
+                if (ex is InvalidOperationException && IsStopMessage(ex.Message))
+                {
+                    throw;
+                }
+                LispCrashLog.Write(ex, "轨迹回调 __freelsp_trace");
+                return null;
+            }
+        }
+
+        private static ResultBuffer TracePointCore(ResultBuffer args)
+        {
             if (!Enabled || !TraceEnabled)
             {
                 return null;
+            }
+
+            // 异常暂停里用户要求停止调试：让这次运行立刻结束。
+            if (StopRequested)
+            {
+                throw new InvalidOperationException(StopMarker);
             }
 
             string filePath;

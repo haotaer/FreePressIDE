@@ -620,10 +620,10 @@ namespace FreePressIde
         /// </summary>
         private static void TestCadNetloadScript()
         {
-            string dll = @"D:\FreePressIDE\FreeLispDebugger.dll";
+            string dll = @"D:\FreePressIDE\FreeDebugger.dll";
             string script = CadBootstrap.BuildNetloadCommand(dll);
             Check(script.IndexOf("_.NETLOAD", StringComparison.OrdinalIgnoreCase) >= 0, "脚本里没有 NETLOAD");
-            Check(script.IndexOf("D:/FreePressIDE/FreeLispDebugger.dll", StringComparison.Ordinal) >= 0,
+            Check(script.IndexOf("D:/FreePressIDE/FreeDebugger.dll", StringComparison.Ordinal) >= 0,
                 "路径没有转成正斜杠");
             Check(script.IndexOf("FILEDIA", StringComparison.OrdinalIgnoreCase) >= 0, "没有处理 FILEDIA（会弹文件对话框）");
             Check(script.IndexOf("TRUSTEDPATHS", StringComparison.OrdinalIgnoreCase) >= 0, "没有登记受信任路径");

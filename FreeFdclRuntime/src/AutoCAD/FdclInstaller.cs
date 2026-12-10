@@ -125,6 +125,13 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public static Status Query()
         {
+            // 无界面宿主里连状态查询都别做梦：这条链上任何一次 CAD 调用
+            // 都可能安静地把进程带走（accoreconsole 实测：NETLOAD 后取状态就 AV）。
+            if (IsHeadless())
+            {
+                return new Status { Error = "无界面宿主（不做状态查询）" };
+            }
+
             var st = new Status { HasProductKey = ProductRootKey != null };
             string apps = ApplicationsKey;
             if (apps == null)
@@ -150,7 +157,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
             }
             catch (Exception ex) { st.Error = ex.Message; }
-
             string[] dirs = SupportDirs;
             string support = ReadSupportPath();
             if (!string.IsNullOrEmpty(support))
@@ -162,7 +168,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                     if (!Contains(items, d)) { st.InSupportPath = false; break; }
                 }
             }
-
             string trusted = GetSysVar("TRUSTEDPATHS");
             if (trusted != null)
             {
@@ -227,7 +232,54 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>支持路径 + 受信任路径（需要 Preferences / 系统变量可用，通常在命令上下文里）。</summary>
         public static string EnsurePaths()
         {
+            // 无界面宿主（accoreconsole、脚本批处理、以服务方式跑）里没有 AcadApplication
+            // 自动化对象，去取 Preferences.Files 会直接把进程访问违例掉（实测 AutoCAD 2025
+            // 的 accoreconsole 在 NETLOAD 后崩在 Install → EnsurePaths 这一步）。
+            // 这类场景本来也不需要支持路径，跳过并把原因写日志。
+            if (IsHeadless())
+            {
+                FdclSession.Log(LogTag + "无界面宿主（MainWindow 为空），跳过支持路径/受信任路径");
+                return "支持路径：跳过（无界面宿主，如 accoreconsole）\n受信任路径：跳过（同上）";
+            }
             return AddSupportPaths() + "\n" + AddTrustedPaths();
+        }
+
+        /// <summary>
+        /// 是否是"没有主窗口"的宿主。取不到状态时按无界面处理（宁可不设路径，也别崩）。
+        ///
+        /// ★ 结论会被缓存：一旦判定无界面，本次会话就不再反复去碰
+        ///   Application.MainWindow / AcadApplication 这些入口。acoreconsole 里
+        ///   重复访问 COM 自动化对象会直接访问违例（try/catch 拦不住），
+        ///   所以"只问一次"本身就是防护的一部分。
+        ///   真机上如果是在窗口创建前加载（自启动），Idle 里会 ClearHeadlessVerdict 再问一次。
+        /// </summary>
+        private static bool? _headless;
+
+        private static bool IsHeadless()
+        {
+            if (_headless.HasValue)
+            {
+                return _headless.Value;
+            }
+
+            bool verdict;
+            try
+            {
+                verdict = AcApp.MainWindow == null;
+            }
+            catch (Exception)
+            {
+                verdict = true;
+            }
+
+            _headless = verdict;
+            return verdict;
+        }
+
+        /// <summary>丢掉缓存的"无界面"结论，下次重新判定（Idle / 命令上下文里调用）。</summary>
+        public static void ClearHeadlessVerdict()
+        {
+            _headless = null;
         }
 
         /// <summary>两条路径是否都已就绪（用于决定要不要在 Idle 里补一次）。</summary>
@@ -426,6 +478,14 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>AcadApplication.Preferences.Files（COM 对象，属性全是后期绑定）。</summary>
         private static object GetPreferencesFiles()
         {
+            // 唯一的 COM 入口都从这里走：无界面宿主直接不给尝试的机会，
+            // 因为那一步的失败形式是访问违例，catch 不住。
+            if (IsHeadless())
+            {
+                FdclSession.Log(LogTag + "无界面宿主，跳过 Preferences.Files");
+                return null;
+            }
+
             try
             {
                 object app = GetStaticProperty(typeof(AcApp), "AcadApplication");
@@ -532,6 +592,13 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private static string GetSysVar(string name)
         {
+            // 无界面宿主里 acedGetVar 对 TRUSTEDPATHS 这类"仅 GUI 有意义"的变量
+            // 不是报错、而是直接访问违例（accoreconsole 实测），catch 拦不住。
+            if (IsHeadless())
+            {
+                return null;
+            }
+
 #if CAD_ZWCAD || CAD_GSTARCAD
             return GetSysVarByReflection(name);
 #else
@@ -552,6 +619,11 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private static bool SetSysVar(string name, string value)
         {
+            if (IsHeadless())
+            {
+                return false;
+            }
+
 #if CAD_ZWCAD || CAD_GSTARCAD
             return SetSysVarByReflection(name, value);
 #else

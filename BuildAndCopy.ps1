@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 #  FreePressIDE 完整编译 + 部署（net9.0-windows 通用 IDE + C# 调试）
 #  模式 1: 仅编译（Debug）
 #  模式 2: 发布 + 部署到 D:\FreePressIDE（默认；该目录在 FreePress 仓库之外）
@@ -99,7 +99,7 @@ try {
                 Write-Warn "$($cb.Name)：未找到构建脚本 $($cb.Script)"
                 continue
             }
-            & $cb.Script -NoPause -Platforms AutoCAD | Out-Null
+            & $cb.Script -NoPause -Platforms AutoCAD, ZWCAD, GstarCAD | Out-Null
             $dllPath = Join-Path $TargetDir $cb.Dll
             if (Test-Path -LiteralPath $dllPath) {
                 Write-Ok "$($cb.Name) -> $dllPath  ($((Get-Item -LiteralPath $dllPath).Length) 字节)"
