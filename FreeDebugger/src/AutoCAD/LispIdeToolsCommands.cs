@@ -16,7 +16,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
         // LSPFMT：格式化一份 .lsp 文件（先备份成 .bak）
         // ------------------------------------------------------------------
-        [CommandMethod("LSPFMT", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPFMT", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void FormatFile()
         {
             string path = AskString("要格式化的 .lsp 文件: ", null);
@@ -57,7 +57,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
         // LSPREFS：在整个目录里搜索某个函数/变量的所有引用
         // ------------------------------------------------------------------
-        [CommandMethod("LSPREFS", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPREFS", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void FindReferences()
         {
             string symbol = AskString("要搜索的符号（函数名或变量名）: ", null);
@@ -113,7 +113,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
         // LSPDEPSORT：按 define/use 关系排出加载顺序
         // ------------------------------------------------------------------
-        [CommandMethod("LSPDEPSORT", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPDEPSORT", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void SortLoadOrder()
         {
             string folder = AskString("要排序的目录: ", CurrentFolder());
@@ -179,7 +179,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
         // LSPPROJ：把一个目录做成 .lspPrj 工程文件
         // ------------------------------------------------------------------
-        [CommandMethod("LSPPROJ", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPPROJ", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void CreateProject()
         {
             string folder = AskString("工程目录: ", CurrentFolder());
@@ -216,7 +216,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
         // LSPCADSTATUS：报告当前 CAD 进程与可执行文件位置
         // ------------------------------------------------------------------
-        [CommandMethod("LSPCADSTATUS", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPCADSTATUS", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void CadStatus()
         {
             try

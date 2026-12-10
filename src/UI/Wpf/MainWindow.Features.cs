@@ -542,6 +542,10 @@ namespace FreePressIde
                         int exit = await BuildService.RunAsync("dotnet", args,
                             Path.GetDirectoryName(csproj), line =>
                             {
+                                FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(line,
+                                    FreePressIde.Diagnostics.DiagnosticLanguages.CSharp,
+                                    FreePressIde.Diagnostics.DiagnosticLanguages.DetectHost(csproj),
+                                    "构建", csproj);
                                 SafeUi(() =>
                                 {
                                     BuildIssue issue = BuildService.ParseLine(line);
@@ -1012,6 +1016,7 @@ namespace FreePressIde
                 Cmd("debug.addWatch", "添加监视", "调试", null, AddWatch),
                 Cmd("debug.cadDebug", "在 CAD 中调试运行（断点生效）", "调试", "Ctrl+Shift+F5", DebugLispInCad),
                 Cmd("errors.show", "查看运行期错误", "调试", null, ShowRuntimeIssues),
+                Cmd("diagnostics.center", "诊断中心（全语言 / 全宿主）", "调试", null, ShowDiagnosticCenter),
                 Cmd("errors.copy", "复制运行期错误详情", "调试", null, CopySelectedRuntimeIssue),
                 Cmd("errors.clear", "清除运行期错误", "调试", null, ClearRuntimeIssues),
                 Cmd("edit.undo", "撤销", "编辑", "Ctrl+Z", () => { CodeEditor ed = CurrentEditor(); if (ed != null) ed.Undo(); }),
@@ -5022,6 +5027,19 @@ namespace FreePressIde
                     log.AppendLine("[FAIL] 声明了快捷键但按键表里没实现: " + gesture);
                     failed++;
                 }
+            }
+
+            // ---- 5. 诊断中心能构造、能绑定数据源 ----
+            try
+            {
+                var diagWindow = new DiagnosticCenterWindow((f, l, c) => { });
+                diagWindow.UpdateLayout();
+                log.AppendLine("[PASS] 诊断中心窗口可构造/布局");
+            }
+            catch (Exception ex)
+            {
+                log.AppendLine("[FAIL] 诊断中心窗口构造失败: " + ex.Message);
+                failed++;
             }
 
             log.AppendLine(new string('-', 62));

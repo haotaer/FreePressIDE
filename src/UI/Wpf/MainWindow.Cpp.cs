@@ -169,6 +169,8 @@ namespace FreePressIde
 
             CppProjectConfig config = PickCppConfig(proj);
             buildOutput.Items.Clear();
+            FreePressIde.Diagnostics.DiagnosticHub.RemoveWhere(d =>
+                d.Phase == "构建" && string.Equals(d.ProjectPath, proj.Path, StringComparison.OrdinalIgnoreCase));
             bottomTabs.SelectedIndex = 0;
             SetStatus("正在编译 C++（" + config.Name + "|" + config.Platform + "）…");
             Log("开始编译 C++：" + proj.Name + "  [" + proj.Kind + "]  " + config.Name + "|" + config.Platform);
@@ -182,6 +184,17 @@ namespace FreePressIde
             {
                 _cppBuildProcess = CppBuildService.Build(proj, config, line =>
                 {
+                    string language = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "GRX"
+                        : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
+                            ? "NXOpen"
+                            : "C++";
+                    string cadHost = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
+                        ? "GstarCAD"
+                        : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
+                            ? "NX"
+                            : "AutoCAD";
+                    FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(line, language, cadHost, "构建", proj.Path);
                     CppBuildIssue issue = CppBuildService.ParseLine(line);
                     SafeUi(() =>
                     {

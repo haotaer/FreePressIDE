@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using FreePressIde.Debug;
+using FreePressIde.Diagnostics;
 using FreePressIde.Editing;
 using FreePressIde.Lisp;
 using FreePressIde.Project;
@@ -505,6 +506,7 @@ namespace FreePressIde
             miStopDebug.Click += (s, e) => StopDebug();
             miDebugInCad.Click += (s, e) => DebugLispInCad();
             miRuntimeErrors.Click += (s, e) => ShowRuntimeIssues();
+            miDiagnosticCenter.Click += (s, e) => ShowDiagnosticCenter();
             miClearRuntimeErrors.Click += (s, e) => ClearRuntimeIssues();
             miToggleBreakpoint.Click += (s, e) => ToggleBreakpoint();
             miEditBreakpoint.Click += (s, e) => EditBreakpoint();
@@ -3471,12 +3473,15 @@ namespace FreePressIde
             }
 
             buildOutput.Items.Clear();
+            DiagnosticHub.RemoveWhere(d => d.Phase == "构建" && string.Equals(d.ProjectPath, target, StringComparison.OrdinalIgnoreCase));
             bottomTabs.SelectedIndex = 0;
             SetStatus("正在构建（" + cfgDesc + "）…");
             UpdateTargetStatus();
             Log("开始构建（" + DescribeTarget() + " · " + cfgDesc + "）→ " + target);
             _buildProcess = BuildService.StartBuild(target, line =>
             {
+                string language = DiagnosticLanguages.Detect(target);
+                DiagnosticHub.ImportBuildLine(line, language, DiagnosticLanguages.DetectHost(target), "构建", target);
                 BuildIssue issue = BuildService.ParseLine(line);
                 SafeUi(() =>
                 {
@@ -3766,6 +3771,7 @@ namespace FreePressIde
                 return;
             }
             buildOutput.Items.Clear();
+            DiagnosticHub.RemoveWhere(d => d.Phase == "构建" && d.Language == DiagnosticLanguages.Lisp);
             bottomTabs.SelectedIndex = 0;
             SetStatus("正在检查 LISP 工程…");
             UpdateTargetStatus();
@@ -3774,6 +3780,7 @@ namespace FreePressIde
             {
                 var summary = LispBuildService.CheckProject(files, ReadLatestText, line =>
                 {
+                    DiagnosticHub.ImportBuildLine(line, DiagnosticLanguages.Lisp, "AutoCAD", "构建", _activeProjectPath);
                     BuildIssue issue = BuildService.ParseLine(line);
                     SafeUi(() => buildOutput.Items.Add(issue != null
                         ? issue.IsError ? "❌ " + line : "⚠ " + line
@@ -4725,6 +4732,9 @@ namespace FreePressIde
                 return;
             }
 
+            ReportRuntimeIssueToHub(issue, issue.Source != null && issue.Source.IndexOf(".NET", StringComparison.OrdinalIgnoreCase) >= 0
+                ? DiagnosticLanguages.CSharp
+                : DiagnosticLanguages.Lisp);
             SafeUi(() =>
             {
                 _runtimeIssues.Add(issue);
@@ -4757,6 +4767,29 @@ namespace FreePressIde
                         editor.MarkRuntimeErrorLine(line, issue.Message);
                     }
                 }
+            });
+        }
+
+        /// <summary>CAD 回传 / 本地解释器的运行期错误统一进全语言诊断总线。</summary>
+        private void ReportRuntimeIssueToHub(CadRuntimeIssue issue, string language)
+        {
+            if (issue == null) return;
+            DiagnosticHub.Report(new Diagnostic
+            {
+                Severity = MarkerSeverity.Error,
+                Language = language ?? DiagnosticLanguages.Lisp,
+                Host = DiagnosticLanguages.DetectHost(_activeProjectPath),
+                Phase = "运行",
+                FilePath = issue.FilePath ?? string.Empty,
+                Source = string.IsNullOrEmpty(issue.FilePath) ? "运行期错误" : issue.FilePath,
+                Line = issue.Line,
+                Code = string.Empty,
+                Message = issue.Message ?? string.Empty,
+                StackTrace = issue.Stack ?? string.Empty,
+                Details = issue.ToDetailText(),
+                Advice = issue.Suggestion ?? string.Empty,
+                ProjectPath = _activeProjectPath ?? string.Empty,
+                Origin = issue.Source ?? "运行期"
             });
         }
 
@@ -4799,6 +4832,8 @@ namespace FreePressIde
             catch (Exception)
             {
             }
+
+            ReportRuntimeIssueToHub(issue, DiagnosticLanguages.Lisp);
 
             SafeUi(() =>
             {
@@ -4962,6 +4997,16 @@ namespace FreePressIde
                 bottomTabs.SelectedItem = tabRuntimeErrors;
             }
             RebuildRuntimeIssueList();
+        }
+
+        /// <summary>全语言诊断中心：构建 / 加载 / 运行 / 调试的错误统一看、统一跳转。</summary>
+        private void ShowDiagnosticCenter()
+        {
+            var window = new DiagnosticCenterWindow((file, line, column) => JumpToLocation(file, line, column))
+            {
+                Owner = this
+            };
+            window.Show();
         }
 
         /// <summary>从所有已打开的 LISP 编辑器收集断点（含条件）。</summary>
@@ -5505,6 +5550,23 @@ namespace FreePressIde
                 Line = line,
                 Stack = stackText
             };
+            DiagnosticHub.Report(new Diagnostic
+            {
+                Severity = MarkerSeverity.Error,
+                Language = DiagnosticLanguages.CSharp,
+                Host = DiagnosticLanguages.DetectHost(_activeProjectPath),
+                Phase = "调试",
+                FilePath = issue.FilePath,
+                Source = string.IsNullOrEmpty(issue.FilePath) ? "C# 调试" : issue.FilePath,
+                Line = issue.Line,
+                Code = "Exception",
+                Message = issue.Message,
+                InnerException = e.ExceptionInner ?? string.Empty,
+                StackTrace = e.ExceptionStack ?? stackText,
+                Details = stackText,
+                ProjectPath = _activeProjectPath ?? string.Empty,
+                Origin = "C# 调试器"
+            });
 
             // 用 StackTraceParser 把异常文本里的帧拆出来：能拿到"源码文件:行"就以它为跳转目标，
             // 调试器只给了方法名时也算有栈可看（原来这里只有 VSDebug 面板里的原始文本）。

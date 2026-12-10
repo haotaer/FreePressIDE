@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using FreePress.Debugger.Core;
@@ -101,7 +101,7 @@ namespace FreePress.Debugger.AutoCAD
             return null;
         }
 
-        [CommandMethod("LSPDBG_ERRINFO", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPDBG_ERRINFO", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ShowLastError()
         {
             Document document = AcApp.DocumentManager.MdiActiveDocument;
@@ -128,7 +128,7 @@ namespace FreePress.Debugger.AutoCAD
             document.Editor.WriteMessage(report.ToString());
         }
 
-        [CommandMethod("LSPDBG_ERRBREAK", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPDBG_ERRBREAK", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ToggleErrorBreak()
         {
             Document document = AcApp.DocumentManager.MdiActiveDocument;
@@ -291,7 +291,7 @@ namespace FreePress.Debugger.AutoCAD
             }
         }
 
-        [CommandMethod("LSPDBG_LOAD", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPDBG_LOAD", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ExecutePendingLoad()
         {
             LoadRequest request = _pendingRequest;

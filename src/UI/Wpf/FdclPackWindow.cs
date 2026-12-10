@@ -199,6 +199,8 @@ namespace FreePressIde.UI.Wpf
             }
             catch (Exception ex)
             {
+                FreePressIde.Diagnostics.DiagnosticHub.ReportException(ex, FreePressIde.Diagnostics.DiagnosticLanguages.Fdcl,
+                    "IDE", "构建", _sourcePath, 0, 0, _sourcePath, "FDCL 打包");
                 MessageBox.Show(this, "编译失败：" + ex.Message, "FDCL", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }

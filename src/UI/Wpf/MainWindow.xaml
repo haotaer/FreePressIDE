@@ -121,6 +121,7 @@
                 <Separator/>
                 <MenuItem Header="在 CAD 中调试运行（断点生效）" x:Name="miDebugInCad" InputGestureText="Ctrl+Shift+F5"/>
                 <MenuItem Header="运行期错误" x:Name="miRuntimeErrors"/>
+                <MenuItem Header="诊断中心（全语言 / 全宿主）" x:Name="miDiagnosticCenter"/>
                 <MenuItem Header="清除运行期错误" x:Name="miClearRuntimeErrors"/>
                 <Separator/>
                 <MenuItem Header="切换断点" x:Name="miToggleBreakpoint" InputGestureText="F9"/>

@@ -132,7 +132,18 @@ namespace FreePress.Debugger.AutoCAD
             LispCaptureBridge.Reset();
             try
             {
-                document.Editor.Command("(load \"" + script.Replace("\\", "/") + "\")");
+                // Editor.Command 只有 AutoCAD 有；中望/浩辰退回 SendStringToExecute。
+                System.Reflection.MethodInfo commandMethod = document.Editor != null
+                    ? document.Editor.GetType().GetMethod("Command", new[] { typeof(string) })
+                    : null;
+                if (commandMethod != null)
+                {
+                    commandMethod.Invoke(document.Editor, new object[] { "(load \"" + script.Replace("\\", "/") + "\")" });
+                }
+                else
+                {
+                    document.SendStringToExecute("(load \"" + script.Replace("\\", "/") + "\")", true, false, false);
+                }
             }
             catch (Exception ex)
             {

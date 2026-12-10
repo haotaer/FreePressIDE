@@ -378,3 +378,19 @@ ps1 脚本实测运行通过（退出码 0，均输出"构建完成"）。
 - 真实 netcoredbg 抛 `MyEx("outer-boom", inner "inner-boom")`：修前只显示 `Exception thrown: 'MyEx' in ThrowApp.dll`；修后 `MyEx: outer-boom` + `Program.cs:line 4` + inner。
 - LISP `(defun ... (/ x 0))`：修前报 1:1，修后报 3:3。
 - IDE `--selftest` 44 条全通过；`FreeDebugger` AutoCAD 构建通过。
+
+## 十六、全语言 / 全宿主诊断中心（2026-12-10）
+
+### 新增
+- `src/Diagnostics/DiagnosticHub.cs`：统一诊断模型 + 总线，支持构建日志解析、异常上报、去重、Markdown 导出。
+- `src/UI/Wpf/DiagnosticCenterWindow.cs`：按级别/语言/宿主/关键字过滤，双击跳源码，复制/导出。
+- 菜单「调试 → 诊断中心（全语言 / 全宿主）」与命令 `diagnostics.center`。
+
+### 接入
+- `BuildService`（C#/CAD .NET）、`CppBuildService`（C++/ARX/GRX/NX Open）、`LispBuildService`（AutoLISP）逐行进总线。
+- C# 调试异常、IDE 本地 LISP 错误、CAD 回传 LISP/.NET 错误、FDCL 打包异常统一上报。
+- `Diagnostic` 增加语言/宿主/阶段/函数/栈/内部异常/建议/工程路径/重复次数字段。
+
+### 自测
+- IDE `--selftest` 增至 45 条，新增「统一诊断总线（多语言构建/异常/去重）」。
+- `ProjectMgmtCheck`、`--menutest` 全通过。

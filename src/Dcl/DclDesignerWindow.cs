@@ -688,6 +688,18 @@ namespace FreePressIde.Dcl
             if (!DclParser.TryParse(source ?? string.Empty, out document, out error))
             {
                 _status.Text = "DCL 解析失败：" + error;
+                FreePressIde.Diagnostics.DiagnosticHub.Report(new FreePressIde.Editing.Diagnostic
+                {
+                    Severity = FreePressIde.Editing.MarkerSeverity.Error,
+                    Language = FreePressIde.Diagnostics.DiagnosticLanguages.Dcl,
+                    Host = "AutoCAD",
+                    Phase = "构建",
+                    FilePath = filePath ?? string.Empty,
+                    Source = string.IsNullOrEmpty(filePath) ? "DCL" : filePath,
+                    Code = "DCL001",
+                    Message = error ?? "DCL 解析失败",
+                    Origin = "DCL 解析器"
+                });
                 _syncing = true;
                 try
                 {
@@ -734,6 +746,18 @@ namespace FreePressIde.Dcl
             if (!DclParser.TryParse(_source.Text, out document, out error))
             {
                 _status.Text = "源码解析失败：" + error;
+                FreePressIde.Diagnostics.DiagnosticHub.Report(new FreePressIde.Editing.Diagnostic
+                {
+                    Severity = FreePressIde.Editing.MarkerSeverity.Error,
+                    Language = FreePressIde.Diagnostics.DiagnosticLanguages.Dcl,
+                    Host = "AutoCAD",
+                    Phase = "构建",
+                    FilePath = _path ?? string.Empty,
+                    Source = string.IsNullOrEmpty(_path) ? "DCL" : _path,
+                    Code = "DCL001",
+                    Message = error ?? "DCL 解析失败",
+                    Origin = "DCL 解析器"
+                });
                 return;
             }
             string keepName = _current != null ? _current.Name : null;

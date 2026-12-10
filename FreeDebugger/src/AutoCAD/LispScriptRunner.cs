@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 
 namespace FreePress.Debugger.AutoCAD
@@ -163,7 +164,16 @@ namespace FreePress.Debugger.AutoCAD
             deferred = false;
             try
             {
-                dynamic acad = AcApp.AcadApplication;
+                // AutoCAD 有 Application.AcadApplication；中望/浩辰不一定有同名属性，
+                // 用反射取，取不到再走 SendStringToExecute。
+                PropertyInfo acadProperty = typeof(AcApp).GetProperty("AcadApplication",
+                    BindingFlags.Public | BindingFlags.Static);
+                object acadObject = acadProperty != null ? acadProperty.GetValue(null, null) : null;
+                if (acadObject == null)
+                {
+                    throw new NotSupportedException("当前 CAD 没有 Application.AcadApplication");
+                }
+                dynamic acad = acadObject;
                 dynamic document = acad.ActiveDocument;
                 document.SendCommand(command);
                 return string.Empty;

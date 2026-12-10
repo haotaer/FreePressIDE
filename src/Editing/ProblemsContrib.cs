@@ -205,6 +205,24 @@ namespace FreePressIde.Editing
         public string Code { get; set; }
         public string Source { get; set; }
         public string Message { get; set; }
+
+        // ── 统一诊断字段（构建 / 运行 / 调试共用一套，便于诊断中心聚合） ──
+        /// <summary>语言/技术栈：C#、C++、AutoLISP、FDCL、DCL、GRX、NXOpen 等。</summary>
+        public string Language { get; set; }
+        /// <summary>运行/构建宿主：IDE、AutoCAD、ZWCAD、GstarCAD、NX。</summary>
+        public string Host { get; set; }
+        /// <summary>阶段：构建、加载、运行、调试、发布。</summary>
+        public string Phase { get; set; }
+        public string Function { get; set; }
+        public string StackTrace { get; set; }
+        public string InnerException { get; set; }
+        public string Details { get; set; }
+        public string Advice { get; set; }
+        public string ProjectPath { get; set; }
+        public string Origin { get; set; }
+        public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+        public int RepeatCount { get; set; } = 1;
+
         public List<DiagnosticTag> Tags { get; set; } = new List<DiagnosticTag>();
         public List<CodeAction> RelatedActions { get; set; } = new List<CodeAction>();
     }

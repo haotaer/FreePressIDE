@@ -65,6 +65,7 @@ namespace FreePressIde
             Try("FDCL 二进制编译/读取/加密（FDB1）", TestFdclBinary);
             Try("FDCL 许可证（到期/机器绑定/签名）", TestFdclLicense);
             Try("FDCL 增量编译（未变跳过/只报变化对话框）", TestFdclIncremental);
+            Try("统一诊断总线（多语言构建/异常/去重）", TestDiagnosticHub);
             Try("FDCL JSON 读取器（CAD 运行时同款）", TestFdclJsonReader);
             Try("FDCL 内嵌 LSP（base64 往返）", TestFdclLispEmbed);
             Try("工程调试方案（CAD/UG 宿主 + FDCL 联动）", TestProjectDebugPlan);
@@ -1364,6 +1365,50 @@ namespace FreePressIde
 
             doc.Dialogs.Add(dialog);
             return doc;
+        }
+
+        private static void TestDiagnosticHub()
+        {
+            FreePressIde.Diagnostics.DiagnosticHub.Clear();
+            var cs = FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(
+                @"D:\demo\A.cs(12,5): error CS0246: 找不到类型或命名空间名“Foo”",
+                FreePressIde.Diagnostics.DiagnosticLanguages.CSharp, "AutoCAD", "构建", @"D:\demo\A.csproj");
+            Check(cs != null, "C# 构建错误没有解析");
+            Check(cs.Line == 12 && cs.Column == 5 && cs.Language == "C#", "C# 行列/语言不对：" + cs.Line + "," + cs.Column);
+            Check(!string.IsNullOrEmpty(cs.Advice), "CS0246 没有给出建议");
+
+            var cpp = FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(
+                @"D:\demo\b.cpp(7): error C2664: 无法将参数 1 从 const char* 转换为 ACHAR*",
+                FreePressIde.Diagnostics.DiagnosticLanguages.Cpp, "AutoCAD", "构建", @"D:\demo\b.vcxproj");
+            Check(cpp != null && cpp.Line == 7 && cpp.Language == "C++", "C++ 构建错误解析错");
+
+            var lisp = FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(
+                @"D:\demo\c.lsp(3,2): error LSP003: 左括号没有闭合",
+                FreePressIde.Diagnostics.DiagnosticLanguages.Lisp, "AutoCAD", "构建", @"D:\demo\c.lsp");
+            Check(lisp != null && lisp.Line == 3 && lisp.Column == 2, "LISP 构建错误解析错");
+
+            var link = FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(
+                "x.obj : error LNK2019: unresolved external symbol _acrxEntryPoint",
+                FreePressIde.Diagnostics.DiagnosticLanguages.Cpp, "AutoCAD", "构建");
+            Check(link != null && link.Line == 0, "链接错误没有归入无行号诊断");
+
+            int before = FreePressIde.Diagnostics.DiagnosticHub.Snapshot().Count;
+            var again = FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(
+                @"D:\demo\A.cs(12,5): error CS0246: 找不到类型或命名空间名“Foo”",
+                FreePressIde.Diagnostics.DiagnosticLanguages.CSharp, "AutoCAD", "构建", @"D:\demo\A.csproj");
+            Check(again != null && again.RepeatCount >= 2, "重复诊断没有累加");
+            Check(FreePressIde.Diagnostics.DiagnosticHub.Snapshot().Count == before, "重复诊断被重复入表");
+
+            var ex = new InvalidOperationException("outer", new ArgumentException("inner"));
+            var reported = FreePressIde.Diagnostics.DiagnosticHub.ReportException(ex, "C#", "AutoCAD", "调试");
+            Check(reported != null && reported.Message.Contains("outer"), "异常报告缺少消息");
+            Check(reported.InnerException.Contains("inner"), "异常报告缺少内部异常");
+            Check(reported.Severity == FreePressIde.Editing.MarkerSeverity.Error, "异常报告级别不是错误");
+
+            string markdown = FreePressIde.Diagnostics.DiagnosticHub.ExportMarkdown();
+            Check(markdown.Contains("诊断报告") && markdown.Contains("CS0246"), "Markdown 导出不完整");
+            FreePressIde.Diagnostics.DiagnosticHub.Clear();
+            Note("C#/C++/LISP/链接错误、异常、去重、Markdown 导出均通过");
         }
 
         private static void TestFdclBinary()

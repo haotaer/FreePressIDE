@@ -376,7 +376,18 @@ namespace FreePressIde.Fdcl.AutoCAD
                 var doc = AcApp.DocumentManager.MdiActiveDocument;
                 if (doc == null) return false;
                 string expr = "(load \"" + bootstrapPath.Replace("\\", "/") + "\")";
-                doc.Editor.Command(expr);
+                // Editor.Command 只有 AutoCAD 有；中望/浩辰走 SendStringToExecute。
+                var commandMethod = doc.Editor != null
+                    ? doc.Editor.GetType().GetMethod("Command", new[] { typeof(string) })
+                    : null;
+                if (commandMethod != null)
+                {
+                    commandMethod.Invoke(doc.Editor, new object[] { expr });
+                }
+                else
+                {
+                    doc.SendStringToExecute(expr, true, false, false);
+                }
                 FdclSession.Log("垫片同步加载完成：" + bootstrapPath);
                 return true;
             }

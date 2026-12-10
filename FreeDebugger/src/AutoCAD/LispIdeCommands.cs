@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -323,7 +323,7 @@ namespace FreePress.Debugger.AutoCAD
         // ------------------------------------------------------------------
 
         /// <summary>执行 IDE 排队的加载/调试请求。必须在命令上下文中运行。</summary>
-        [CommandMethod("LSPEDIT_RUN", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPEDIT_RUN", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ExecutePendingLoad()
         {
             LoadRequest request = _pendingLoad;
@@ -374,7 +374,7 @@ namespace FreePress.Debugger.AutoCAD
             WriteOutcomeToCommandLine(outcome);
         }
 
-        [CommandMethod("LSPEDIT_EVAL", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPEDIT_EVAL", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ExecutePendingEval()
         {
             Document document = AcApp.DocumentManager.MdiActiveDocument;
@@ -421,7 +421,7 @@ namespace FreePress.Debugger.AutoCAD
         }
 
         /// <summary>编译 IDE 排队的源文件。必须在命令上下文中运行。</summary>
-        [CommandMethod("LSPCOMPILE_RUN", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPCOMPILE_RUN", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ExecutePendingCompile()
         {
             string source = _pendingSource;
@@ -438,7 +438,7 @@ namespace FreePress.Debugger.AutoCAD
         }
 
         /// <summary>把 IDE 排队的源文件编译打包成 VLX。必须在命令上下文中运行。</summary>
-        [CommandMethod("LSPCOMPILE_VLX_RUN", CommandFlags.NoHistory | CommandFlags.NoUndoMarker)]
+        [CommandMethod("LSPCOMPILE_VLX_RUN", CommandFlags.NoHistory | CadCompat.NoUndoMarker)]
         public static void ExecutePendingCompileVlx()
         {
             string source = _pendingVlxSource;
