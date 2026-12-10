@@ -22,7 +22,7 @@ namespace FreePress.Debugger.Plugins
         /// <summary>DLL 能加载，但不含本编辑器的 ILispIdePlugin 实现。</summary>
         public bool NoImplementation;
 
-        /// <summary>这是其它编辑器（飞诗 LispEdit）的插件，本编辑器不兼容。</summary>
+        /// <summary>这是其它 LISP 编辑器的插件，本编辑器不兼容。</summary>
         public bool ForeignEditor;
     }
 
@@ -61,7 +61,7 @@ namespace FreePress.Debugger.Core
         /// <summary>其它编辑器的主程序集名：这些 DLL 是它们的插件，二进制不兼容。</summary>
         private static readonly string[] ForeignEditorAssemblies =
         {
-            "LispEdit", "FeiShi", "FeiShiEditor", "LispEditor"
+            "LispEdit", "LispEditor"
         };
 
         private readonly List<ILispIdePlugin> _plugins = new List<ILispIdePlugin>();
@@ -255,13 +255,13 @@ namespace FreePress.Debugger.Core
                     {
                         if (!string.IsNullOrEmpty(foreign))
                         {
-                            // 飞诗 LispEdit 等其它编辑器的插件：程序集能读，但接口完全不兼容。
+                            // 其它 LISP 编辑器的插件：程序集能读，但接口完全不兼容。
                             report.Items.Add(new LispPluginLoadItem
                             {
                                 Name = fileName,
                                 FilePath = dlls[i],
                                 ForeignEditor = true,
-                                Error = "这是“" + foreign + "”（飞诗 LISP 编辑器）的插件，依赖它的主程序集，"
+                                Error = "这是外部 LISP 编辑器（" + foreign + "）的插件，依赖它的主程序集，"
                                     + "与本编辑器不兼容；请改放本编辑器的插件（实现 ILispIdePlugin）。"
                             });
                             report.ForeignEditorCount++;
@@ -305,7 +305,7 @@ namespace FreePress.Debugger.Core
             return report;
         }
 
-        /// <summary>判断 DLL 引用的是否为其它编辑器的主程序集（如飞诗 LispEdit）。</summary>
+        /// <summary>判断 DLL 引用的是否为其它 LISP 编辑器的主程序集。</summary>
         private static string DetectForeignEditor(Assembly assembly)
         {
             try

@@ -149,6 +149,25 @@ namespace FreePress.Debugger.AutoCAD
         }
 
         /// <summary>
+        /// 取当前最内层帧最近执行到的位置。调试会话出错时用它把“顶层表单起始行”
+        /// 收窄到真正出错的语句行；没有帧时返回 false。
+        /// </summary>
+        public static bool TryGetTopLocation(out string filePath, out int line)
+        {
+            filePath = string.Empty;
+            line = 0;
+            if (_frames.Count == 0)
+            {
+                return false;
+            }
+
+            Frame top = _frames[_frames.Count - 1];
+            filePath = top.File ?? string.Empty;
+            line = top.LastLine > 0 ? top.LastLine : top.StartLine;
+            return line > 0;
+        }
+
+        /// <summary>
         /// 插桩调用：(__freelsp_frame "文件" 行 "函数名" 起始行 结束行)
         /// 参数不足时按"文件/行/函数名"宽松处理，起始行用当前行、结束行用文件末尾。
         /// </summary>

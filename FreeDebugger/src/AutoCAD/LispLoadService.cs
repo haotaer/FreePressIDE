@@ -308,9 +308,8 @@ namespace FreePress.Debugger.AutoCAD
                 {
                     outcome.Success = false;
                     outcome.RawMessage = ex.Message;
-                    outcome.Line = form.Line;
-                    outcome.Column = form.Column;
-                    outcome.FriendlyMessage = "执行第 " + form.Line.ToString(CultureInfo.InvariantCulture) +
+                    ApplyPreciseLocation(outcome, form.Line, form.Column);
+                    outcome.FriendlyMessage = "执行第 " + (outcome.Line ?? form.Line).ToString(CultureInfo.InvariantCulture) +
                         " 行时 acedInvoke 调用失败：" + ex.Message;
                     outcome.Suggestion = "确认调试是在 LISPEDIT_RUN 命令上下文中执行。";
                     return;
@@ -325,8 +324,7 @@ namespace FreePress.Debugger.AutoCAD
                         outcome.Success = false;
                         outcome.Stopped = true;
                         outcome.RawMessage = payload;
-                        outcome.Line = form.Line;
-                        outcome.Column = form.Column;
+                        ApplyPreciseLocation(outcome, form.Line, form.Column);
                         outcome.FriendlyMessage = "调试已停止（用户在断点处停止）。";
                         outcome.Suggestion = string.Empty;
                         return;
@@ -334,8 +332,7 @@ namespace FreePress.Debugger.AutoCAD
 
                     outcome.Success = false;
                     outcome.RawMessage = payload;
-                    outcome.Line = form.Line;
-                    outcome.Column = form.Column;
+                    ApplyPreciseLocation(outcome, form.Line, form.Column);
                     ErrorExplanation explanation = LispErrorExplainer.Explain(payload);
                     outcome.FriendlyMessage = explanation.FriendlyMessage;
                     outcome.Suggestion = explanation.Suggestion;
@@ -349,6 +346,40 @@ namespace FreePress.Debugger.AutoCAD
             outcome.Success = true;
             outcome.FriendlyMessage = "调试运行完成。";
             outcome.Suggestion = string.Empty;
+        }
+
+        /// <summary>
+        /// 调试会话报错时优先用插桩轨迹的最内层位置，其次用最后一条 trace；
+        /// 两者都没有才退回顶层表单起始行。这样“函数体第 3 行出错”不会被报成文件第 1 行。
+        /// </summary>
+        private static void ApplyPreciseLocation(LoadOutcome outcome, int fallbackLine, int fallbackColumn)
+        {
+            string file;
+            int line;
+            if (LispFrameRuntime.TryGetTopLocation(out file, out line))
+            {
+                outcome.Line = line;
+                outcome.Column = 0;
+                if (!string.IsNullOrEmpty(file))
+                {
+                    outcome.FilePath = file;
+                }
+                return;
+            }
+
+            if (LispBreakpointRuntime.LastTraceLine > 0)
+            {
+                outcome.Line = LispBreakpointRuntime.LastTraceLine;
+                outcome.Column = 0;
+                if (!string.IsNullOrEmpty(LispBreakpointRuntime.LastTraceFile))
+                {
+                    outcome.FilePath = LispBreakpointRuntime.LastTraceFile;
+                }
+                return;
+            }
+
+            outcome.Line = fallbackLine;
+            outcome.Column = fallbackColumn;
         }
 
         private static string ParseResponse(string response, out bool ok)

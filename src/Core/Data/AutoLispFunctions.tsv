@@ -1276,8 +1276,8 @@ light	(c:light mode [options])		核心	-1	-1			创建、修改和删除光源和
 line:get-lwpoints	(line:get-lwpoints en0)		扩展库	1	1			生成多段线的点序			
 line:length	(line:length ent-line)		扩展库	1	1			求线段实体长度			
 line:mid	(line:mid ent-line)		扩展库	1	1			求线段实体中点坐标			
-LispEdit_GetSelectText	(LispEdit_GetSelectText)		核心	0	0			取得飞诗Lisp编辑器中当前选取的文字			
-LispEdit_InsertText	(LispEdit_InsertText text)		核心	1	1			将文字插入到飞诗Lisp编辑器当前文件			
+LispEdit_GetSelectText	(LispEdit_GetSelectText)		核心	0	0			取得外部 LISP 编辑器中当前选取的文字			
+LispEdit_InsertText	(LispEdit_InsertText text)		核心	1	1			将文字插入到外部 LISP 编辑器当前文件			
 list:-	(list:- lst1 lst2)		扩展库	2	2			两个列表各项差组成的列表，列表长度以参数中列表长度小的为准			
 list:add	(list:add lst1 lst2)		扩展库	2	2			两个列表各项相加之和组成的列表，列表长度以参数中列表长度小的为准. 参数:lst1,lst2:数字列表			
 list:assoclist-additem	(list:assoclist-additem lst value)		扩展库	2	2			添加关联表的元素,无替换			
