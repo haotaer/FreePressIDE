@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -233,7 +234,7 @@ namespace FreePress.Debugger.AutoCAD
                 // 进程级未处理异常：先落盘再上报，CAD 可能马上就结束了。
                 LispCrashLog.Write(exception, "AppDomain.UnhandledException"
                     + (e.IsTerminating ? "（进程即将终止）" : string.Empty));
-                Raise(".NET", "未处理异常：" + exception.GetType().Name + ": " + exception.Message);
+                Raise(BuildExceptionArgs(exception, "未处理异常"));
             });
         }
 
@@ -255,13 +256,65 @@ namespace FreePress.Debugger.AutoCAD
                 return;
             }
 
-            string prefix = string.IsNullOrEmpty(context) ? string.Empty : context + "：";
-            string message = prefix + exception.GetType().Name + ": " + exception.Message;
+            CadErrorEventArgs args = BuildExceptionArgs(exception, string.IsNullOrEmpty(context) ? string.Empty : context);
+            if (args == null) return;
             if (!string.IsNullOrEmpty(logPath))
             {
-                message += "（详情见 " + logPath + "）";
+                args.Message += "（详情见 " + logPath + "）";
             }
-            Raise(".NET", message);
+            Raise(args);
+        }
+
+        /// <summary>
+        /// 把 .NET 异常拆成界面能直接用的字段：类型/消息、内部异常链、完整栈、第一处有 PDB 的源码行。
+        /// 以前这里只拼了 Type + Message，插件在 CAD 里崩了只能看到一句话，找不到哪一行。
+        /// </summary>
+        private static CadErrorEventArgs BuildExceptionArgs(Exception exception, string prefix)
+        {
+            if (exception == null) return null;
+            var args = new CadErrorEventArgs
+            {
+                Source = ".NET",
+                Message = (string.IsNullOrEmpty(prefix) ? string.Empty : prefix + "：")
+                    + exception.GetType().Name + ": " + exception.Message
+            };
+
+            var inner = new StringBuilder();
+            Exception current = exception.InnerException;
+            int guard = 0;
+            while (current != null && guard++ < 8)
+            {
+                inner.AppendLine("  " + current.GetType().Name + ": " + current.Message);
+                current = current.InnerException;
+            }
+            if (inner.Length > 0)
+            {
+                args.Message += "  内部异常：" + inner.ToString().Trim();
+            }
+
+            string stack = exception.StackTrace ?? string.Empty;
+            args.Stack = stack;
+            try
+            {
+                var trace = new StackTrace(exception, true);
+                foreach (StackFrame frame in trace.GetFrames() ?? new StackFrame[0])
+                {
+                    if (frame == null) continue;
+                    string file = frame.GetFileName();
+                    int line = frame.GetFileLineNumber();
+                    if (!string.IsNullOrEmpty(file) && line > 0)
+                    {
+                        args.FilePath = file;
+                        args.Line = line;
+                        break;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 没有 PDB 或栈不可读时保留异常自带的 StackTrace 文本。
+            }
+            return args;
         }
 
         /// <summary>上报一条 AutoLISP 运行期错误（由 LISP 侧 *error* 监视器调用）。</summary>

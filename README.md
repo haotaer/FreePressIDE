@@ -588,6 +588,7 @@ FDCL 不再只能是明文 `.fdcl`：
 工程属性新增“调试（CAD / UG 联动）”：宿主 exe、启动命令、联动 FDCL、FDCL 键、环境变量、启动参数。
 
 - `工具 > 工程调试方案`（`project.debugPlan`）按工程类型给出宿主、构建步骤、`NETLOAD`/`arxload`/`(load)`/`NX Open` 命令和 FDCL 加载命令，可一键构建/启动宿主/复制命令，并可生成 AutoCAD `.scr` 启动脚本+报告文件。
+- C# 异常停止时补 `exceptionInfo`：类型/消息、内部异常、完整栈；AutoLISP 错误精确到嵌套表达式的行/列；CAD 内 .NET 未处理异常带 StackTrace 与第一处 PDB 行号。能力边界见 `docs/DEBUG-EXCEPTION-AUDIT-2026-12-10.md`。
 - F5 插件调试会采用工程属性里的宿主与环境变量，不再只存不用。
 
 详见 `docs/FDCL-BINARY-2026-12-09.md`。

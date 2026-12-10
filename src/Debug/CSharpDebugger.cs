@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 
 namespace FreePressIde.Debug
@@ -40,6 +41,12 @@ namespace FreePressIde.Debug
 
         /// <summary>reason == "exception" 时的异常描述（类型 + 消息），供"运行期错误"页直接显示。</summary>
         public string ExceptionText;
+
+        /// <summary>DAP exceptionInfo 给出的完整调用栈（可能为 null），比当前位置多了内层帧。</summary>
+        public string ExceptionStack;
+
+        /// <summary>内部异常链（ToString 形式），没有则为空。</summary>
+        public string ExceptionInner;
 
         /// <summary>true 表示这是异常中断，不是断点/单步。</summary>
         public bool IsException
@@ -407,6 +414,92 @@ namespace FreePressIde.Debug
                     : (!string.IsNullOrEmpty(desc) ? desc : "异常（调试器没有给出描述）");
             }
             return args;
+        }
+
+        /// <summary>
+        /// 补全异常信息：netcoredbg 的 stopped.text 只有 "Exception thrown: 'X' in Y.dll"，
+        /// 真正的 message、类型名、完整栈和内部异常要从 DAP 的 exceptionInfo 取。
+        /// 调用方必须在后台线程调用（Send 会等待 response，不能在 reader 线程里同步调）。
+        /// </summary>
+        public void EnrichException(DebugStopEventArgs args)
+        {
+            if (args == null || !args.IsException || args.ThreadId <= 0 || _proc == null) return;
+            try
+            {
+                string resp = Send("exceptionInfo", "{\"threadId\":" + args.ThreadId + "}");
+                ApplyExceptionInfo(args, resp);
+            }
+            catch
+            {
+                // netcoredbg 版本不支持 exceptionInfo 时保持 stopped 里的原文，不能影响断点流程。
+            }
+        }
+
+        /// <summary>把 DAP exceptionInfo 响应合并进停止事件；抽成静态方法便于自测。</summary>
+        public static void ApplyExceptionInfo(DebugStopEventArgs args, string responseJson)
+        {
+            if (args == null || string.IsNullOrEmpty(responseJson)) return;
+            using (JsonDocument doc = JsonDocument.Parse(responseJson))
+            {
+                JsonElement root = doc.RootElement;
+                JsonElement body;
+                if (!root.TryGetProperty("body", out body)) return;
+                JsonElement details;
+                bool hasDetails = body.TryGetProperty("details", out details);
+
+                string typeName = hasDetails ? GetJsonString(details, "typeName") : string.Empty;
+                string message = hasDetails ? GetJsonString(details, "message") : string.Empty;
+                string stackTrace = hasDetails ? GetJsonString(details, "stackTrace") : string.Empty;
+                string description = GetJsonString(body, "description");
+
+                if (!string.IsNullOrEmpty(message))
+                {
+                    args.ExceptionText = string.IsNullOrEmpty(typeName)
+                        ? message
+                        : typeName + ": " + message;
+                }
+                else if (!string.IsNullOrEmpty(description))
+                {
+                    args.ExceptionText = description;
+                }
+
+                if (hasDetails && details.TryGetProperty("innerException", out JsonElement inner)
+                    && inner.ValueKind == JsonValueKind.Array)
+                {
+                    var sb = new StringBuilder();
+                    foreach (JsonElement item in inner.EnumerateArray())
+                    {
+                        AppendInnerException(sb, item, "  ");
+                    }
+                    args.ExceptionInner = sb.ToString().TrimEnd();
+                }
+                args.ExceptionStack = stackTrace;
+            }
+        }
+
+        private static string GetJsonString(JsonElement element, string name)
+        {
+            JsonElement value;
+            return element.TryGetProperty(name, out value) && value.ValueKind == JsonValueKind.String
+                ? value.GetString() ?? string.Empty
+                : string.Empty;
+        }
+
+        private static void AppendInnerException(StringBuilder sb, JsonElement item, string indent)
+        {
+            string type = GetJsonString(item, "typeName");
+            string message = GetJsonString(item, "message");
+            sb.Append(indent).Append(string.IsNullOrEmpty(type) ? "InnerException" : type);
+            if (!string.IsNullOrEmpty(message)) sb.Append(": ").Append(message);
+            sb.AppendLine();
+            JsonElement inner;
+            if (item.TryGetProperty("innerException", out inner) && inner.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement child in inner.EnumerateArray())
+                {
+                    AppendInnerException(sb, child, indent + "  ");
+                }
+            }
         }
 
         private void SendNoWait(string command, string argsJson)

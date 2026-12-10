@@ -361,3 +361,20 @@ ps1 脚本实测运行通过（退出码 0，均输出"构建完成"）。
 
 ### 边界
 - 许可证/加密不是强 DRM；增量缓存不跟踪外部图片/脚本资源；`.scr` 的 NETLOAD 依赖 FILEDIA=0 的版本行为。
+
+## 十五、调试异常捕获审计与修正（2026-12-10）
+
+### 新增
+- `docs/DEBUG-EXCEPTION-AUDIT-2026-12-10.md`：C#/LISP/CAD/.NET/ARX/NX/FDCL 异常能力矩阵与边界。
+
+### 修改
+- `src/Debug/CSharpDebugger.cs`：`EnrichException` + `ApplyExceptionInfo`，从 DAP `exceptionInfo` 取 `details.message/typeName/stackTrace/innerException`，补齐 `ExceptionStack/ExceptionInner`。
+- `src/UI/Wpf/MainWindow.xaml.cs`：异常停止后先补详情，再把完整栈/内部异常写进“运行期错误”。
+- `src/Core/LispInterpreter.cs`：`LispList` 保留行/列，函数体直接复用解析节点；错误列不再固定 1，嵌套表达式按最内层行号报告。
+- `FreeDebugger/src/AutoCAD/CadErrorMonitor.cs`：.NET 未处理异常/主动上报补内部异常链、`Exception.StackTrace`、第一处 PDB 文件行。
+- `src/SelfTest.cs`：LISP 函数体内行/列断言；C# `exceptionInfo` 消息/内部异常/完整栈断言。
+
+### 实测
+- 真实 netcoredbg 抛 `MyEx("outer-boom", inner "inner-boom")`：修前只显示 `Exception thrown: 'MyEx' in ThrowApp.dll`；修后 `MyEx: outer-boom` + `Program.cs:line 4` + inner。
+- LISP `(defun ... (/ x 0))`：修前报 1:1，修后报 3:3。
+- IDE `--selftest` 44 条全通过；`FreeDebugger` AutoCAD 构建通过。

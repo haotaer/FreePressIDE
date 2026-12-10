@@ -961,10 +961,12 @@ namespace FreePressIde
             interp.BeginSession(file2);
             interp.ExecuteText(File.ReadAllText(file2), file2);
             Check(interp.LastError != null, "函数体内出错没记录");
+            Check(interp.LastError.Line == 2, "函数体内错误行应为 2，实际 " + interp.LastError.Line);
+            Check(interp.LastError.Column > 1, "函数体内错误列应指向具体表达式，实际 " + interp.LastError.Column);
             Check(interp.LastError.Stack.IndexOf("es:bad", StringComparison.OrdinalIgnoreCase) >= 0,
                 "调用栈里没有 es:bad：" + interp.LastError.Stack);
             interp.EndSession();
-            Note("除零报在第 " + 2 + " 行；函数体内出错调用栈含 es:bad");
+            Note("除零报在第 2 行；函数体内出错也精确到第 2 行/列，调用栈含 es:bad");
         }
 
         private static void TestLispDebugReportsIssue()
@@ -1049,7 +1051,24 @@ namespace FreePressIde
 
             Check(new FreePressIde.Debug.CSharpDebugger().BreakOnAllExceptions,
                 "C# 调试器默认应捕获所有异常（filters=all）");
-            Note("exception → NullReferenceException；breakpoint 不误判");
+
+            // exceptionInfo：netcoredbg 的 stopped.text 只有 "Exception thrown..."，真正消息/内部异常在这里
+            var enriched = new FreePressIde.Debug.DebugStopEventArgs
+            {
+                Reason = "exception",
+                ThreadId = 7,
+                ExceptionText = "Exception thrown: 'MyEx' in ThrowApp.dll"
+            };
+            const string info = "{\"type\":\"response\",\"success\":true,\"body\":{\"exceptionId\":\"MyEx\","
+                + "\"description\":\"Exception thrown: 'MyEx' in ThrowApp.dll\",\"details\":{"
+                + "\"message\":\"outer-boom\",\"typeName\":\"MyEx\","
+                + "\"stackTrace\":\"   at P.Boom() in Program.cs:line 4\","
+                + "\"innerException\":[{\"message\":\"inner-boom\",\"typeName\":\"InvalidOperationException\"}]}}}";
+            FreePressIde.Debug.CSharpDebugger.ApplyExceptionInfo(enriched, info);
+            Check(enriched.ExceptionText == "MyEx: outer-boom", "异常消息没有取到：" + enriched.ExceptionText);
+            Check(enriched.ExceptionStack != null && enriched.ExceptionStack.Contains("Program.cs:line 4"), "异常完整栈没有取到");
+            Check(enriched.ExceptionInner != null && enriched.ExceptionInner.Contains("inner-boom"), "内部异常没有取到");
+            Note("exception → NullReferenceException；breakpoint 不误判；exceptionInfo 补齐消息/内部异常/完整栈");
         }
 
         private static void TestFdclCatalog()

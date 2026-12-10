@@ -5485,6 +5485,17 @@ namespace FreePressIde
         /// </summary>
         private void ReportCSharpException(DebugStopEventArgs e, string file, int line)
         {
+            string stackText = debugStack != null ? debugStack.Text : string.Empty;
+            if (!string.IsNullOrEmpty(e.ExceptionStack))
+            {
+                stackText = string.IsNullOrEmpty(stackText)
+                    ? e.ExceptionStack
+                    : stackText.TrimEnd() + Environment.NewLine + e.ExceptionStack.TrimEnd();
+            }
+            if (!string.IsNullOrEmpty(e.ExceptionInner))
+            {
+                stackText = stackText.TrimEnd() + Environment.NewLine + "内部异常：" + Environment.NewLine + e.ExceptionInner;
+            }
             var issue = new CadRuntimeIssue
             {
                 TimeUtc = DateTime.UtcNow,
@@ -5492,7 +5503,7 @@ namespace FreePressIde
                 Message = string.IsNullOrEmpty(e.ExceptionText) ? "未处理异常" : e.ExceptionText,
                 FilePath = file ?? string.Empty,
                 Line = line,
-                Stack = debugStack != null ? debugStack.Text : string.Empty
+                Stack = stackText
             };
 
             // 用 StackTraceParser 把异常文本里的帧拆出来：能拿到"源码文件:行"就以它为跳转目标，
@@ -5503,15 +5514,15 @@ namespace FreePressIde
                 var frames = FreePressIde.Editing.StackTraceParser.Parse(rawStack);
                 if (frames.Count > 0)
                 {
-                    var stackText = new System.Text.StringBuilder();
+                    var parsedStack = new System.Text.StringBuilder();
                     foreach (var frame in frames)
                     {
-                        stackText.AppendLine("   at " + frame.Function
+                        parsedStack.AppendLine("   at " + frame.Function
                             + (string.IsNullOrEmpty(frame.FilePath)
                                 ? string.Empty
                                 : " in " + frame.FilePath + ":" + frame.Line));
                     }
-                    issue.Stack = stackText.ToString();
+                    issue.Stack = parsedStack.ToString();
                     var located = frames.FirstOrDefault(f =>
                         !string.IsNullOrEmpty(f.FilePath) && f.Line > 0
                         && f.FilePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
@@ -5576,6 +5587,7 @@ namespace FreePressIde
                 int line = 0;
                 try
                 {
+                    if (e.IsException) _csDebugger?.EnrichException(e);
                     var stack = _csDebugger?.GetStack();
                     if (stack != null && stack.Count > 0)
                     {

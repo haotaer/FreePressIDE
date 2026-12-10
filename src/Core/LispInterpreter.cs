@@ -42,8 +42,16 @@ namespace FreePress.Debugger.Core
             public List<string> Params = new List<string>();      // 形式参数
             public List<string> Locals = new List<string>();      // / 局部变量
             public List<string> Body = new List<string>();        // 原始 body 文本
+            public List<object> BodyNodes = new List<object>();   // 原始 body 节点（保留行/列）
             public string FilePath;
             public int Line;
+        }
+
+        /// <summary>带源码位置的列表节点：解析后仍记得自己从哪一行哪一列开始。</summary>
+        private sealed class LispList : List<object>
+        {
+            public int Line;
+            public int Column;
         }
 
         /// <summary>字符串字面量（带引号），与符号（裸 string）区分，求值时自求值。</summary>
@@ -160,6 +168,7 @@ namespace FreePress.Debugger.Core
         /// <summary>最近一次求值真正走到的位置（异常定位靠它，比 _currentLine 更准）。</summary>
         private string _evalFile = string.Empty;
         private int _evalLine;
+        private int _evalColumn = 1;
 
         /// <summary>最近一次运行的错误（带文件/行/列/函数/调用栈）。没有错误时为 null。</summary>
         public LispRuntimeIssue LastError { get; private set; }
@@ -466,7 +475,7 @@ namespace FreePress.Debugger.Core
             issue.Message = ex == null ? "未知错误" : ex.Message;
             issue.FilePath = !string.IsNullOrEmpty(_evalFile) ? _evalFile : (fallbackFile ?? string.Empty);
             issue.Line = _evalLine > 0 ? _evalLine : _currentLine;
-            issue.Column = 1;
+            issue.Column = _evalColumn > 0 ? _evalColumn : 1;
             issue.Code = ex is LispRuntimeError ? "LISP-RUNTIME" : "LISP-HOST";
             if (_stack.Count > 0)
             {
@@ -721,8 +730,28 @@ namespace FreePress.Debugger.Core
             return ReadNode(expression, ref pos);
         }
 
-        private static void SkipWs(string s, ref int pos)
+        /// <summary>把字符偏移换成 1-based 行/列；只用于解析时记录节点位置。</summary>
+        private static void GetPosition(string text, int pos, out int line, out int column)
         {
+            line = 1;
+            column = 1;
+            if (string.IsNullOrEmpty(text)) return;
+            if (pos > text.Length) pos = text.Length;
+            for (int i = 0; i < pos; i++)
+            {
+                if (text[i] == '\n')
+                {
+                    line++;
+                    column = 1;
+                }
+                else
+                {
+                    column++;
+                }
+            }
+        }
+
+        private static void SkipWs(string s, ref int pos)        {
             while (pos < s.Length)
             {
                 char c = s[pos];
@@ -753,8 +782,11 @@ namespace FreePress.Debugger.Core
             char c = s[pos];
             if (c == '(')
             {
+                int start = pos;
                 pos++;
-                List<object> list = new List<object>();
+                int lineNo, columnNo;
+                GetPosition(s, start, out lineNo, out columnNo);
+                LispList list = new LispList { Line = lineNo, Column = columnNo };
                 SkipWs(s, ref pos);
                 while (pos < s.Length && s[pos] != ')')
                 {
@@ -778,9 +810,15 @@ namespace FreePress.Debugger.Core
             }
             if (c == '\'')
             {
+                int start = pos;
                 pos++;
                 object quoted = ReadNode(s, ref pos);
-                return new List<object> { "quote", quoted };
+                int lineNo, columnNo;
+                GetPosition(s, start, out lineNo, out columnNo);
+                LispList quoteList = new LispList { Line = lineNo, Column = columnNo };
+                quoteList.Add("quote");
+                quoteList.Add(quoted);
+                return quoteList;
             }
             if (c == '"')
             {
@@ -839,6 +877,14 @@ namespace FreePress.Debugger.Core
 
         private object Eval(object node, Env env, string file, int line, Env callerEnv, int depth)
         {
+            // 列表节点自带源码位置：嵌套表达式出错时用最内层列表的行/列，
+            // 而不是整个 defun 的起始行。
+            LispList located = node as LispList;
+            if (located != null)
+            {
+                if (located.Line > 0) line = located.Line;
+                if (located.Column > 0) _evalColumn = located.Column;
+            }
             // 记录"真正在求值的位置"：异常一抛出来，这里就是出错点。
             if (!string.IsNullOrEmpty(file))
             {
@@ -1171,6 +1217,7 @@ namespace FreePress.Debugger.Core
             for (int i = bodyStart; i < list.Count; i++)
             {
                 fn.Body.Add(ToRawText(list[i]));
+                fn.BodyNodes.Add(list[i]);
             }
             return fn;
         }
@@ -1260,7 +1307,7 @@ namespace FreePress.Debugger.Core
                     }
                     for (int i = 0; i < fn.Body.Count; i++)
                     {
-                        object bodyNode = ParseOne(fn.Body[i]);
+                        object bodyNode = i < fn.BodyNodes.Count ? fn.BodyNodes[i] : ParseOne(fn.Body[i]);
                         result = Eval(bodyNode, callEnv, fn.FilePath, fn.Line, callEnv, depth + 1);
                     }
                 }

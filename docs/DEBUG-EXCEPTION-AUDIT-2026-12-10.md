@@ -1,0 +1,76 @@
+# 调试异常捕获能力审计（2026-12-10）
+
+结论：**不是“所有异常都能完整拿到”**。托管 C# 与 IDE 内 LISP 已经能拿到类型、消息、栈和源码行；CAD 运行时受 AutoLISP 本身限制，只能做到“消息 + 最后执行位置”；C++/ARX/NX 没有内置源码级异常捕获，仍要靠 VS 附加。
+
+## 1. 能力矩阵
+
+| 场景 | 异常类型/消息 | 内部异常 | 调用栈 | 文件:行 | 列 | 备注 |
+|---|---|---|---|---|---|---|
+| IDE 调试 C# 插件（netcoredbg） | ✅ 类型 + 消息 | ✅ 本轮补齐 | ✅ DAP 帧 + exceptionInfo 完整栈 | ✅ 第一处有源码的帧 | ❌ | 默认 `filters=all`，first-chance 与未处理都停 |
+| IDE 内 LISP 解释器 | ✅ | ❌（LISP 无此概念） | ✅ 函数/文件/行 | ✅ 本轮精确到嵌套表达式 | ✅ | 不再固定报 defun 起始行 |
+| AutoCAD 内 AutoLISP（调试会话） | ✅ `*error*` 消息 | ❌ | ✅ `LispFrameRuntime` | ✅ 最后执行行 | ❌ | 依赖插桩轨迹 `LispBreakpointRuntime` |
+| AutoCAD 内 AutoLISP（普通加载） | ✅ | ❌ | 部分 | ⚠️ 只有最后加载文件，行号常为 0 | ❌ | `*error*` 本身不提供行号 |
+| AutoCAD 内 .NET 插件（未处理） | ✅ 类型 + 消息 | ✅ 本轮补齐 | ✅ `Exception.StackTrace` | ✅ 第一处有 PDB 的帧 | ❌ | 仅未处理异常或主动 `ReportException` |
+| ARX C++ / NXOpen C++ / NX .NET | ❌ | ❌ | ❌ | ❌ | ❌ | IDE 只负责构建/启动/加载，源码级调试用 VS 附加 |
+| FDCL 窗体事件异常 | ✅ 消息 | ❌ | ❌ | ❌ | ❌ | 目前只写 `Fdcl.log`，未并入“运行期错误”页 |
+
+## 2. 本轮修掉的三个硬缺口
+
+### 2.1 C# 异常只剩一句 “Exception thrown…”
+
+netcoredbg 的 `stopped.text` 只有 `Exception thrown: 'MyEx' in ThrowApp.dll`，没有 message、内部异常和完整栈。现在停止后追加 DAP `exceptionInfo`：
+
+- `details.message` → 真正的异常消息；
+- `details.innerException` → 内部异常链；
+- `details.stackTrace` → 完整栈（含 `Program.cs:line 4`）；
+- 失败时保持原 `stopped.text`，不影响断点流程。
+
+自测样例（真实 netcoredbg + 故意抛 `MyEx("outer-boom", inner "inner-boom")`）：
+
+```text
+BEFORE: Exception thrown: 'MyEx' in ThrowApp.dll
+AFTER : MyEx: outer-boom
+STACK : at P.Boom() in Program.cs:line 4
+INNER : InvalidOperationException: inner-boom
+```
+
+### 2.2 LISP 函数体内错误只报 defun 行
+
+解释器原来不保留嵌套列表的行号，`(/ x 0)` 在函数第 3 行也会报第 1 行。现在解析出的列表节点带 `Line/Column`，求值时取最内层节点：
+
+```text
+(defun fp:bad (x)      ; 1
+  (setq y 1)           ; 2
+  (/ x 0))             ; 3 ← 现在报 3:3，原来报 1:1
+```
+
+### 2.3 CAD 内 .NET 未处理异常没有位置
+
+`CadErrorMonitor` 原来只拼 `Type: Message`。现在补：
+
+- 内部异常链；
+- `Exception.StackTrace` 文本；
+- `new StackTrace(exception, true)` 找第一处有 PDB 的文件/行，直接写进桥记录，IDE 可跳转。
+
+## 3. 仍然拿不到的内容
+
+- C# 自定义异常字段、`HResult`、线程/进程信息、异步逻辑栈、native 帧；局部变量只取 DAP `scopes[0]`，没有 Arguments/`this` 的独立分组。
+- AutoLISP 没有异常对象，`*error*` 只有消息；被 `vl-catch-all-apply` 捕获的错误不会触发 `*error*`，IDE 看不到。
+- CAD 普通加载时行号依赖最后加载文件，无法精确定位；要精确行号必须先开调试会话（插桩轨迹）。
+- ARX/NX 的 C++ 异常、访问冲突、NXOpen 内部异常不在 IDE 捕获范围；只能 VS 附加或看宿主日志。
+- FDCL 事件处理里的异常目前只进日志，没有统一上报。
+
+## 4. 自测
+
+- IDE `--selftest` 44 条全通过；其中：
+  - `LISP 异常带位置` 现在断言函数体内 `Line=2` 且 `Column>1`；
+  - `C# 调试器异常停机解析` 新增 `exceptionInfo` 的消息/内部异常/完整栈断言。
+- 真实 netcoredbg 样例验证通过（上节输出）。
+- `FreeDebugger` AutoCAD 平台构建通过；`ProjectMgmtCheck`、`--menutest` 仍全通过。
+
+## 5. 建议的后续优先级
+
+1. C# 异常详情面板：把 `exceptionInfo` 的 `details` 结构化显示（类型/消息/内部异常/栈），而不是拼进一行。
+2. LISP 错误暂停时带变量快照（现在错误中断只有错误文本，没有当时的局部变量）。
+3. FDCL 事件异常接入 `CadErrorMonitor`，与 LISP/.NET 错误同页显示。
+4. ARX/NX 只做“构建 + 启动 + 命令注入”，不承诺源码级异常捕获；需要时明确提示用 VS 附加。
