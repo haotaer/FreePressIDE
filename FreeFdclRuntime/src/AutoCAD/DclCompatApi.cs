@@ -531,7 +531,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
                 case "setfocus": host.SetFocus(key); return Lisp.ToT();
                 case "redraw":
-                case "forceupdatenow": el.InvalidateVisual(); return Lisp.ToT();
+                case "forceupdatenow":
+                    el.InvalidateVisual();
+                    host.RaiseEvent(key, "#OnPaint", null);
+                    return Lisp.ToT();
                 case "showtooltip":
                 {
                     el.ToolTip = Str(a, arg) ?? string.Empty;
