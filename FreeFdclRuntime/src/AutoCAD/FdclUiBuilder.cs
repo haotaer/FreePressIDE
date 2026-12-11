@@ -246,7 +246,14 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (element != null)
             {
                 FdclControl control;
-                if (Owners.TryGetValue(element, out control)) ApplyControlColors(element, control);
+                if (Owners.TryGetValue(element, out control))
+                {
+                    ApplyControlColors(element, control);
+                    // 主题是在建完之后才套的，会把渐变底色刷回纯色；这里补一遍特效，
+                    // 让 gradient / border / glow / shadow 仍然是最后说话的那个。
+                    // （没有渐变时 ApplyEffects 不会改写底色，安全。）
+                    ApplyEffects(element, control);
+                }
             }
             foreach (object child in LogicalTreeHelper.GetChildren(node))
             {

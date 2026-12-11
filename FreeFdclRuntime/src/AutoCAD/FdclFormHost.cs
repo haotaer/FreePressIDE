@@ -647,6 +647,40 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!string.IsNullOrEmpty(key) && Tiles.TryGetValue(key, out element)) element.IsEnabled = enabled;
         }
 
+        /// <summary>
+        /// 灌下拉框/列表项并选中第 index 项（-1 表示不改选中）。
+        /// 独立进程模式下 CAD 侧没有本地控件，只能靠宿主执行这一步。
+        /// </summary>
+        public bool SetItems(string key, IList<string> items, int index)
+        {
+            FrameworkElement element = Tile(key);
+            if (element == null) return false;
+
+            var combo = element as ComboBox;
+            if (combo != null)
+            {
+                combo.Items.Clear();
+                if (items != null) foreach (string item in items) combo.Items.Add(item);
+                if (index >= 0 && index < combo.Items.Count) combo.SelectedIndex = index;
+                else if (combo.Items.Count > 0 && combo.SelectedIndex < 0) combo.SelectedIndex = 0;
+                object value = combo.SelectedIndex;
+                Values[key] = value;
+                return true;
+            }
+
+            var list = element as ListBox;
+            if (list != null)
+            {
+                list.Items.Clear();
+                if (items != null) foreach (string item in items) list.Items.Add(item);
+                if (index >= 0 && index < list.Items.Count) list.SelectedIndex = index;
+                else if (list.Items.Count > 0 && list.SelectedIndex < 0) list.SelectedIndex = 0;
+                Values[key] = list.SelectedIndex;
+                return true;
+            }
+            return false;
+        }
+
         public FrameworkElement Tile(string key)
         {
             FrameworkElement element;

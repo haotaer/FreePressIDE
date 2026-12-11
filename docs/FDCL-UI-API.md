@@ -34,7 +34,14 @@
 - 取值类函数（`fdcl:ui-value`、`fdcl:ui-get`）返回的也是表，比较前记得取 `(car ...)`。
 
 现成范例：`examples/fdcl-all-controls.lsp`，一条 `FDC` 命令铺出全部 61 类控件，
-`FDCB` 只构建不显示，用来验证环境和看属性。
+`FDCB` 只构建不显示（用来验证环境和看属性），`FDCC` 关闭已经打开的演示窗口。
+界面是明亮高饱和风：窗口浅灰底（`theme=light`），5 列对应 5 个色系（紫罗兰 / 天青 /
+翠绿 / 琥珀 / 玫红），每格都是同色系浅→深渐变 + 描边 + 外发光或投影；字色按控件类型分：
+卡片、文本块这类整块上色的用白字，按钮、输入框、下拉框这类白底控件用同色系深色字，
+所以不会出现白字压白底看不清。底部一条青蓝渐变状态条 + 玫红渐变「关闭对话框」按钮。
+脚本给每个控件都起了唯一的键（`t01`…`t61`）并各自绑了回调：点按钮、改输入框，
+底部状态条和命令行会同时报出「点到了谁、它现在是什么值」，可以直接照着抄事件写法。
+窗口重复打开只会有第二层保险——`FDC` 发现已经开着就只把那张切到前面，不会另开一张。
 
 ## 函数表
 
@@ -44,6 +51,7 @@
 | `(fdcl:ui-add 表单 "类型" "键" x y w h "标签" ["k=v" ...])` | 加控件；容器内的子控件同样用绝对坐标 |
 | `(fdcl:ui-show 表单)` | 非模态显示，返回 T |
 | `(fdcl:ui-close 表单 ["原因"])` | 关闭，原因会传给 `#close` 回调 |
+| `(fdcl:ui-hide 表单)` | 只隐藏窗口，控件、已填的值、键位全部保留；`ui-show` 可原样显示回来（"拾取对象"必须先腾开窗口时用） |
 | `(fdcl:ui-set 表单 "键" "属性" "值")` | 运行期改属性：`value` `text` `enabled` `visible` `focus` `background` |
 | `(fdcl:ui-get 表单 "键" ["属性"])` | 取值，默认取 `value`；也支持 `enabled` `visible` |
 | `(fdcl:ui-value 表单 "键")` | 取控件当前值（字符串），等价 `ui-get` 的 `value` |
@@ -51,7 +59,8 @@
 | `(fdcl:ui-theme ["classic|light|dark"])` | 切换/查询主题，返回主题名 |
 | `(fdcl:ui-message "内容" ["标题"])` | 现代风格提示框 |
 | `(fdcl:ui-list)` | 列出当前由 LISP 建的表单：`"句柄|标题|是否显示"` |
-| `(fdcl:ui-items 表单 "键" '("A" "B") [索引])` | 给 ComboBox / ListBox 灌选项 |
+| `(fdcl:ui-items 表单 "键" '("A" "B") [索引])` | 给 ComboBox / ListBox 灌选项；**独立滤镜模式下同样有效**（走宿主），索引用来默认选中 |
+| `(fdcl:prewarm)` | 预热独立界面宿主。命令一开始就调用，等 `ui-show` 时窗口 200~300ms 就出来 |
 | `(fdcl:ui-grid 表单 "键" '("列A" "列B") '(("a" "b") ("c" "d")))` | 一次性灌表头 + 行 |
 | `(fdcl:ui-tree 表单 "键" '("根" ("子1" ("孙1")) "子2"))` | 递归灌树 |
 | `(fdcl:ui-progress 表单 "键" 62.5)` | 设进度 0–100 |
@@ -142,7 +151,21 @@ FDCL 专有参数集中登记在 `FdclDefaults`（运行时与设计器共用同
 - `classic` = 经典对话框观感：字体 `MS Shell Dlg`、字号 10、系统对话框底色、直角。
   取值就是 Windows 系统对话框的常规配置（`MS Shell Dlg` / `lfHeight=-10`）。
 - `light` / `dark` = 本项目现代皮肤：圆角、强调色、悬停/按下态、深色下拉浮层。
+- **不写 `theme=`、也不给颜色属性时，自动跟随 FreePress（FreePresstools）当前主题**：
+  读 `user\FreePress.ini` 的 `[ThemeManager]SkinTheme` 与 `Theme\<主题名>.theme` 里的
+  `BackgroundColor` / `CardColor` / `ForegroundColor|TextColor` / `BorderColor` / `AccentColor`。
+  只借它的颜色，字号/圆角等排版仍是 Fdcl 自己的，所以不会变成小字号老界面。
 - 主题只影响外观，不改变控件尺寸与坐标，所以同一个表单切主题不会串位。
+
+## 独立进程与「秒开」
+
+- 对话框默认在 `FreeFdclHost.exe` 里渲染，CAD 只持有数据与回调：宿主崩了最多窗没了，CAD 不受影响。
+- 宿主是**热复用**的：第一次拉起后常驻待命，窗口关掉进程不退，下次开窗直接建窗（实测 200~300ms，
+  63 控件的大表单 600ms 左右）。CAD 退出时它跟着退。
+- 冷启动（进程 + WPF 初始化）约 1 秒。命令一开始就调 `(fdcl:prewarm)`，
+  用户选图/填参数那几秒足够宿主起完，真正 `ui-show` 时走的都是热路径。
+- `fdcl:ui-add` 之后、`fdcl:ui-show` 之前的所有属性都只是模型改动，不产生进程通信；
+  `ui-show` 一次性把整张表单交给宿主。
 
 ## 设计器联动
 

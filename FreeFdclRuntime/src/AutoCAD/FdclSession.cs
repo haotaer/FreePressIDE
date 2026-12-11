@@ -328,11 +328,14 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
             if (doc == null) return;
 
-            string command;
-            if (string.IsNullOrEmpty(closeReason))
-                command = "(fdcl:_ev \"" + Escape(handler) + "\") ";
-            else
-                command = "(fdcl:_evbtn \"" + Escape(handler) + "\" \"" + Escape(formPath) + "\") ";
+            // 只用 fdcl:_ev 派发。以前按有无 closeReason 走 fdcl:_evbtn，一旦垫片里
+            // _evbtn 没定义（历史版本、半截加载、用户换过垫片），点按钮只会在命令行丢一句
+            // "no function definition: FDCL:_EVBTN"，界面一点反应都没有。
+            // 再保险一层：_ev 本身也调不到时，直接 vl-catch-all-apply 调处理函数，
+            // 保证"点了就有反应"。按钮点完要不要关窗，由处理函数自己 (fdcl:ui-close) 决定。
+            string name = Escape(handler);
+            string command = "(progn (if (vl-catch-all-error-p (vl-catch-all-apply 'fdcl:_ev (list \"" + name + "\"))) "
+                             + "(vl-catch-all-apply '" + name + " nil)) (princ)) ";
 
             try
             {

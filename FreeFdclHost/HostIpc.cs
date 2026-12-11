@@ -5,6 +5,8 @@ using System.IO.Pipes;
 using System.Text;
 using System.Threading;
 using System.Windows.Threading;
+using FreePressIde.Fdcl;
+using FreePressIde.Fdcl.AutoCAD;
 
 namespace FreeFdclHost
 {
@@ -20,9 +22,106 @@ namespace FreeFdclHost
         private static readonly object EvtGate = new object();
         private static Dispatcher _dispatcher;
 
+        private static readonly Queue<KeyValuePair<int, string>> Outbox = new Queue<KeyValuePair<int, string>>();
+        private static readonly object OutGate = new object();
+        private static Thread _writer;
+        private static int _pending;
+
+        /// <summary>
+        /// 表单代次。每换一张表单 +1：还在排队/正在写的旧事件只属于上一张表单，
+        /// 必须丢掉，绝不能串到下一张表单的管道里。
+        /// </summary>
+        private static int _gen;
+
+        /// <summary>
+        /// 关窗前把还没发出去的事件一次写完，最多等 timeoutMs。
+        /// 不等就可能出现：CAD 还没收到 "D"（窗口已关闭），宿主已经把事件管道丢掉，
+        /// CAD 侧就以为窗口还开着，下次 ui-show 变成去激活一个不存在的窗口。
+        /// 写到独立的线程里等，是为了"CAD 那边没在收"时也绝不把 UI 线程钉死。
+        /// </summary>
+        public static void FlushNow(int timeoutMs)
+        {
+            List<string> lines = null;
+            int gen;
+            lock (OutGate)
+            {
+                gen = _gen;
+                if (Outbox.Count > 0)
+                {
+                    lines = new List<string>();
+                    while (Outbox.Count > 0)
+                    {
+                        KeyValuePair<int, string> item = Outbox.Dequeue();
+                        if (item.Key == gen) lines.Add(item.Value);
+                    }
+                }
+                _pending = 0;
+            }
+            if (lines == null || lines.Count == 0) return;
+
+            NamedPipeClientStream evt = _evt;
+            if (evt == null) return;
+
+            var thread = new Thread(delegate ()
+            {
+                try
+                {
+                    foreach (string line in lines)
+                    {
+                        byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+                        evt.Write(bytes, 0, bytes.Length);
+                    }
+                    evt.Flush();
+                }
+                catch (Exception ex)
+                {
+                    // 管道已经被下一次开窗接管/关闭属于正常现象，不当错误报
+                    if (!(ex is ObjectDisposedException) && ex.Message.IndexOf("closed pipe", StringComparison.OrdinalIgnoreCase) < 0)
+                        FdclSession.Log("关窗前补发事件失败：" + ex.Message);
+                }
+            });
+            thread.IsBackground = true;
+            thread.Name = "fdcl-evt-flush";
+            thread.Start();
+            thread.Join(timeoutMs);
+        }
+
         public static FreePressIde.Fdcl.AutoCAD.FdclFormHost Form;
 
         public static void Attach(Dispatcher dispatcher) { _dispatcher = dispatcher; }
+
+        /// <summary>
+        /// 热宿主换一张表单前清场：断掉上一张表单的事件管道、丢掉表单引用。
+        /// 不清的话，新表单的事件会写到上一张表单已经废掉的管道里。
+        /// </summary>
+        public static void ResetForNextForm()
+        {
+            Form = null;
+            NamedPipeClientStream evt;
+            lock (OutGate)
+            {
+                // 代次 +1：残留的旧事件自然失效（写之前会核对代次），不再跨表串数据
+                _gen++;
+                Outbox.Clear();
+                _pending = 0;
+            }
+            lock (EvtGate)
+            {
+                evt = _evt;
+                _evt = null;
+            }
+            if (evt == null) return;
+
+            // 管道上可能还有写操作卡着（CAD 没在收），Dispose 会等它；
+            // 所以丢到后台去释放，绝不能把关闭流程/UI 线程挂在上面。
+            var releaser = new Thread(delegate ()
+            {
+                try { evt.Dispose(); } catch { }
+            });
+            releaser.IsBackground = true;
+            releaser.Name = "fdcl-evt-release";
+            releaser.Start();
+        }
 
         // ---------------- 事件推送 ----------------
 
@@ -30,12 +129,85 @@ namespace FreeFdclHost
         {
             var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.None);
             client.Connect(timeoutMs);
-            _evt = client;
+            lock (EvtGate) { _evt = client; }
+        }
+
+        /// <summary>
+        /// 同步试连事件管道（短超时）。CAD 侧总是先建好 evt 服务端再拉起宿主，
+        /// 所以正常情况 1ms 就连上；连上之后事件顺序、关窗回传都变得确定。
+        /// </summary>
+        public static bool TryConnectEvents(string pipeName, int timeoutMs)
+        {
+            try
+            {
+                ConnectEvents(pipeName, timeoutMs);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("事件管道同步连接失败（转后台重试）：" + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 后台重试连接事件管道：CAD 侧可能晚几百毫秒才连上，
+        /// 以前只试一次（5s）失败就永远没有事件，表现为「点了没反应」。
+        /// </summary>
+        public static void ConnectEventsInBackground(string pipeName, int attempts, int timeoutMs)
+        {
+            var thread = new Thread(delegate ()
+            {
+                for (int i = 0; i < attempts; i++)
+                {
+                    try
+                    {
+                        ConnectEvents(pipeName, timeoutMs);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (i == attempts - 1) FdclSession.Log("事件管道连接失败：" + ex.Message);
+                    }
+                }
+            });
+            thread.IsBackground = true;
+            thread.Name = "fdcl-evt-connect";
+            thread.Start();
         }
 
         public static void SendEvent(string handler, string formPath, string closeReason)
         {
             Write("E\t" + B64(handler) + "\t" + B64(closeReason) + "\t" + B64(formPath));
+            ArmCancelWatchdog(handler);
+        }
+
+        /// <summary>
+        /// 「取消」类按钮只干一件事：关窗。万一 CAD 侧回调没派出去（命令忙、垫片丢了事件），
+        /// 窗口绝不能就此关不掉——1.5 秒还没关，就由宿主自己关，保证用户永远能退出界面。
+        /// 只对键名里带 /cancel 的按钮生效，「拾取对象」这种只隐藏的按钮不受影响。
+        /// </summary>
+        private static void ArmCancelWatchdog(string handler)
+        {
+            if (string.IsNullOrEmpty(handler)) return;
+            if (handler.IndexOf("/cancel#", StringComparison.OrdinalIgnoreCase) < 0) return;
+            var t = new Thread(delegate ()
+            {
+                try
+                {
+                    Thread.Sleep(1500);
+                    FreePressIde.Fdcl.AutoCAD.FdclFormHost form = Form;
+                    if (form == null || form.Window == null || !form.Window.IsVisible) return;
+                    FdclSession.Log("[host] 取消类按钮 1.5s 未关窗，宿主兜底关闭");
+                    Action close = delegate { try { form.Close("cancel"); } catch { } };
+                    Dispatcher d = _dispatcher;
+                    if (d != null && !d.CheckAccess()) d.BeginInvoke(close); else close();
+                }
+                catch { }
+            });
+            t.IsBackground = true;
+            t.Name = "fdcl-cancel-watchdog";
+            t.Start();
         }
 
         public static void SendValue(string key, string value)
@@ -48,20 +220,80 @@ namespace FreeFdclHost
             Write("D\t" + B64(reason));
         }
 
+        /// <summary>
+        /// 事件一律排队交给后台线程发。
+        /// 以前直接在调用线程（多数是 UI 线程）写管道：CAD 那边一旦没在收（还在启动、或已经崩了），
+        /// 写入就会把 UI 线程钉死，窗口变成"未响应"——看起来像宿主把 CAD 一起拖死了。
+        /// </summary>
         private static void Write(string line)
         {
-            lock (EvtGate)
+            lock (OutGate)
             {
-                if (_evt == null) return;
+                Outbox.Enqueue(new KeyValuePair<int, string>(_gen, line));
+                _pending++;
+                if (_writer == null)
+                {
+                    _writer = new Thread(WriterLoop);
+                    _writer.IsBackground = true;
+                    _writer.Name = "fdcl-evt-writer";
+                    _writer.Start();
+                }
+                Monitor.Pulse(OutGate);
+            }
+        }
+
+        private static void WriterLoop()
+        {
+            while (true)
+            {
+                KeyValuePair<int, string> item;
+                lock (OutGate)
+                {
+                    while (Outbox.Count == 0) Monitor.Wait(OutGate);
+                    item = Outbox.Dequeue();
+                }
+
+                // 事件管道可能还没连上（CAD 侧刚建窗）：等最多 5s；
+                // 期间要是换了表单（代次变了），这条事件直接作废，不能串到下一张表单里
+                for (int i = 0; i < 50; i++)
+                {
+                    int gen;
+                    lock (OutGate) { gen = _gen; }
+                    if (gen != item.Key || _evt != null) break;
+                    Thread.Sleep(100);
+                }
+
+                int currentGen;
+                lock (OutGate) { currentGen = _gen; }
+                if (currentGen != item.Key)
+                {
+                    lock (OutGate) { _pending--; }
+                    continue;
+                }
+
+                // 注意：写管道时【不能】持有 EvtGate。
+                // CAD 那边没在收的时候写会阻塞，持有锁就把 ResetForNextForm 一起锁死，
+                // 表现就是关窗后界面关了、CAD 却收不到回执。
+                NamedPipeClientStream evt;
+                lock (EvtGate) { evt = _evt; }
+                if (evt == null)
+                {
+                    lock (OutGate) { _pending--; }
+                    continue;
+                }
                 try
                 {
-                    byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
-                    _evt.Write(bytes, 0, bytes.Length);
-                    _evt.Flush();
+                    byte[] bytes = Encoding.UTF8.GetBytes(item.Value + "\n");
+                    evt.Write(bytes, 0, bytes.Length);
+                    evt.Flush();
                 }
                 catch (Exception ex)
                 {
                     FreePressIde.Fdcl.AutoCAD.FdclSession.Log("事件推送失败：" + ex.Message);
+                }
+                finally
+                {
+                    lock (OutGate) { _pending--; }
                 }
             }
         }
@@ -80,6 +312,15 @@ namespace FreeFdclHost
         // ---------------- 请求处理 ----------------
 
         public static void Serve(string pipeName)
+        {
+            Serve(pipeName, true);
+        }
+
+        /// <summary>
+        /// 起请求管道线程。keepWaiting=true 时断开后继续等下一个连接（一次性宿主）；
+        /// keepWaiting=false 时 CAD 一断开线程就退出（热宿主每次 open 都是新管道名，不会泄漏线程）。
+        /// </summary>
+        public static void Serve(string pipeName, bool keepWaiting)
         {
             var thread = new Thread(delegate ()
             {
@@ -103,6 +344,7 @@ namespace FreeFdclHost
                                 }
                             }
                         }
+                        if (!keepWaiting) return;
                     }
                     catch (Exception ex)
                     {
@@ -185,6 +427,18 @@ namespace FreeFdclHost
                     }
                 }
 
+                case "items":
+                {
+                    // items \t key \t 选中索引 \t 选项1 \t 选项2 …
+                    if (parts.Length < 3) return "err\targs";
+                    string key = UnB64(parts[1]);
+                    int index;
+                    if (!int.TryParse(UnB64(parts[2]), NumberStyles.Integer, CultureInfo.InvariantCulture, out index)) index = -1;
+                    var items = new List<string>();
+                    for (int i = 3; i < parts.Length; i++) items.Add(UnB64(parts[i]));
+                    return form.SetItems(key, items, index) ? "ok\t1" : "err\tno-items-tile";
+                }
+
                 case "key":
                 {
                     if (parts.Length < 3) return "err\targs";
@@ -208,7 +462,22 @@ namespace FreeFdclHost
                 }
 
                 case "activate":
-                    if (form.Window != null) form.Window.Activate();
+                    if (form.Window != null)
+                    {
+                        FdclSession.Log("[host] activate");
+                        try { if (!form.Window.IsVisible) form.Window.Show(); } catch { }
+                        try { form.Window.Activate(); } catch { }
+                    }
+                    return "ok\t1";
+
+                // 只隐藏，不销毁：窗口、控件、已填的值、已绑的键位全部留着，
+                // 供「拾取对象」这种"先躲开让用户去图上点"的场景用，回来时 ui-show 一下就复原。
+                case "hide":
+                    if (form.Window != null)
+                    {
+                        FdclSession.Log("[host] hide");
+                        try { form.Window.Hide(); } catch { }
+                    }
                     return "ok\t1";
 
                 case "loaded":
@@ -226,3 +495,4 @@ namespace FreeFdclHost
         }
     }
 }
+

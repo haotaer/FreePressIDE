@@ -22,6 +22,9 @@ namespace FreePressIde.Fdcl.AutoCAD
         public string ProjectKey;
         public string FormName;
 
+        /// <summary>这张表单是在热宿主里开的（关窗后进程继续待命，不能杀它）。</summary>
+        public bool Warm;
+
         public Process Process;
         public NamedPipeClientStream Req;
         public StreamReader ReqReader;
@@ -64,11 +67,28 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public void Dispose()
         {
-            try { if (ReqWriter != null) ReqWriter.Dispose(); } catch { }
-            try { if (ReqReader != null) ReqReader.Dispose(); } catch { }
-            try { if (Req != null) Req.Dispose(); } catch { }
-            try { if (EvtServer != null) EvtServer.Dispose(); } catch { }
+            // 只摘引用，真正的关闭丢到后台：管道 Dispose 在还有阻塞中的读写时会等，
+            // 放在 CAD 主线程上就是"界面没了、CAD 卡住"。
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            StreamWriter w = ReqWriter;
+            StreamReader r = ReqReader;
+            NamedPipeClientStream req = Req;
+            NamedPipeServerStream evt = EvtServer;
+            ReqWriter = null;
+            ReqReader = null;
+            Req = null;
+            EvtServer = null;
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { if (w != null) w.Dispose(); } catch { }
+                try { if (r != null) r.Dispose(); } catch { }
+                try { if (req != null) req.Dispose(); } catch { }
+                try { if (evt != null) evt.Dispose(); } catch { }
+            });
         }
+
+        private int _disposed;
     }
 
     /// <summary>
@@ -84,6 +104,186 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static readonly object Gate = new object();
         private static int _seq;
         private static bool _pumpHooked;
+
+        // ---------------- 热宿主（一次启动，反复开窗） ----------------
+        //
+        // 冷启动一次 FreeFdclHost.exe 要 1s 左右（进程 + WPF 初始化），用户感知就是"进界面卡"。
+        // 这里让一个宿主进程常驻待命：CAD 通过 warm 管道发 open，宿主直接建窗，实测 100~200ms。
+        private static NamedPipeClientStream _warm;
+        private static StreamReader _warmReader;
+        private static StreamWriter _warmWriter;
+        private static Process _warmProc;
+        private static readonly object WarmGate = new object();
+        private static readonly object WarmIo = new object();
+        private static volatile bool _warmBusy;
+        private static volatile bool _warmStarting;
+
+        public static string WarmPipeName
+        {
+            get { return "fdcl-warm-" + Process.GetCurrentProcess().Id; }
+        }
+
+        /// <summary>热宿主是否已连上（诊断/自检用）。</summary>
+        public static bool WarmReady
+        {
+            get { lock (WarmGate) { return _warm != null && _warm.IsConnected; } }
+        }
+
+        /// <summary>
+        /// 预先拉起热宿主。命令一开始就调用（例如选样板圆之前），等真正开窗时它已经好了，
+        /// 用户看到的就是"秒开"。不阻塞，重复调用无副作用。
+        /// </summary>
+        public static void Prewarm()
+        {
+            if (!Enabled) return;
+            lock (WarmGate)
+            {
+                if (_warm != null && _warm.IsConnected) return;
+                if (_warmStarting) return;
+                _warmStarting = true;
+            }
+
+            var thread = new Thread(delegate ()
+            {
+                try
+                {
+                    string exe = HostExePath;
+                    if (!File.Exists(exe))
+                    {
+                        FdclSession.Log("预热门：找不到宿主 " + exe);
+                        return;
+                    }
+
+                    var info = new ProcessStartInfo(exe)
+                    {
+                        Arguments = "--warm \"" + WarmPipeName + "\" "
+                                    + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture),
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WorkingDirectory = Path.GetDirectoryName(exe)
+                    };
+
+                    Process proc = null;
+                    try { proc = Process.Start(info); }
+                    catch (Exception ex) { FdclSession.Log("预热宿主启动失败：" + ex.Message); return; }
+                    if (proc == null) return;
+
+                    var client = new NamedPipeClientStream(".", WarmPipeName, PipeDirection.InOut, PipeOptions.None);
+                    for (int i = 0; i < 120; i++)
+                    {
+                        try { client.Connect(100); break; }
+                        catch { if (proc.HasExited) break; }
+                    }
+                    if (!client.IsConnected)
+                    {
+                        FdclSession.Log("预热宿主未连上（放弃，下次开窗走冷启动）");
+                        try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        return;
+                    }
+
+                    lock (WarmGate)
+                    {
+                        _warm = client;
+                        _warmProc = proc;
+                        _warmReader = new StreamReader(client, Encoding.UTF8);
+                        _warmWriter = new StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true };
+                    }
+                    FdclSession.Log("热宿主就绪 pid=" + proc.Id + "，之后开窗走热路径");
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("预热异常：" + ex.Message);
+                }
+                finally
+                {
+                    _warmStarting = false;
+                }
+            });
+            thread.IsBackground = true;
+            thread.Name = "fdcl-prewarm";
+            thread.Start();
+        }
+
+        /// <summary>
+        /// 让热宿主开一张表单；不可用就返回 false，调用方回落到冷启动。
+        /// 关键点：发完 open 立刻返回，**不等回执**。宿主的回执在历史上出现过多分钟不到的
+        /// 情况（CAD 就那样一直忙住），而真正的「窗建好了」信号是 req 管道上的 loaded。
+        /// 所以这里只负责把活派下去，成败交给后面带超时的 req 连接 + loaded 轮询来判定。
+        /// </summary>
+        private static bool TryWarmOpen(string specPath, long owner, string reqPipe, string evtPipe)
+        {
+            // 锁只等 300ms：释放热宿主的那条线程偶尔会忙，等不到就直接冷启动，
+            // 绝不能让 CAD 主线程挂在 lock 上（这就是"第二次执行命令 CAD 卡死"的原因）。
+            if (!Monitor.TryEnter(WarmIo, 300))
+            {
+                FdclSession.Log("热宿主锁被占用（300ms），本次改走冷启动");
+                return false;
+            }
+            try
+            {
+                if (_warm == null || _warmWriter == null || _warmBusy) return false;
+                _warmWriter.WriteLine("open\t" + B64(specPath) + "\t" + B64(owner.ToString(CultureInfo.InvariantCulture))
+                                      + "\t" + B64(reqPipe) + "\t" + B64(evtPipe));
+                _warmBusy = true;   // 从这一刻起这个宿主归这张表单，直到它关窗
+                FdclSession.Log("热宿主 open 已下发（不等回执），req=" + reqPipe);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("热宿主开窗异常：" + ex.Message);
+                return false;
+            }
+            finally
+            {
+                Monitor.Exit(WarmIo);
+            }
+        }
+
+        /// <summary>这张表单结束：热宿主回到待命。drop=true 表示连接已经不可信，直接放弃这个宿主。</summary>
+        private static void ReleaseWarm(bool drop)
+        {
+            _warmBusy = false;
+            if (drop) DropWarm();
+        }
+
+        /// <summary>
+        /// 放弃热宿主。要点：摘字段 + 关管道 + 杀进程全都不在调用线程上阻塞。
+        /// 以前这里在 lock 里同步 warm.Dispose()，管道上有阻塞读写时 Dispose 会一直等，
+        /// 于是锁被占死，下一次开窗在 lock (WarmIo) 上无限等 —— CAD 就这么卡死了。
+        /// </summary>
+        private static void DropWarm()
+        {
+            NamedPipeClientStream warm = null;
+            Process proc = null;
+            StreamReader reader = null;
+            StreamWriter writer = null;
+
+            bool locked = Monitor.TryEnter(WarmIo, 300);
+            try
+            {
+                warm = _warm;
+                proc = _warmProc;
+                reader = _warmReader;
+                writer = _warmWriter;
+                _warm = null;
+                _warmReader = null;
+                _warmWriter = null;
+                _warmProc = null;
+            }
+            finally
+            {
+                if (locked) Monitor.Exit(WarmIo);
+            }
+            if (!locked) FdclSession.Log("热宿主释放时锁忙，已先摘掉引用，清理转后台");
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { if (writer != null) writer.Dispose(); } catch { }
+                try { if (reader != null) reader.Dispose(); } catch { }
+                try { if (warm != null) warm.Dispose(); } catch { }
+                try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+            });
+        }
 
         public static string HostExePath
         {
@@ -130,9 +330,38 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         // ---------------- 启动 ----------------
 
+        /// <summary>
+        /// 建一张表单的界面。先试热宿主（快）；热宿主出任何问题就把它丢掉，冷启动再来一次，
+        /// 而不是直接把"打不开界面"甩给用户。两次都失败才返回 null。
+        /// </summary>
         public static FdclIpcForm Start(FdclIpcForm seed, FdclControl dialog,
+                                        IList<KeyValuePair<string, string>> keys,
+                                        IList<string[]> handlers,
+                                        out string error)
+        {
+            FdclIpcForm form = null;
+            try { form = StartOnce(seed, dialog, keys, handlers, true, out error); }
+            catch (Exception ex) { error = ex.Message; FdclSession.Log("独立界面启动异常：" + ex); }
+            if (form != null) return form;
+            if (!seed.Warm) return null;      // 没走热路径、冷启动也失败了：不再重试
+
+            FdclSession.Log("热宿主这条路失败（" + error + "），丢掉它改走冷启动");
+            DropWarm();
+            var again = new FdclIpcForm
+            {
+                FormKey = seed.FormKey,
+                FormPath = seed.FormPath,
+                ProjectKey = seed.ProjectKey,
+                FormName = seed.FormName
+            };
+            try { return StartOnce(again, dialog, keys, handlers, false, out error); }
+            catch (Exception ex) { error = ex.Message; FdclSession.Log("冷启动也异常：" + ex); return null; }
+        }
+
+        private static FdclIpcForm StartOnce(FdclIpcForm seed, FdclControl dialog,
                                        IList<KeyValuePair<string, string>> keys,
                                        IList<string[]> handlers,
+                                       bool allowWarm,
                                        out string error)
         {
             error = null;
@@ -146,50 +375,67 @@ namespace FreePressIde.Fdcl.AutoCAD
             int seq = Interlocked.Increment(ref _seq);
             string reqPipe = "fdcl-req-" + Process.GetCurrentProcess().Id + "-" + seq;
             string evtPipe = "fdcl-evt-" + Process.GetCurrentProcess().Id + "-" + seq;
+            var clock = Stopwatch.StartNew();
 
             string dir = Path.Combine(Path.GetTempPath(), "fdcl-ipc");
             Directory.CreateDirectory(dir);
             string specPath = Path.Combine(dir, "form-" + seq + ".json");
             File.WriteAllText(specPath, BuildSpec(seed, dialog, keys, handlers), new UTF8Encoding(false));
+            FdclSession.Log("[start] spec 已写 " + specPath + "，" + clock.ElapsedMilliseconds + "ms");
 
             long owner = 0;
             try { owner = AcApp.MainWindow != null ? AcApp.MainWindow.Handle.ToInt64() : 0; } catch { }
+            FdclSession.Log("[start] owner 句柄 " + owner + "，" + clock.ElapsedMilliseconds + "ms");
 
-            // 事件管道先建好，宿主一起来就能连上
+            // 事件管道先建好，宿主一起来就能连上。缓冲区给大一点：
+            // 宿主那边是"发完就走"，万一 CAD 忙不过来，也更不容易把宿主的写操作堵住。
             var evtServer = new NamedPipeServerStream(evtPipe, PipeDirection.In, 1,
-                PipeTransmissionMode.Byte, PipeOptions.None);
+                PipeTransmissionMode.Byte, PipeOptions.None, 65536, 65536);
+            FdclSession.Log("[start] evt 管道已建 " + evtPipe + "，" + clock.ElapsedMilliseconds + "ms");
 
-            var info = new ProcessStartInfo(exe)
+            Process process = null;
+            // 热宿主已经在跑就直接让它开窗：省掉进程启动 + WPF 初始化的 1 秒左右冷启动
+            bool warm = allowWarm && TryWarmOpen(specPath, owner, reqPipe, evtPipe);
+            if (warm)
             {
-                Arguments = "\"" + specPath + "\" " + owner.ToString(CultureInfo.InvariantCulture)
-                            + " \"" + reqPipe + "\" \"" + evtPipe + "\"",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = Path.GetDirectoryName(exe)
-            };
-
-            Process process;
-            try { process = Process.Start(info); }
-            catch (Exception ex)
-            {
-                error = "启动宿主失败：" + ex.Message;
-                try { evtServer.Dispose(); } catch { }
-                return null;
+                process = _warmProc;
+                seed.Warm = true;
             }
-            if (process == null)
+            else
             {
-                error = "启动宿主失败：进程未创建";
-                try { evtServer.Dispose(); } catch { }
-                return null;
+                var info = new ProcessStartInfo(exe)
+                {
+                    Arguments = "\"" + specPath + "\" " + owner.ToString(CultureInfo.InvariantCulture)
+                                + " \"" + reqPipe + "\" \"" + evtPipe + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WorkingDirectory = Path.GetDirectoryName(exe)
+                };
+
+                try { process = Process.Start(info); }
+                catch (Exception ex)
+                {
+                    error = "启动宿主失败：" + ex.Message;
+                    try { evtServer.Dispose(); } catch { }
+                    return null;
+                }
+                if (process == null)
+                {
+                    error = "启动宿主失败：进程未创建";
+                    try { evtServer.Dispose(); } catch { }
+                    return null;
+                }
             }
             seed.Process = process;
             seed.EvtServer = evtServer;
 
-            // 请求管道：等宿主把窗口建好再连
+            // 请求管道：宿主会先立管道再建窗，所以这里能很快连上；
+            // 建窗慢（几十个控件 + 主题）也只影响后面等 "loaded" 的时间，不会误判成启动失败。
             var req = new NamedPipeClientStream(".", reqPipe, PipeDirection.InOut, PipeOptions.None);
             seed.Req = req;
             bool connected = false;
-            for (int i = 0; i < 40 && !connected; i++)
+            int tries = warm ? 16 : 48;                  // 热宿主几毫秒就该连上，卡住就 4 s 收手
+            for (int i = 0; i < tries && !connected; i++)
             {
                 try
                 {
@@ -198,36 +444,85 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
                 catch (Exception)
                 {
-                    if (process.HasExited) break;
+                    if (process != null && process.HasExited) break;
                 }
             }
             if (!connected)
             {
                 error = "连接宿主超时（宿主可能已退出）";
-                try { process.Kill(); } catch { }
+                FdclSession.Log("请求管道连接失败 warm=" + warm + "，pid=" + (process != null ? process.Id : 0));
+                if (!seed.Warm) { try { if (process != null) process.Kill(); } catch { } }
                 seed.Dispose();
+                ReleaseWarm(true);
                 return null;
             }
 
             seed.ReqReader = new StreamReader(req, Encoding.UTF8);
             seed.ReqWriter = new StreamWriter(req, new UTF8Encoding(false)) { AutoFlush = true };
-            try { req.ReadTimeout = 6000; } catch { }
+            FdclSession.Log("[start] spec/evt/req 就绪，warm=" + warm + "，" + clock.ElapsedMilliseconds + "ms");
+            // 管道流不支持 ReadTimeout（.NET 会抛 InvalidOperationException），
+            // 所以「等宿主建窗」不靠读超时，改用一个看门狗线程兜底：到点没就绪就杀宿主，
+            // 管道一断，阻塞中的 ReadLine 立刻返回 null，CAD 主线程不会被挂住。
 
-            // 事件读取线程
+            // 事件读取线程要在等就绪之前就位：宿主建完窗会马上连事件管道，晚一步它就超时了。
             var evtThread = new Thread(delegate () { ReadEvents(seed); });
             evtThread.IsBackground = true;
             evtThread.Name = "fdcl-evt-" + seq;
             evtThread.Start();
 
+            var readyGate = new ManualResetEventSlim(false);
+            var watchdog = new Thread(delegate ()
+            {
+                try
+                {
+                    if (readyGate.Wait(15000)) return;
+                    // 热宿主是整个进程共用的，超时也不能杀它，只当这张表单失败
+                    if (!seed.Warm && process != null) process.Kill();
+                }
+                catch { }
+            });
+            watchdog.IsBackground = true;
+            watchdog.Name = "fdcl-watch-" + seq;
+            watchdog.Start();
+
+            // 等宿主把窗建完（几十个控件 + 主题要几秒）。等不到就放弃，绝不在发现宿主还活着时
+            // 又回落成进程内窗口 —— 那样会同时出现两个窗，关掉一个像是"自动重开"。
+            // 轮询间隔压到 20ms：宿主一就绪 CAD 立刻返回，不再白等 250ms 的睡眠。
+            string ready = null;
+            var waited = Stopwatch.StartNew();
+            long budget = seed.Warm ? 8000 : 12000;
+            while (ready == null && waited.ElapsedMilliseconds < budget)
+            {
+                if (seed.Closed) break;
+                if (process != null && process.HasExited) break;
+                ready = Request(seed, "loaded");
+                if (ready == null) Thread.Sleep(20);
+            }
+            readyGate.Set();
+            if (ready == null)
+            {
+                error = "宿主未在限定时间内就绪";
+                FdclSession.Log("等 loaded 超时 warm=" + seed.Warm + "，已等 " + waited.ElapsedMilliseconds + "ms");
+                if (!seed.Warm) { try { if (process != null) process.Kill(); } catch { } }
+                seed.Dispose();
+                ReleaseWarm(true);
+                return null;
+            }
+
             string stats = Request(seed, "stats");
             int count;
             if (stats != null && int.TryParse(stats.Split('|')[0], out count)) seed.TileCount = count;
+
+            // 热宿主开出来的表单：宿主窗口一关就要把宿主放回待命，否则下一张表单没得用
+            if (seed.Warm) seed.ClosedEvent += delegate { ReleaseWarm(false); };
 
             lock (Gate) { Live.Add(seed); }
             HookPump();
 
             FdclSession.Log("独立界面已启动：" + seed.FormPath + "，控件 " + seed.TileCount
-                            + " 个，宿主 pid=" + process.Id);
+                            + " 个，宿主 pid=" + (process != null ? process.Id : 0)
+                            + (seed.Warm ? "（热宿主）" : "（冷启动）")
+                            + "，耗时 " + clock.ElapsedMilliseconds + "ms");
             return seed;
         }
 
@@ -290,6 +585,14 @@ namespace FreePressIde.Fdcl.AutoCAD
             try
             {
                 AcApp.Idle += delegate { Drain(); };
+                // 兜底：命令一结束就立刻把攒下的事件放出去，别等下一次 Idle。
+                try
+                {
+                    AcApp.DocumentManager.DocumentCreated += OnDocumentCreated;
+                    foreach (Autodesk.AutoCAD.ApplicationServices.Document d in AcApp.DocumentManager)
+                        HookDocEvents(d);
+                }
+                catch (Exception ex) { FdclSession.Log("命令结束泵挂载失败：" + ex.Message); }
                 _pumpHooked = true;
             }
             catch (Exception ex)
@@ -298,9 +601,43 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
+        /// <summary>每个图形都挂上“命令结束”钩子，命令一停就把攒的事件派发出去。</summary>
+        private static void HookDocEvents(Autodesk.AutoCAD.ApplicationServices.Document doc)
+        {
+            if (doc == null) return;
+            try
+            {
+                doc.CommandEnded += delegate { Drain(); };
+                doc.CommandCancelled += delegate { Drain(); };
+                doc.CommandFailed += delegate { Drain(); };
+            }
+            catch (Exception ex) { FdclSession.Log("图形命令泵挂载失败：" + ex.Message); }
+        }
+
+        private static void OnDocumentCreated(object sender, EventArgs e)
+        {
+            try { HookDocEvents(AcApp.DocumentManager.MdiActiveDocument); } catch { }
+        }
+
         /// <summary>把宿主推来的事件转成 LISP 回调；只在 CAD 主线程跑。</summary>
         public static int Drain()
         {
+            // 命令正在跑（例如正卡在 entsel 提示里）时不能往命令行塞 LISP，
+            // 否则 CAD 会报「无法重复进入 LISP」，那一次点击还会丢掉。
+            // 这里先原地等着，等命令结束后的空闲再把事件发出去。
+            int flags = CommandFlags();
+            if (flags != 0)
+            {
+                lock (PendingGate)
+                {
+                    if (Pending.Count > 0)
+                    {
+                        FdclSession.Log("事件延后（CMDACTIVE=" + flags + "，待发 " + Pending.Count + " 条）");
+                        return 0;
+                    }
+                }
+            }
+
             var batch = new List<string[]>();
             lock (PendingGate)
             {
@@ -308,10 +645,42 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
             foreach (string[] item in batch)
             {
-                try { FdclSession.DispatchEvent(TranslateHandler(item[0]), item[2], item[1]); }
+                try
+                {
+                    string handler = TranslateHandler(item[0]);
+                    if (handler == null)
+                    {
+                        // 没注册过的控件/事件：静默丢掉，绝不进 LISP。但要留痕，否则
+                        // "点了没反应"没法查（多半是 ui-show 之后才 ui-on，登记表里没有）。
+                        FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
+                        continue;
+                    }
+                    FdclSession.Log("派发 " + handler + "（源自 " + item[0] + "）");
+                    FdclSession.DispatchEvent(handler, item[2], item[1]);
+                }
                 catch (Exception ex) { FdclSession.Log("事件派发失败 " + item[0] + "：" + ex.Message); }
             }
             return batch.Count;
+        }
+
+        /// <summary>
+        /// 当前是否有命令/LISP/对话框在路上。用 CMDACTIVE 位标志（16=LISP，8=对话框，
+        /// 1/2/4=命令/透明命令/脚本），为 0 才是真空闲。
+        /// 注意别用 CMDNAMES 判：命令结束后它的值不可靠，会把事件一直卡住（点按钮全无反应），
+        /// 然后等用户重跑命令、卡在 entsel 提示时才放出去，又炸成"无法重复进入 LISP"。
+        /// </summary>
+        private static int CommandFlags()
+        {
+            try
+            {
+                object v = AcApp.GetSystemVariable("CMDACTIVE");
+                if (v == null) return 0;
+                return Convert.ToInt32(v, CultureInfo.InvariantCulture);
+            }
+            catch
+            {
+                return 0;
+            }
         }
 
         /// <summary>
@@ -322,7 +691,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             if (!handler.StartsWith("c:", StringComparison.OrdinalIgnoreCase)) return handler;
             int hash = handler.IndexOf('#');
-            if (hash < 0) return handler;
+            if (hash < 0) return null;
             string suffix = handler.Substring(hash).ToLowerInvariant();
             string eventName;
             switch (suffix)
@@ -333,14 +702,34 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "#oneditchanged": eventName = "change"; break;
                 case "#onscroll": eventName = "scroll"; break;
                 case "#onbuttonclicked": eventName = "buttonclick"; break;
+                // 窗体级：关闭/初始化
+                case "#onclose":
+                case "#onclosed":
+                case "#oncancelclose": eventName = "close"; break;
+                case "#oninitialize":
+                case "#oninit": eventName = "init"; break;
                 default: eventName = suffix.TrimStart('#'); break;
             }
 
+            // 窗体级事件的 key 是 "*"
+            bool formLevel = eventName == "close" || eventName == "init";
+            if (formLevel) return RegisterEvent(FormPathOf(handler), "*", eventName, null);
+
             int slash = handler.LastIndexOf('/');
-            if (slash < 0 || slash + 1 >= hash) return handler;
+            if (slash < 0 || slash + 1 >= hash) return null;
             string projectForm = handler.Substring(2, slash - 2);      // 项目/表单
             string key = handler.Substring(slash + 1, hash - slash - 1);
-            return RegisterEvent(projectForm, key, eventName, handler);
+            return RegisterEvent(projectForm, key, eventName, null);
+        }
+
+        /// <summary>从 "c:项目/表单/键#OnClicked" 里取出 "项目/表单"。</summary>
+        private static string FormPathOf(string handler)
+        {
+            int hash = handler.IndexOf('#');
+            string head = hash > 0 ? handler.Substring(0, hash) : handler;
+            int slash = head.LastIndexOf('/');
+            if (slash <= 2) return null;
+            return head.Substring(2);
         }
 
         private static readonly Dictionary<string, Dictionary<string, string>> Registry =
@@ -392,7 +781,8 @@ namespace FreePressIde.Fdcl.AutoCAD
             try
             {
                 form.ReqWriter.WriteLine(line.ToString());
-                string reply = form.ReqReader.ReadLine();
+                int timeout = cmd == "loaded" ? 4000 : RequestTimeoutMs;
+                string reply = ReadReply(form, form.ReqReader, timeout, cmd);
                 if (string.IsNullOrEmpty(reply)) return null;
                 string[] parts = reply.Split('\t');
                 if (parts[0] != "ok") return null;
@@ -405,10 +795,70 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
+        /// <summary>单个请求最多等这么久；宿主只要超时就当它坏了，绝不把 CAD 主线程挂在这里。</summary>
+        private const int RequestTimeoutMs = 5000;
+
+        /// <summary>
+        /// 读一行回执，带硬超时。NamedPipe 流不支持 ReadTimeout，所以放到后台线程读，
+        /// 到点还没结果就把管道拆掉（拆管道会让阻塞的读立即抛出并退出），CAD 立刻恢复响应。
+        /// </summary>
+        private static string ReadReply(FdclIpcForm form, StreamReader reader, int timeoutMs, string what)
+        {
+            if (reader == null) return null;
+            string reply = null;
+            Exception error = null;
+            var done = new ManualResetEventSlim(false);
+            var worker = new Thread(delegate ()
+            {
+                try { reply = reader.ReadLine(); }
+                catch (Exception ex) { error = ex; }
+                finally { try { done.Set(); } catch { } }
+            });
+            worker.IsBackground = true;
+            worker.Name = "fdcl-req-" + what;
+            worker.Start();
+
+            if (!done.Wait(timeoutMs))
+            {
+                FdclSession.Log("宿主 " + timeoutMs + "ms 没有回执（" + what + "），断开这个宿主");
+                // 拆管道：阻塞中的 ReadLine 会抛异常退出，工作线程不会一直挂着
+                try { if (form != null && form.Req != null) form.Req.Dispose(); } catch { }
+                if (form != null)
+                {
+                    try { form.Closed = true; } catch { }
+                    if (form.Warm) { try { ReleaseWarm(true); } catch { } }
+                    else { try { if (form.Process != null && !form.Process.HasExited) form.Process.Kill(); } catch { } }
+                }
+                return null;
+            }
+            if (error != null) throw error;
+            return reply;
+        }
+
         public static void Close(FdclIpcForm form, string reason)
         {
-            if (form == null) return;
+            if (form == null || form.Closed) return;
             Request(form, "close", string.IsNullOrEmpty(reason) ? "close" : reason);
+
+            // 热宿主的进程要留着，只等它把窗关掉
+            if (form.Warm)
+            {
+                var release = new Thread(delegate ()
+                {
+                    try
+                    {
+                        int waited = 0;
+                        while (!form.Closed && waited < 3000) { Thread.Sleep(50); waited += 50; }
+                        if (!form.Closed) ReleaseWarm(true);
+                    }
+                    catch { }
+                });
+                release.IsBackground = true;
+                release.Name = "fdcl-warm-release";
+                release.Start();
+                return;
+            }
+
             // 宿主自己会退出；兜底等一会儿还没走就强制结束
             var timer = new Thread(delegate ()
             {
@@ -431,6 +881,22 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 try { Close(form, "shutdown"); } catch { }
             }
+
+            // CAD 卸载/退出：顺手把常驻的热宿主也收掉，不留后台进程。
+            // 同样不能死等锁：拿不到就直接摘引用，进程交给后台清理（宿主还有 owner 看门狗兜底）。
+            bool locked = Monitor.TryEnter(WarmIo, 300);
+            try
+            {
+                if (locked)
+                {
+                    try { if (_warmWriter != null) _warmWriter.WriteLine("quit"); } catch { }
+                }
+            }
+            finally
+            {
+                if (locked) Monitor.Exit(WarmIo);
+            }
+            DropWarm();
         }
 
         private static void Reap(FdclIpcForm form)
@@ -580,3 +1046,4 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
     }
 }
+

@@ -81,9 +81,32 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         // ---------------- 建窗口 ----------------
 
+        /// <summary>
+        /// (fdcl:prewarm) —— 手动预热独立界面宿主。命令一开始就调用，
+        /// 等 ui-show 时宿主早已就绪，界面秒开。重复调用无副作用。
+        /// </summary>
+        [LispFunction("fdcl:prewarm")]
+        public static ResultBuffer UiPrewarm(ResultBuffer args)
+        {
+            try
+            {
+                FdclIpc.Prewarm();
+                return Lisp.ToT();
+            }
+            catch (Exception ex)
+            {
+                Lisp.Write("; fdcl:prewarm: " + ex.Message);
+                return Lisp.ToNil();
+            }
+        }
+
         [LispFunction("fdcl:ui-new")]
         public static ResultBuffer UiNew(ResultBuffer args)
         {
+            // 顺手把热宿主拉起来：LISP 通常是「先建界面 → 再等用户操作 → 再 ui-show」，
+            // 这段时间足够宿主完成冷启动，ui-show 就走热路径（100~200ms）。
+            try { FdclIpc.Prewarm(); } catch { }
+
             var a = new ArgReader("fdcl:ui-new", args);
             string title;
             if (!a.TakeText(out title)) title = "Fdcl";
@@ -208,6 +231,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                 if (ipc != null)
                 {
                     form.Ipc = ipc;
+                    // 独立界面：ui-on 通常发生在 ui-show 之前，那时 form.Ipc 还是 null，
+                    // 回调只记在 form.Handlers 里。这里必须补登记到 FdclIpc 的登记表，
+                    // 否则宿主推回的事件在 CAD 侧查不到用户函数，表现就是"点控件没反应"。
+                    RegisterIpcHandlers(form);
                     ipc.ClosedEvent += delegate { form.Shown = false; };
                     ipc.ValueReceived += delegate (string k, string v)
                     {
@@ -217,12 +244,31 @@ namespace FreePressIde.Fdcl.AutoCAD
                     Dispatch(form, "*", "init");
                     return Lisp.ToT();
                 }
-                FdclSession.Log("独立界面启动失败，退回进程内显示：" + ipcError);
+                FdclSession.Log("独立界面启动失败：" + ipcError);
+
+                // 隔离模式开着的时候，绝不退回「在 CAD 进程里造 WPF 窗口」：
+                // 那条路会把 AutoCAD 主线程顶住（界面出不来、CAD 一直忙），
+                // 正是要避免的连带故障。这里宁可报个清楚的失败，让用户重试。
+                try { form.Shown = false; } catch { }
+                Lisp.Write("[Fdcl] 界面宿主没有就绪（" + (ipcError ?? "未知原因")
+                           + "）。已放弃打开，AutoCAD 未受影响，可直接重试命令。");
+                return Lisp.ToNil();
             }
 
             // ② 兜底：老路径，在 CAD 进程里建窗口
+            // 这条路径在命令执行期间直接造 WPF 窗口，历史上偶发 eInvalidInput；包一层，
+            // 失败就老老实实报 nil，绝不把异常抛回 CAD（抛回去 AutoCAD 会直接断命令甚至崩）。
             string error;
-            FdclFormHost host = FdclFormHost.Show(form.Project, form.Dialog, out error);
+            FdclFormHost host = null;
+            try
+            {
+                host = FdclFormHost.Show(form.Project, form.Dialog, out error);
+            }
+            catch (Exception ex)
+            {
+                error = ex.GetType().Name + ": " + ex.Message;
+                FdclSession.Log("进程内建窗异常（已拦下）：" + ex);
+            }
             if (host == null)
             {
                 FdclSession.Log("fdcl:ui-show 失败 " + formKey + "：" + error);
@@ -244,6 +290,20 @@ namespace FreePressIde.Fdcl.AutoCAD
             WireHandlers(form);
             Dispatch(form, "*", "init");
             return Lisp.ToT();
+        }
+
+        /// <summary>把表单上已登记的回调同步到「独立界面」的登记表（key#event → 用户函数）。</summary>
+        private static void RegisterIpcHandlers(UiForm form)
+        {
+            if (form == null || form.Handlers.Count == 0) return;
+            string formPath = (form.Project != null ? form.Project.Key : "") + "/" + form.Dialog.Name;
+            foreach (KeyValuePair<string, string> pair in form.Handlers)
+            {
+                int hash = pair.Key.IndexOf('#');
+                if (hash <= 0) continue;
+                FdclIpc.Register(formPath, pair.Key.Substring(0, hash),
+                                 pair.Key.Substring(hash + 1), pair.Value);
+            }
         }
 
         /// <summary>把表单级键位整理成宿主能读的形式（只在需要时算一次）。</summary>
@@ -278,6 +338,32 @@ namespace FreePressIde.Fdcl.AutoCAD
             Dispatch(form, "*", "close");
             form.Shown = false;
             return Lisp.ToT();
+        }
+
+        /// <summary>
+        /// (fdcl:ui-hide 表单) —— 只把窗口藏起来，控件、已填的值、绑定的键位全部保留，
+        /// 让 LISP 有机会在命令行上让用户去图上点选；(fdcl:ui-show 表单) 再显示回来。
+        /// 用于「拾取对象取图层」这类必须先腾开窗口的交互。
+        /// </summary>
+        [LispFunction("fdcl:ui-hide")]
+        public static ResultBuffer UiHide(ResultBuffer args)
+        {
+            var a = new ArgReader("fdcl:ui-hide", args);
+            string formKey;
+            if (!a.TakeText(out formKey)) return Lisp.ToNil();
+            UiForm form;
+            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+            try
+            {
+                if (form.Ipc != null) FdclIpc.Request(form.Ipc, "hide");
+                else if (form.Host != null && form.Host.Window != null) form.Host.Window.Hide();
+                return Lisp.ToT();
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("ui-hide 失败：" + ex.Message);
+                return Lisp.ToNil();
+            }
         }
 
         // ---------------- 属性 / 值 / 事件 ----------------
@@ -469,19 +555,38 @@ namespace FreePressIde.Fdcl.AutoCAD
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
+            string[] items = Lisp.StringList(args, a.Cursor);
+            // 列表在 ResultBuffer 里占多个槽位，选中索引要跳过整个列表再取
+            int index = Lisp.Int(args, Lisp.SkipValue(args, a.Cursor), -1);
+
+            // 独立界面模式：控件在宿主进程里，CAD 侧没有本地元素，
+            // 必须把 items + 选中索引发给宿主去灌（以前这里返回 nil，下拉框就永远是空的）。
+            if (form.Ipc != null && form.Ipc.IsAlive)
+            {
+                var payload = new List<string> { key, index.ToString(CultureInfo.InvariantCulture) };
+                if (items != null) payload.AddRange(items);
+                bool ok = FdclIpc.Request(form.Ipc, "items", payload.ToArray()) != null;
+                FdclControl model = FindControl(form.Dialog, key);
+                if (model != null)
+                {
+                    model.Set("items", string.Join("|", items ?? new string[0]));
+                    if (index >= 0 && index < (items == null ? 0 : items.Length)) model.Set("value", items[index]);
+                }
+                return ok ? Lisp.ToT() : Lisp.ToNil();
+            }
+
             if (form.Host == null || !form.Host.IsAlive)
             {
                 // 窗口还没显示：先写进模型的 items 属性，显示时由宿主灌进去
                 FdclControl c = FindControl(form.Dialog, key);
                 if (c == null) return Lisp.ToNil();
-                c.Set("items", string.Join("|", Lisp.StringList(args, a.Cursor)));
+                c.Set("items", string.Join("|", items));
+                if (index >= 0 && index < (items == null ? 0 : items.Length)) c.Set("value", items[index]);
                 return Lisp.ToT();
             }
 
             FrameworkElement element = form.Host.Tile(key);
             if (element == null) return Lisp.ToNil();
-            string[] items = Lisp.StringList(args, a.Cursor);
-            int index = Lisp.Int(args, a.Cursor + 1, -1);
 
             var combo = element as ComboBox;
             if (combo != null)

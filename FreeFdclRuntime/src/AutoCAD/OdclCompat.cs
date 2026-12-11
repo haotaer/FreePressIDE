@@ -101,15 +101,28 @@ namespace FreePressIde.Fdcl.AutoCAD
             return text;
         }
 
-        /// <summary>报参数错误：抑制时不显示；参数序号 0 基。</summary>
+        /// <summary>
+        /// 报参数错误：默认只写日志 + 命令行，不再弹模态框。
+        /// 模态框会卡在 CAD 主线程上（看起来像 CAD 死了），排查阶段可用
+        /// 环境变量 FDCL_ARG_BOX=1 把弹窗打开。
+        /// </summary>
         internal static void ReportArgument(string functionName, int argIndex, ArgFault kind, string additional = null)
         {
-            FdclSession.Log("arg-error " + functionName + " #" + argIndex + " " + KindName(kind));
+            FdclSession.Log("arg-error " + functionName + " #" + argIndex + " " + KindName(kind)
+                            + (string.IsNullOrEmpty(additional) ? "" : " " + additional));
             if (MessagesSuppressed)
             {
                 return;
             }
-            ShowBox(BuildArgumentText(functionName, (argIndex < 0 ? 0 : argIndex), kind, additional), MB_ICONERROR);
+
+            string text = BuildArgumentText(functionName, (argIndex < 0 ? 0 : argIndex), kind, additional);
+            // 命令行留痕：用户看得见、也不会挡住 CAD
+            try { Lisp.Write("; " + text.Replace("\r\n", " ")); } catch { }
+
+            if (Environment.GetEnvironmentVariable("FDCL_ARG_BOX") == "1")
+            {
+                ShowBox(text, MB_ICONERROR);
+            }
         }
 
         /// <summary>项目加载失败等需要独立弹窗的场合。</summary>

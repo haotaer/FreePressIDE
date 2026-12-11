@@ -27,6 +27,31 @@ namespace FreePressIde.Fdcl.AutoCAD
             return index >= 0 && index < a.Length ? a[index] : new TypedValue((int)LispDataType.Nil);
         }
 
+        /// <summary>
+        /// 跳过 index 处的整个实参（列表会一直跳过它的 ListEnd），返回下一个实参的位置。
+        /// 取「列表后面的那个参数」时必须用它：列表在 ResultBuffer 里占多个 TypedValue，
+        /// 直接 index+1 会落在 ListBegin 上。
+        /// </summary>
+        public static int SkipValue(ResultBuffer args, int index)
+        {
+            TypedValue[] a = Arr(args);
+            if (index < 0 || index >= a.Length) return index;
+            if (a[index].TypeCode != (short)LispDataType.ListBegin) return index + 1;
+
+            int depth = 0;
+            for (int i = index; i < a.Length; i++)
+            {
+                short code = a[i].TypeCode;
+                if (code == (short)LispDataType.ListBegin) depth++;
+                else if (code == (short)LispDataType.ListEnd)
+                {
+                    depth--;
+                    if (depth == 0) return i + 1;
+                }
+            }
+            return a.Length;
+        }
+
         public static bool IsNil(ResultBuffer args, int index)
         {
             TypedValue tv = Arg(args, index);

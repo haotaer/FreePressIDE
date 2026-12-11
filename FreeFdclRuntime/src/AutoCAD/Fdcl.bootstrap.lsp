@@ -161,6 +161,12 @@
 
 (defun fdcl:_ev (name / sym)
   (if (= (type name) 'LIST) (setq name (car name)))
+  ;; 名字里还带 "#" 说明这是宿主原始事件（c:项目/表单/键#OnClicked），
+  ;; .NET 那边没找到用户注册的回调。这不是错误，静默忽略即可，
+  ;; 否则会冒出 "*no function definition*" 之类的假报错。
+  (if (and name (= (type name) 'STR) (vl-string-search "#" name))
+    (setq name nil)
+  )
   (if (and name (= (type name) 'STR))
     (progn
       (setq sym (fdcl:_sym name))

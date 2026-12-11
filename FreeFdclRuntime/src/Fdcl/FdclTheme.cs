@@ -87,6 +87,33 @@ namespace FreePressIde.Fdcl
             return new FdclTheme();
         }
 
+        /// <summary>
+        /// 跟随 FreePress（FreePresstools.dll）当前主题：底色/面色/字色/描边/强调色全部取
+        /// Theme\&lt;当前主题&gt;.theme，排版仍用 FDCL 自己的现代尺寸（不套 ODCL 的 10px 字形）。
+        /// LISP 没写 theme=/没指定颜色时就用它，保证界面和 CAD 主程序主题一致。
+        /// </summary>
+        public static FdclTheme CreateShared()
+        {
+            FdclTheme shared = FdclSharedTheme.Get();
+            if (shared == null) return CreateLight();
+
+            bool dark = FdclSharedTheme.Luminance(shared.Background) < 0.5;
+            FdclTheme theme = dark ? CreateDark() : CreateLight();
+            theme.Name = shared.Name;
+            theme.Background = shared.Background;
+            theme.Surface = shared.Surface;
+            theme.Foreground = shared.Foreground;
+            theme.MutedForeground = shared.MutedForeground;
+            theme.Border = shared.Border;
+            theme.Accent = shared.Accent;
+            theme.AccentHover = shared.AccentHover;
+
+            // 按钮：有色主题里主按钮吃强调色，但文字用对比色，深色主题下别出现黑字压深底
+            theme.ButtonFill = shared.Accent;
+            theme.ButtonText = FdclSharedTheme.ContrastText(shared.Accent);
+            return theme;
+        }
+
         public static FdclTheme CreateDark()
         {
             return new FdclTheme
@@ -105,13 +132,16 @@ namespace FreePressIde.Fdcl
             };
         }
 
-        private static FdclTheme _current = CreateLight();
+        private static FdclTheme _current;
 
-        /// <summary>当前生效主题。LISP 用 (fdcl:ui-theme "dark") 切换。</summary>
+        /// <summary>
+        /// 当前生效主题。LISP 用 (fdcl:ui-theme "dark") 切换。
+        /// 默认跟随 FreePress 主题（LISP 没指定颜色时用 FreePresstools 那套配色）。
+        /// </summary>
         public static FdclTheme Current
         {
-            get { return _current ?? (_current = CreateLight()); }
-            set { _current = value ?? CreateLight(); }
+            get { return _current ?? (_current = CreateShared()); }
+            set { _current = value ?? CreateShared(); }
         }
 
         /// <summary>
@@ -127,7 +157,10 @@ namespace FreePressIde.Fdcl
                 case "opendcl":
                     return Classic();
                 case "":
-                    return CreateLight();
+                case "auto":
+                case "shared":
+                case "system":
+                    return CreateShared();
                 case "dark":
                 case "深色":
                 case "light":
