@@ -448,6 +448,17 @@ namespace FreeFdclHost
                     return form.BindKey(spec, target, out error) ? "ok\t1" : "err\t" + B64(error);
                 }
 
+                case "timer":
+                {
+                    int ms;
+                    if (parts.Length < 2 || !int.TryParse(UnB64(parts[1]), NumberStyles.Integer, CultureInfo.InvariantCulture, out ms)) ms = 500;
+                    return form.StartTimer(ms) ? "ok\t1" : "err\tno-window";
+                }
+
+                case "stoptimer":
+                    form.StopTimer();
+                    return "ok\t1";
+
                 case "close":
                 {
                     string reason = parts.Length > 1 ? UnB64(parts[1]) : "close";

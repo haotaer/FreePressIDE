@@ -542,14 +542,18 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 11) 事件覆盖：宿主实际派发的事件 vs 真实 odcl 里配置的事件
             report.AppendLine("11) control events vs lisp callbacks:");
             report.AppendLine("   dispatched: form #OnInitialize/#OnClose/#OnCancelClose(通知)/"
-                              + "#OnSize/#OnMove/#OnMouse*/#OnKey*/#OnSetFocus/#OnKillFocus, "
-                              + "button #OnClicked, check/radio #OnClicked, combo/list #OnSelChanged, "
+                              + "#OnSize/#OnMove/#OnMouse*/#OnKey*/#OnSetFocus/#OnKillFocus/"
+                              + "#OnScrolled/#OnPaint/#OnTimer, "
+                              + "button #OnClicked/#OnOptionsApply/#OnOptionsCancel/#OnOptionsOk, "
+                              + "check/radio #OnClicked, combo/list #OnSelChanged, "
                               + "list #OnDblClicked, textbox #OnEditChanged/#OnReturnPressed, "
                               + "slider #OnChanged/#OnScroll, grid #OnSelChanged/#OnDblClicked/#OnButtonClicked, "
-                              + "listview #OnColumnClick, tree #OnNodeClicked/#OnItemExpanded");
+                              + "listview #OnColumnClick, tree #OnNodeClicked/#OnItemExpanded, "
+                              + "splitter #OnSplitterMove, drag&drop #OnDragnDropBegin/#OnDragnDropFromControl/"
+                              + "#OnDragnDropFromOther/#OnDragnDropToAutoCAD");
             report.AppendLine("   callback form: c:<ProjectKey>/<Form>[/<Tile>]#On<Event>, 由 fdcl:_ev 派发到 LISP");
-            report.AppendLine("   still not dispatched: drag&drop, splitter move, paint, timer, scrolled, options-*; "
-                              + "OnCancelClose is notification-only (cannot cancel close)");
+            report.AppendLine("   note: ToAutoCAD 为拖放通知，写图元仍需 LISP 处理；OnCancelClose 为通知，"
+                              + "需要同步取消请设置 FdclFormHost.CloseGuard");
 
             // 12) 键位绑定：任意键盘键 / 修饰组合 / 鼠标中键侧键滚轮 / 双击
             report.AppendLine("12) key bindings (keyboard + mouse):");

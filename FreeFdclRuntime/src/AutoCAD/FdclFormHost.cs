@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data;
 using System.Globalization;
 using System.Text;
@@ -26,6 +27,12 @@ namespace FreePressIde.Fdcl.AutoCAD
         public FdclControl Dialog;
         public Window Window;
         public string CloseReason;
+
+        /// <summary>可选的同步关闭校验；返回 false 阻止本次关闭。</summary>
+        public Func<bool> CloseGuard;
+
+        /// <summary>定时器 Tick 的进程内回调（fdcl:ui-on 的表单级 timer 用）。</summary>
+        public event Action TimerTick;
 
         public readonly Dictionary<string, FrameworkElement> Tiles =
             new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
@@ -57,6 +64,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         public bool SuppressEvents;
 
         private bool _closed;
+        private DispatcherTimer _timer;
 
         /// <summary>
         /// 连续输入事件（change/select/scroll）的尾部去抖。每敲一个字符就派发一次
@@ -180,9 +188,20 @@ namespace FreePressIde.Fdcl.AutoCAD
             };
 
             // 关闭前通知 c:<项目>/<表单>#OnCancelClose（原版可返回 nil 取消，兼容层是异步派发，只能通知）
-            window.Closing += delegate
+            window.Closing += delegate(object sender, CancelEventArgs e)
             {
                 if (host._closed) return;
+                // 宿主可注入同步关闭校验（例如“未保存确认”）；返回 false 阻止关闭。
+                // 这样 OnCancelClose 仍保持异步通知，但需要真正拦截的场景有明确挂载点。
+                try
+                {
+                    if (host.CloseGuard != null && !host.CloseGuard())
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
+                }
+                catch (Exception ex) { FdclSession.Log("CloseGuard 失败：" + ex.Message); }
                 try { host.RaiseCancelClose(); }
                 catch (Exception ex) { FdclSession.Log("OnCancelClose 派发失败：" + ex.Message); }
             };
@@ -255,6 +274,20 @@ namespace FreePressIde.Fdcl.AutoCAD
                 window.Activated += delegate { host.RaiseEvent("*", "#OnSetFocus", null); };
             if (FdclUiBuilder.HasEvent(dialog, "OnKillFocus"))
                 window.Deactivated += delegate { host.RaiseEvent("*", "#OnKillFocus", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnScrolled"))
+            {
+                window.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(delegate
+                {
+                    host.RaiseEvent("*", "#OnScrolled", null);
+                }));
+            }
+            if (FdclUiBuilder.HasEvent(dialog, "OnPaint"))
+            {
+                // WPF 没有可直接参与的 OnPaint 绘制回调，这里提供“首次呈现/尺寸变化后重绘”的
+                // 通知语义；LISP 收到后调用 redraw 或更新控件，实际绘制仍由 WPF 完成。
+                window.ContentRendered += delegate { host.RaiseEvent("*", "#OnPaint", null); };
+                window.SizeChanged += delegate { host.RaiseEvent("*", "#OnPaint", null); };
+            }
         }
 
         public void RegisterTile(string key, FrameworkElement element)
@@ -324,6 +357,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                     var slider = element as System.Windows.Controls.Primitives.RangeBase;
                     if (slider == null) return false;
                     slider.PreviewMouseLeftButtonUp += delegate { SyncValue(key); fire(); };
+                    return true;
+                }
+                case "scrolled":
+                    element.AddHandler(ScrollViewer.ScrollChangedEvent,
+                        new ScrollChangedEventHandler(delegate { fire(); }));
+                    return true;
+                case "splittermove":
+                {
+                    var splitter = element as Thumb;
+                    if (splitter == null) return false;
+                    splitter.DragCompleted += delegate { SyncValue(key); fire(); };
                     return true;
                 }
                 case "buttonclick":
@@ -438,6 +482,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "setfocus": Window.Activated += delegate { fire(); }; return true;
                 case "killfocus": Window.Deactivated += delegate { fire(); }; return true;
                 case "close": Window.Closed += delegate { fire(); }; return true;
+                case "scrolled":
+                    Window.AddHandler(ScrollViewer.ScrollChangedEvent,
+                        new ScrollChangedEventHandler(delegate { fire(); }));
+                    return true;
+                case "paint":
+                    Window.ContentRendered += delegate { fire(); };
+                    return true;
+                case "timer":
+                    // 定时器由 dcl-Form-StartTimer 主动启动，
+                    // 这里只登记回调名，真正的 Tick 走 RaiseEvent("*", "#OnTimer")。
+                    return true;
             }
             return false;
         }
@@ -461,7 +516,8 @@ namespace FreePressIde.Fdcl.AutoCAD
                 || s == "#onscroll" || s == "#onchanged"
                 || s == "change" || s == "select" || s == "scroll" || s == "changed"
                 || s == "#onsize" || s == "#onmove" || s == "#onmousemove"
-                || s == "size" || s == "move" || s == "mousemove";
+                || s == "size" || s == "move" || s == "mousemove"
+                || s == "#onscrolled" || s == "scrolled";
         }
 
         private void DebounceContinuousEvent(string key, string suffix, string closeReason)
@@ -531,6 +587,7 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private void OnClosed()
         {
+            StopTimer();
             CancelDebouncedEvents();
             FdclSession.RemoveForm(this);
         }
@@ -554,6 +611,38 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             if (_closed) return;
             FdclSession.DispatchEvent("c:" + FullPath + "#OnCancelClose", FullPath, null);
+        }
+
+        /// <summary>
+        /// 启动表单定时器。DispatcherTimer 在 UI 线程触发，派发 #OnTimer 后自动停止；
+        /// 用户可以在回调里再次 StartTimer 做周期任务，避免一个不可控的无限 Tick 拖住窗口。
+        /// </summary>
+        public bool StartTimer(int intervalMs)
+        {
+            StopTimer();
+            if (Window == null || _closed) return false;
+            var timer = new DispatcherTimer(DispatcherPriority.Background, Window.Dispatcher)
+            {
+                Interval = TimeSpan.FromMilliseconds(Math.Max(10, intervalMs))
+            };
+            timer.Tick += delegate
+            {
+                try { timer.Stop(); } catch { }
+                try { Action tick = TimerTick; if (tick != null) tick(); }
+                catch (Exception ex) { FdclSession.Log("TimerTick 失败：" + ex.Message); }
+                RaiseEvent("*", "#OnTimer", null);
+            };
+            _timer = timer;
+            timer.Start();
+            return true;
+        }
+
+        public void StopTimer()
+        {
+            DispatcherTimer timer = _timer;
+            _timer = null;
+            if (timer == null) return;
+            try { timer.Stop(); } catch { }
         }
 
         // ---------------- 标题栏图标 ----------------
@@ -1086,7 +1175,9 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (Window == null) return;
             try { Window.Close(); }
             catch { }
-            _closed = true;
+            // Closing 可能被外部取消（例如宿主 Close 保护或用户自己的关闭校验），
+            // 只有窗口真的不可见时才标记已关闭，避免“取消关闭后表单状态已死”。
+            if (Window == null || !Window.IsVisible) _closed = true;
         }
 
         public void Hide()

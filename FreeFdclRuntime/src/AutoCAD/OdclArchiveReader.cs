@@ -584,6 +584,9 @@ namespace FreePressIde.Fdcl.AutoCAD
             control.Set("Top", node.Top);
             control.Set("Width", node.Width);
             control.Set("Height", node.Height);
+            // ODCL type 34 是分隔条（Splitter），type 17 才是普通 Separator。
+            // 两者在 FdclControlType 里共用一个枚举，这里用扩展属性区分，渲染层据此建 GridSplitter。
+            if (node.TypeId == 34) control.Set("Splitter", true);
             if (!string.IsNullOrEmpty(node.Title)) control.Set("Label", node.Title);
             if (!string.IsNullOrEmpty(node.Text))
             {

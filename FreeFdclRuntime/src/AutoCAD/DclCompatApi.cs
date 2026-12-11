@@ -447,17 +447,35 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "starttimer":
                 {
                     FdclFormHost host = FdclSession.FindForm(formPath);
-                    if (host == null || host.Window == null) return Lisp.ToNil();
-                    double ms = Real(a, 1, 500);
-                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(10, ms)) };
-                    timer.Tick += delegate { timer.Stop(); host.RaiseEvent("*", "#OnTimer", null); };
-                    timer.Start();
-                    return Lisp.ToT();
+                    if (host != null)
+                    {
+                        host.StartTimer((int)Real(a, 1, 500));
+                        return Lisp.ToT();
+                    }
+                    FdclIpcForm ipc = FdclIpc.Find(formPath);
+                    if (ipc == null) return Lisp.ToNil();
+                    return FdclIpc.Request(ipc, "timer", ((int)Real(a, 1, 500)).ToString(CultureInfo.InvariantCulture)) != null
+                        ? Lisp.ToT() : Lisp.ToNil();
+                }
+                case "stoptimer":
+                {
+                    FdclFormHost host = FdclSession.FindForm(formPath);
+                    if (host != null) { host.StopTimer(); return Lisp.ToT(); }
+                    FdclIpcForm ipc = FdclIpc.Find(formPath);
+                    return ipc != null && FdclIpc.Request(ipc, "stoptimer") != null ? Lisp.ToT() : Lisp.ToNil();
                 }
                 case "isapplyenabled":
-                    return Lisp.ToNil();          // 无 Apply 按钮概念
+                {
+                    FdclFormHost host = FdclSession.FindForm(formPath);
+                    return host != null && ConfigApply.ContainsKey(host) && ConfigApply[host] ? Lisp.ToT() : Lisp.ToNil();
+                }
                 case "setapplyenabled":
+                {
+                    FdclFormHost host = FdclSession.FindForm(formPath);
+                    if (host == null) return Lisp.ToNil();
+                    ConfigApply[host] = Bool(a, 1, true);
                     return Lisp.ToT();
+                }
                 case "dump":
                     return Lisp.ToStr(FdclExtension.BuildInfoText());
                 default:

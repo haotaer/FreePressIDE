@@ -224,24 +224,28 @@ c:<项目key>/<表单名>[/<控件key>]#On<事件名>
 | Grid | `#OnSelChanged` / `#OnDblClicked` / `#OnButtonClicked` | 选中变化 / 双击 / 单元格按钮 |
 | 通用控件 | `#OnMouseEntered` / `#OnMouseMovedOff` / `#OnMouseMove` / `#OnMouseDown` / `#OnMouseUp` / `#OnMouseWheel` / `#OnRightClick` / `#OnRightDblClick` / `#OnMouseDblClick` / `#OnKeyDown` / `#OnKeyUp` / `#OnSetFocus` / `#OnKillFocus` | 所有控件通用；Move 去抖 |
 
-### 6.3 仍未派发 / 仅扩展
+### 6.3 已补齐与语义边界
 
 已补齐：表单 Size/Move/鼠标/键盘/焦点、Tab 切换、ListView 列点击、Tree 节点点击与展开/折叠、
-控件通用鼠标/右键/滚轮事件。仍明确不做：
+控件通用鼠标/右键/滚轮事件，以及：
 
 - 拖放系列（`DragnDropBegin/AllowBegin/AllowDrop/FromControl/FromOther/ToAutoCAD`）：
-  WPF 与 CAD 图元之间的 OLE 拖放语义不一致，强行模拟会破坏现有输入；
-- `SplitterMove`：当前 Splitter 只做分隔线，没有可拖动的分隔条；
-- `Scrolled`：表单/控件的 WPF ScrollViewer 滚动位置回调尚未聚合，滚动条自身的
-  `#OnScroll` 仍可用；
-- `Paint`：WPF 自行绘制，无法稳定映射到 LISP 的 WM_PAINT 回调；
-- `Timer` 回调：用 `dcl-Form-StartTimer` 启动后由 LISP 侧轮询/自有计时器处理；
-- `OptionsApply/OptionsCancel/OptionsOk` 等属性页按钮：需要属性页容器，当前按普通表单处理。
+  通过 `DragnDropAllowBegin` / `DragnDropAllowDrop` 控制是否启动、是否接收；
+  `ToAutoCAD` 发出通知，真正写图元由 LISP 处理。
+- `SplitterMove`：ODCL type 34 建为可拖动 `Thumb`，拖动时调整前一个兄弟区域高度，结束派发。
+- `Scrolled`：表单和控件的 `ScrollChanged` 均派发，高频滚动走 60ms 尾部去抖。
+- `Paint`：在首次呈现和尺寸变化时派发通知，LISP 收到后可调用 `redraw` 更新内容，
+  实际绘制仍由 WPF 完成。
+- `Timer` 回调：`dcl-Form-StartTimer` 支持进程内和独立宿主，触发 `#OnTimer` 后自动停止；
+  `dcl-Form-StopTimer` 可提前停止，回调里可再次启动做周期任务。
+- `OptionsApply/OptionsCancel/OptionsOk`：属性页系统按钮点击时派发表单级事件；
+  `Form-IsApplyEnabled/SetApplyEnabled` 与 `ConfigTab` 共用 Apply 开关。
 
 `OnItemCollapsed` 是 FDCL 扩展名（WPF 有独立折叠事件；ODCL 官方只列
 `ItemExpanded/ItemExpanding`），用于让 LISP 区分展开与折叠；标准代码可忽略它。
 `OnNodeClicked` 只在点到 `TreeViewItem` 时触发，点空白区不触发。
-`OnCancelClose` 仍是通知语义，不能像同步回调那样返回 nil 取消关闭。
+`OnCancelClose` 仍是通知语义；需要同步拦截关闭时，可由宿主设置
+`FdclFormHost.CloseGuard` 返回 false 阻止本次关闭。
 
 ### 6.4 真实项目用到的事件（5 个 odcl / 106 控件统计）
 
@@ -381,9 +385,10 @@ akz 容器格式（实测，`OdclBinary` 双向支持）：
 1. **ActiveX(29)**：占位渲染，`dcl-AxControl-*` / `dcl-AxObject-*` 全部 `nil`。
 2. **DWG 实时预览**：`DwgPreview(25)`、`BlockView(22)`、`SlideView(23)`、`Hatch(35)` 只显示静态图片。
 3. **明文 odcl v9 反序列化**：未实现（见 7.2）。
-4. **事件缺口**：拖放、SplitterMove、Paint、Timer、Options* 属性页按钮仍未派发；
-   Size/Move/鼠标/键盘/焦点、Tab、ListView 列点击、Tree 节点与展开/折叠已补齐（见 6.2/6.3）。
-5. **`OnCancelClose` 无法取消关闭**：`SendStringToExecute` 是异步的，拿不到返回值。
+4. **事件语义边界**：拖放、SplitterMove、Paint、Timer、Scrolled、Options* 已接入；
+   `DragnDropToAutoCAD` 是通知，图元写入仍由 LISP 完成；Paint 是重绘通知而非 LISP 直接绘制。
+5. **`OnCancelClose` 默认仍是通知**：`SendStringToExecute` 异步拿不到返回值；
+   宿主可设置 `FdclFormHost.CloseGuard` 做同步拦截（返回 false 取消关闭）。
 6. **滚动条控件(11)** 用 Slider 近似，不支持真正滚动条语义。
 7. **MetaFile/EMF 图片**（type=2/3）：能识别类型，不解析（无法安全跳过变长数据）。
 8. **项目图片表里 bitmap 之外的格式**：遇到就停止解析后续图片，并写 `PictureWarnings`。

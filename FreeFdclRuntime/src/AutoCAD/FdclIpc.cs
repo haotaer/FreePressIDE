@@ -741,6 +741,18 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "#onchanged": eventName = "changed"; break;
                 case "#onreturnpressed": eventName = "returnpressed"; break;
                 case "#onscrolled": eventName = "scrolled"; break;
+                case "#onsplittermove": eventName = "splittermove"; break;
+                case "#onpaint": eventName = "paint"; break;
+                case "#ontimer": eventName = "timer"; break;
+                case "#ondragndropbegin": eventName = "dragndropbegin"; break;
+                case "#ondragndropallowbegin": eventName = "dragndropallowbegin"; break;
+                case "#ondragndropallowdrop": eventName = "dragndropallowdrop"; break;
+                case "#ondragndropfromcontrol": eventName = "dragndropfromcontrol"; break;
+                case "#ondragndropfromother": eventName = "dragndropfromother"; break;
+                case "#ondragndroptoautocad": eventName = "dragndroptoautocad"; break;
+                case "#onoptionsapply": eventName = "optionsapply"; break;
+                case "#onoptionscancel": eventName = "optionscancel"; break;
+                case "#onoptionsok": eventName = "optionsok"; break;
                 // 窗体级：关闭/初始化
                 case "#onclose":
                 case "#onclosed":
@@ -911,9 +923,23 @@ namespace FreePressIde.Fdcl.AutoCAD
             timer.Start();
         }
 
-        public static void CloseAll()
+        public static FdclIpcForm Find(string formPath)
         {
-            List<FdclIpcForm> copy;
+            if (string.IsNullOrEmpty(formPath)) return null;
+            lock (Gate)
+            {
+                for (int i = Live.Count - 1; i >= 0; i--)
+                {
+                    FdclIpcForm form = Live[i];
+                    if (form != null && string.Equals(form.FormPath, formPath, StringComparison.OrdinalIgnoreCase))
+                        return form;
+                }
+            }
+            return null;
+        }
+
+        public static void CloseAll()
+        {            List<FdclIpcForm> copy;
             lock (Gate) { copy = new List<FdclIpcForm>(Live); Live.Clear(); }
             foreach (FdclIpcForm form in copy)
             {

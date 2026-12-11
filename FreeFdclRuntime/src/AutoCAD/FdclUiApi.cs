@@ -1127,6 +1127,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                 {
                     // 动态表单级事件：Size/Move/鼠标/键盘/焦点。IPC 模式下由
                     // FdclIpc 的 "*" 登记表处理，这里只负责进程内窗口。
+                    if (string.Equals(eventName, "timer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        form.Host.TimerTick += delegate { Dispatch(form, "*", "timer"); };
+                        continue;
+                    }
                     form.Host.AttachFormEvent(eventName,
                         delegate { Dispatch(form, "*", eventName); });
                     continue;

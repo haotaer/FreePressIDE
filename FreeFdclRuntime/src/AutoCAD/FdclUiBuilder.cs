@@ -650,7 +650,18 @@ namespace FreePressIde.Fdcl.AutoCAD
                     break;
 
                 case FdclControlType.Separator:
-                    element = new Separator { Margin = new Thickness(2, 4, 2, 4) };
+                    if (Bool(control, false, "Splitter", "splitter"))
+                        element = new Thumb
+                        {
+                            Height = 6,
+                            MinHeight = 4,
+                            HorizontalAlignment = HorizontalAlignment.Stretch,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Cursor = Cursors.SizeNS,
+                            Background = ParseBrush(Text(control, "background", "Background")) ?? Brushes.Transparent
+                        };
+                    else
+                        element = new Separator { Margin = new Thickness(2, 4, 2, 4) };
                     break;
 
                 case FdclControlType.ScrollViewer:
@@ -1476,6 +1487,22 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 控件自己的选择、编辑、点击事件随后再挂，互不覆盖。
             WireCommonEvents(element, control, key, host);
 
+            var splitter = element as Thumb;
+            if (splitter != null)
+            {
+                splitter.DragDelta += delegate(object sender, DragDeltaEventArgs e)
+                {
+                    ResizePreviousSibling(splitter, e.VerticalChange);
+                };
+                splitter.DragCompleted += delegate
+                {
+                    host.SyncValue(key);
+                    host.RaiseEvent(key, "#OnSplitterMove", null);
+                    if (HasEvent(host.Dialog, "OnSplitterMove")) host.RaiseEvent("*", "#OnSplitterMove", null);
+                };
+                return;
+            }
+
             var button = element as Button;
             if (button != null)
             {
@@ -1485,6 +1512,20 @@ namespace FreePressIde.Fdcl.AutoCAD
                 button.Click += delegate
                 {
                     host.RaiseEvent(key, "#OnClicked", closes ? "CLOSE" : null);
+                    // ODCL 属性页的系统按钮：用户常常把 Apply/Cancel/OK 直接做成普通按钮，
+                    // 这里在点击后额外派发表单级 Options*，属性页逻辑无需再自己判断 key。
+                    if (lowerKey == "apply" || lowerKey.EndsWith("optionsapply"))
+                    {
+                        if (HasEvent(host.Dialog, "OnOptionsApply")) host.RaiseEvent("*", "#OnOptionsApply", null);
+                    }
+                    else if (lowerKey == "cancel" || lowerKey.EndsWith("optionscancel"))
+                    {
+                        if (HasEvent(host.Dialog, "OnOptionsCancel")) host.RaiseEvent("*", "#OnOptionsCancel", null);
+                    }
+                    else if (lowerKey == "ok" || lowerKey.EndsWith("optionsok"))
+                    {
+                        if (HasEvent(host.Dialog, "OnOptionsOk")) host.RaiseEvent("*", "#OnOptionsOk", null);
+                    }
                 };
                 return;
             }
@@ -1632,6 +1673,22 @@ namespace FreePressIde.Fdcl.AutoCAD
             return node as T;
         }
 
+        /// <summary>Splitter 拖动时调整前一个兄弟元素高度；StackPanel/Grid 两种容器都可用。</summary>
+        private static void ResizePreviousSibling(Thumb splitter, double delta)
+        {
+            if (splitter == null || Math.Abs(delta) < 0.1) return;
+            Panel parent;
+            try { parent = VisualTreeHelper.GetParent(splitter) as Panel; }
+            catch { return; }
+            if (parent == null) return;
+            int index = parent.Children.IndexOf(splitter);
+            if (index <= 0) return;
+            var previous = parent.Children[index - 1] as FrameworkElement;
+            if (previous == null || previous.ActualHeight <= 0) return;
+            double height = double.IsNaN(previous.Height) ? previous.ActualHeight : previous.Height;
+            previous.Height = Math.Max(previous.MinHeight, height + delta);
+        }
+
         /// <summary>
         /// 所有控件共用的 ODCL 事件。只给文件里真正配置了对应事件的控件挂回调，
         /// 避免一个普通表单的每个控件都往 CAD 命令队列里塞 MouseMove/KeyDown。
@@ -1677,6 +1734,82 @@ namespace FreePressIde.Fdcl.AutoCAD
                 element.KeyDown += delegate { host.RaiseEvent(key, "#OnKeyDown", null); };
             if (HasEvent(control, "OnKeyUp"))
                 element.KeyUp += delegate { host.RaiseEvent(key, "#OnKeyUp", null); };
+            if (HasEvent(control, "OnScrolled"))
+            {
+                element.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(delegate
+                {
+                    host.RaiseEvent(key, "#OnScrolled", null);
+                }));
+            }
+            WireDragDrop(element, control, key, host);
+        }
+
+        /// <summary>
+        /// ODCL 拖放事件。只对显式配置了 DragnDrop* 的控件挂拖动，
+        /// 并且允许通过 DragnDropAllowBegin / DragnDropAllowDrop 属性关闭。
+        /// 真正的 AutoCAD 图元写入不在 WPF 层做，Drop 时派发 ToAutoCAD 通知由扩展处理。
+        /// </summary>
+        private static void WireDragDrop(FrameworkElement element, FdclControl control, string key, FdclFormHost host)
+        {
+            bool begin = HasEvent(control, "OnDragnDropBegin");
+            bool fromControl = HasEvent(control, "OnDragnDropFromControl");
+            bool fromOther = HasEvent(control, "OnDragnDropFromOther");
+            bool toCad = HasEvent(control, "OnDragnDropToAutoCAD");
+            if (!begin && !fromControl && !fromOther && !toCad) return;
+
+            bool allowBegin = Bool(control, true, "DragnDropAllowBegin", "EventOnDragnDropAllowBegin");
+            bool allowDrop = Bool(control, true, "DragnDropAllowDrop", "EventOnDragnDropAllowDrop");
+            Point origin = default(Point);
+            bool armed = false;
+
+            if (allowBegin && begin)
+            {
+                element.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                {
+                    origin = e.GetPosition(element);
+                    armed = true;
+                };
+                element.PreviewMouseMove += delegate(object sender, MouseEventArgs e)
+                {
+                    if (!armed || e.LeftButton != MouseButtonState.Pressed) return;
+                    Point now = e.GetPosition(element);
+                    if (Math.Abs(now.X - origin.X) < SystemParameters.MinimumHorizontalDragDistance
+                        && Math.Abs(now.Y - origin.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                    armed = false;
+                    host.SyncValue(key);
+                    object value = host.ReadValue(key);
+                    string text = value == null ? string.Empty : Convert.ToString(value, CultureInfo.InvariantCulture);
+                    host.RaiseEvent(key, "#OnDragnDropBegin", text);
+                    try
+                    {
+                        DragDrop.DoDragDrop(element, new DataObject(DataFormats.UnicodeText, text),
+                                            DragDropEffects.Copy | DragDropEffects.Move);
+                    }
+                    catch (Exception ex) { FdclSession.Log("拖放启动失败：" + ex.Message); }
+                };
+            }
+
+            if (allowDrop)
+            {
+                element.AllowDrop = true;
+                element.DragOver += delegate(object sender, DragEventArgs e)
+                {
+                    e.Effects = e.Data.GetDataPresent(DataFormats.UnicodeText)
+                        ? DragDropEffects.Copy | DragDropEffects.Move
+                        : DragDropEffects.None;
+                    e.Handled = true;
+                };
+                element.Drop += delegate(object sender, DragEventArgs e)
+                {
+                    string text = e.Data.GetDataPresent(DataFormats.UnicodeText)
+                        ? Convert.ToString(e.Data.GetData(DataFormats.UnicodeText), CultureInfo.InvariantCulture)
+                        : string.Empty;
+                    if (fromControl) host.RaiseEvent(key, "#OnDragnDropFromControl", text);
+                    if (fromOther) host.RaiseEvent(key, "#OnDragnDropFromOther", text);
+                    if (toCad) host.RaiseEvent(key, "#OnDragnDropToAutoCAD", text);
+                    e.Handled = true;
+                };
+            }
         }
 
         /// <summary>判断控件的模型上是否保存了某个事件（ODCL 的 EventOnXxx / fdcl 的 OnXxx）。</summary>
