@@ -620,6 +620,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         public bool StartTimer(int intervalMs)
         {
             StopTimer();
+            if (intervalMs <= 0) return true;
             if (Window == null || _closed) return false;
             var timer = new DispatcherTimer(DispatcherPriority.Background, Window.Dispatcher)
             {

@@ -237,7 +237,7 @@ c:<项目key>/<表单名>[/<控件key>]#On<事件名>
 - `Paint`：在首次呈现和尺寸变化时派发通知，LISP 收到后可调用 `redraw` 更新内容，
   实际绘制仍由 WPF 完成。
 - `Timer` 回调：`dcl-Form-StartTimer` 支持进程内和独立宿主，触发 `#OnTimer` 后自动停止；
-  `dcl-Form-StopTimer` 可提前停止，回调里可再次启动做周期任务。
+  再次调用可做周期任务，传 0 可提前停止。
 - `OptionsApply/OptionsCancel/OptionsOk`：属性页系统按钮点击时派发表单级事件；
   `Form-IsApplyEnabled/SetApplyEnabled` 与 `ConfigTab` 共用 Apply 开关。
 

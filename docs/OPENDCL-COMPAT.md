@@ -360,6 +360,6 @@ FDCL 用法见 **`FDCL-GUIDE.md`**。
    不再需要为每个事件单独写一套 WPF 接线。
 5. **本轮补齐**：拖放 `DragnDropBegin/FromControl/FromOther/ToAutoCAD`、`SplitterMove`、
    `Paint`、`Timer`、`Scrolled`、`OptionsApply/OptionsCancel/OptionsOk` 均已接入；
-   `dcl-Form-StartTimer` 支持进程内和独立宿主两种模式，`StopTimer` 可停止。
+   `dcl-Form-StartTimer` 支持进程内和独立宿主两种模式，传 0 可停止。
    拖放的 `ToAutoCAD` 是通知语义，实际图元写入由 LISP 处理；`OnCancelClose` 仍是
    通知语义，需要同步拦截时可使用 `FdclFormHost.CloseGuard` 注入关闭校验。
