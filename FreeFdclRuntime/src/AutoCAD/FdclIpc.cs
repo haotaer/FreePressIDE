@@ -589,7 +589,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 try
                 {
                     AcApp.DocumentManager.DocumentCreated += OnDocumentCreated;
-                    foreach (Autodesk.AutoCAD.ApplicationServices.Document d in AcApp.DocumentManager)
+                    foreach (Document d in AcApp.DocumentManager)
                         HookDocEvents(d);
                 }
                 catch (Exception ex) { FdclSession.Log("命令结束泵挂载失败：" + ex.Message); }
@@ -602,7 +602,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         /// <summary>每个图形都挂上“命令结束”钩子，命令一停就把攒的事件派发出去。</summary>
-        private static void HookDocEvents(Autodesk.AutoCAD.ApplicationServices.Document doc)
+        private static void HookDocEvents(Document doc)
         {
             if (doc == null) return;
             try
@@ -632,7 +632,13 @@ namespace FreePressIde.Fdcl.AutoCAD
                 {
                     if (Pending.Count > 0)
                     {
-                        FdclSession.Log("事件延后（CMDACTIVE=" + flags + "，待发 " + Pending.Count + " 条）");
+                        // 这个日志以前每次 Idle 都写，命令一忙就刷满磁盘并反过来拖慢界面；
+                        // 现在 2 秒最多留一条。
+                        if (Environment.TickCount - _lastDeferLog > 2000)
+                        {
+                            _lastDeferLog = Environment.TickCount;
+                            FdclSession.Log("事件延后（CMDACTIVE=" + flags + "，待发 " + Pending.Count + " 条）");
+                        }
                         return 0;
                     }
                 }
@@ -643,6 +649,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 while (Pending.Count > 0) batch.Add(Pending.Dequeue());
             }
+            var handlers = new List<string>(batch.Count);
             foreach (string[] item in batch)
             {
                 try
@@ -655,13 +662,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                         FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
                         continue;
                     }
-                    FdclSession.Log("派发 " + handler + "（源自 " + item[0] + "）");
-                    FdclSession.DispatchEvent(handler, item[2], item[1]);
+                    handlers.Add(handler);
                 }
                 catch (Exception ex) { FdclSession.Log("事件派发失败 " + item[0] + "：" + ex.Message); }
             }
+            // 合并成一条 CAD 命令：一次输入几十个 change 事件时，避免把命令队列塞满。
+            // 正常派发不再逐条写日志，日志本身也不能成为卡顿源。
+            if (handlers.Count > 0) FdclSession.DispatchEvents(handlers);
             return batch.Count;
         }
+
+        private static int _lastDeferLog;
 
         /// <summary>
         /// 当前是否有命令/LISP/对话框在路上。用 CMDACTIVE 位标志（16=LISP，8=对话框，
@@ -781,7 +792,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             try
             {
                 form.ReqWriter.WriteLine(line.ToString());
-                int timeout = cmd == "loaded" ? 4000 : RequestTimeoutMs;
+                int timeout = cmd == "loaded" ? 4500 : (cmd == "stats" ? 3000 : 1800);
                 string reply = ReadReply(form, form.ReqReader, timeout, cmd);
                 if (string.IsNullOrEmpty(reply)) return null;
                 string[] parts = reply.Split('\t');
@@ -794,9 +805,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                 return null;
             }
         }
-
-        /// <summary>单个请求最多等这么久；宿主只要超时就当它坏了，绝不把 CAD 主线程挂在这里。</summary>
-        private const int RequestTimeoutMs = 5000;
 
         /// <summary>
         /// 读一行回执，带硬超时。NamedPipe 流不支持 ReadTimeout，所以放到后台线程读，

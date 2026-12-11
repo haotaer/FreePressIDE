@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 // AcApp（Application）由 PlatformUsings.cs 统一映射。
 
 namespace FreePressIde.Fdcl.AutoCAD
@@ -333,9 +334,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             // "no function definition: FDCL:_EVBTN"，界面一点反应都没有。
             // 再保险一层：_ev 本身也调不到时，直接 vl-catch-all-apply 调处理函数，
             // 保证"点了就有反应"。按钮点完要不要关窗，由处理函数自己 (fdcl:ui-close) 决定。
-            string name = Escape(handler);
-            string command = "(progn (if (vl-catch-all-error-p (vl-catch-all-apply 'fdcl:_ev (list \"" + name + "\"))) "
-                             + "(vl-catch-all-apply '" + name + " nil)) (princ)) ";
+            string command = EventCommand(handler);
 
             try
             {
@@ -345,6 +344,49 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 Log("派发事件失败 " + handler + "：" + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// 一批事件合并成一条 CAD 命令。连续输入/选择时如果每个事件各发一条
+        /// SendStringToExecute，命令队列会被塞满，CAD 看起来就是"点了半天才动"。
+        /// 合并后仍然按原顺序执行，错误由 vl-catch-all 隔离，不影响后面的处理函数。
+        /// </summary>
+        public static void DispatchEvents(IList<string> handlers)
+        {
+            if (handlers == null || handlers.Count == 0) return;
+            Document doc;
+            try { doc = AcApp.DocumentManager.MdiActiveDocument; }
+            catch (Exception ex) { Log("批量派发事件跳过（无文档上下文）：" + ex.Message); return; }
+            if (doc == null) return;
+
+            var command = new StringBuilder("(progn ");
+            int count = 0;
+            foreach (string handler in handlers)
+            {
+                if (string.IsNullOrEmpty(handler)) continue;
+                command.Append(EventCommand(handler));
+                if (++count >= 24)
+                {
+                    command.Append("(princ)) ");
+                    try { doc.SendStringToExecute(command + "\n", true, false, false); }
+                    catch (Exception ex) { Log("批量派发事件失败：" + ex.Message); }
+                    command.Length = 0;
+                    command.Append("(progn ");
+                    count = 0;
+                }
+            }
+            if (count == 0) return;
+            command.Append("(princ)) ");
+
+            try { doc.SendStringToExecute(command + "\n", true, false, false); }
+            catch (Exception ex) { Log("批量派发事件失败：" + ex.Message); }
+        }
+
+        private static string EventCommand(string handler)
+        {
+            string name = Escape(handler);
+            return "(if (vl-catch-all-error-p (vl-catch-all-apply 'fdcl:_ev (list \"" + name + "\"))) "
+                   + "(vl-catch-all-apply '" + name + " nil)) ";
         }
 
         private static string Escape(string text)
@@ -401,13 +443,51 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public static void Log(string message)
         {
-            try
+            if (string.IsNullOrEmpty(message)) return;
+            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine;
+            lock (LogGate)
             {
-                File.AppendAllText(LogPath,
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine,
-                    Encoding.UTF8);
+                // 事件密集时日志本身不能成为卡顿源：写文件移到后台线程，
+                // 队列满了丢最旧的，宁可少一条日志也不阻塞 CAD 主线程。
+                if (LogQueue.Count >= 4000) LogQueue.Dequeue();
+                LogQueue.Enqueue(line);
+                if (!LogWorkerRunning)
+                {
+                    LogWorkerRunning = true;
+                    var thread = new Thread(LogLoop);
+                    thread.IsBackground = true;
+                    thread.Name = "fdcl-log";
+                    thread.Start();
+                }
+                Monitor.Pulse(LogGate);
             }
-            catch { }
+        }
+
+        private static readonly Queue<string> LogQueue = new Queue<string>();
+        private static readonly object LogGate = new object();
+        private static bool LogWorkerRunning;
+
+        private static void LogLoop()
+        {
+            while (true)
+            {
+                string batch = null;
+                lock (LogGate)
+                {
+                    while (LogQueue.Count == 0) Monitor.Wait(LogGate, 1000);
+                    if (LogQueue.Count > 0)
+                    {
+                        var sb = new StringBuilder();
+                        int take = Math.Min(LogQueue.Count, 256);
+                        for (int i = 0; i < take; i++) sb.Append(LogQueue.Dequeue());
+                        batch = sb.ToString();
+                    }
+                }
+
+                if (string.IsNullOrEmpty(batch)) continue;
+                try { File.AppendAllText(LogPath, batch, Encoding.UTF8); }
+                catch { }
+            }
         }
     }
 }

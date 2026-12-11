@@ -212,7 +212,7 @@ c:<项目key>/<表单名>[/<控件key>]#On<事件名>
 | CheckBox / OptionButton | `#OnClicked` | 单击（先同步 Value） |
 | ComboBox / ListBox | `#OnSelChanged` | 选中项变化 |
 | ListBox | `#OnDblClicked` | 双击 |
-| TextBox | `#OnEditChanged` | 失焦（调用 `SyncValue`） |
+| TextBox | `#OnEditChanged` | 内容变化（约 60ms 尾部去抖，实时联动且不淹没命令队列） |
 | Slider | `#OnScroll` | 左键抬起 |
 | Grid | `#OnSelChanged` / `#OnDblClicked` / `#OnButtonClicked` | 选中变化 / 双击 / 单元格按钮 |
 

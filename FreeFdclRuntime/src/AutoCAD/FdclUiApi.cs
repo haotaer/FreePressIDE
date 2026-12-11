@@ -389,6 +389,8 @@ namespace FreePressIde.Fdcl.AutoCAD
                     || prop == "visible" || prop == "focus" || prop == "background")
                 {
                     bool ok = FdclIpc.Request(form.Ipc, "set", key, prop, value) != null;
+                    if (ok && (prop == "value" || prop == "text"))
+                        form.Ipc.FinalValues[key] = value;
                     FdclControl target = FindControl(form.Dialog, key);
                     if (target != null) target.Set(name, value);
                     return ok ? Lisp.ToT() : Lisp.ToNil();
@@ -449,14 +451,19 @@ namespace FreePressIde.Fdcl.AutoCAD
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            if (form.Ipc != null && form.Ipc.IsAlive)
+            if (form.Ipc != null)
             {
                 string prop = name.ToLowerInvariant();
                 if (prop == "value" || prop == "text")
                 {
+                    string cached;
+                    if (form.Ipc.FinalValues.TryGetValue(key, out cached))
+                        return Lisp.ToStr(cached ?? string.Empty);
+                    if (!form.Ipc.IsAlive) return Lisp.ToNil();
                     string v = FdclIpc.Request(form.Ipc, "get", key, "value");
                     return v == null ? Lisp.ToNil() : Lisp.ToStr(v);
                 }
+                if (!form.Ipc.IsAlive) return Lisp.ToNil();
                 if (prop == "enabled")
                 {
                     string v = FdclIpc.Request(form.Ipc, "get", key, "enabled");
@@ -499,8 +506,15 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!a.TakeText(out key)) return Lisp.ToNil();
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToStr(string.Empty);
-            if (form.Ipc != null && form.Ipc.IsAlive)
+            if (form.Ipc != null)
             {
+                // 宿主在事件/关闭时都会把控件值推过来；即使窗口已经关掉，
+                // 也先从缓存取最终值，保证 "先 ui-show 再读值" 的老写法仍然可用。
+                string cached;
+                if (form.Ipc.FinalValues.TryGetValue(key, out cached))
+                    return Lisp.ToStr(cached ?? string.Empty);
+                if (!form.Ipc.IsAlive) return Lisp.ToStr(string.Empty);
+                // 缓存没有才走同步管道请求；回调里连续取值时不会一卡一卡。
                 string ipcValue = FdclIpc.Request(form.Ipc, "get", key, "value");
                 return Lisp.ToStr(ipcValue ?? string.Empty);
             }
@@ -566,6 +580,8 @@ namespace FreePressIde.Fdcl.AutoCAD
                 var payload = new List<string> { key, index.ToString(CultureInfo.InvariantCulture) };
                 if (items != null) payload.AddRange(items);
                 bool ok = FdclIpc.Request(form.Ipc, "items", payload.ToArray()) != null;
+                if (ok && index >= 0)
+                    form.Ipc.FinalValues[key] = index.ToString(CultureInfo.InvariantCulture);
                 FdclControl model = FindControl(form.Dialog, key);
                 if (model != null)
                 {

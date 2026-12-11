@@ -1546,7 +1546,10 @@ namespace FreePressIde.Fdcl.AutoCAD
             var textBox = element as TextBox;
             if (textBox != null)
             {
-                textBox.LostFocus += delegate
+                // 与 OpenDCL 的编辑事件语义对齐：输入内容变化就派发，不再等失焦。
+                // FdclFormHost 对 #OnEditChanged 做了 60ms 尾部去抖，最终只回调一次，
+                // 既不会每敲一个字塞一条 CAD 命令，也不会等到失焦才更新联动界面。
+                textBox.TextChanged += delegate
                 {
                     host.SyncValue(key);
                     host.RaiseEvent(key, "#OnEditChanged", null);

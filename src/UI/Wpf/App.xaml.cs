@@ -747,8 +747,10 @@ namespace FreePressIde
                         var back = FreePressIde.Fdcl.FdclSerializer.Deserialize(json);
                         int dialogues = back.Dialogs.Count;
                         int controls = dialogues > 0 ? CountFdcl(back.Dialogs[0]) : 0;
-                        bool keepPos = json.IndexOf("\"X\"", StringComparison.Ordinal) >= 0
-                            && json.IndexOf("\"Y\"", StringComparison.Ordinal) >= 0;
+                        bool keepPos = (json.IndexOf("\"X\"", StringComparison.Ordinal) >= 0
+                            && json.IndexOf("\"Y\"", StringComparison.Ordinal) >= 0)
+                            || (json.IndexOf("\"Left\"", StringComparison.Ordinal) >= 0
+                            && json.IndexOf("\"Top\"", StringComparison.Ordinal) >= 0);
                         bool pass = controls >= 3 && keepPos;
                         report.AppendLine("  json len=" + json.Length + " dialogs=" + dialogues
                             + " controls=" + controls + " keepXY=" + keepPos

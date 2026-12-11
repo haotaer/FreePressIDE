@@ -10,6 +10,7 @@ using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 // AcApp（Application）由 PlatformUsings.cs 统一映射。
 
 namespace FreePressIde.Fdcl.AutoCAD
@@ -52,7 +53,28 @@ namespace FreePressIde.Fdcl.AutoCAD
             get { return Window != null && !_closed; }
         }
 
+        /// <summary>构建期/灌初始值期间抑制事件，避免 ui-show 前触发一堆回调。</summary>
+        public bool SuppressEvents;
+
         private bool _closed;
+
+        /// <summary>
+        /// 连续输入事件（change/select/scroll）的尾部去抖。每敲一个字符就派发一次
+        /// LISP 回调，会把 CAD 命令队列和 FDCL 日志一起打满；只保留最后一次，
+        /// 回调读到的也是最终值。点击/初始化/关闭等离散事件不经过这里。
+        /// </summary>
+        private sealed class DebouncedEvent
+        {
+            public string Key;
+            public string Suffix;
+            public string CloseReason;
+            public DispatcherTimer Timer;
+        }
+
+        private readonly Dictionary<string, DebouncedEvent> _debouncedEvents =
+            new Dictionary<string, DebouncedEvent>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _debounceGate = new object();
+        private const int ContinuousEventDelayMs = 60;
 
 #if !FDCL_HOST
         public static FdclFormHost Show(FdclProjectInfo project, FdclControl dialog, out string error)
@@ -76,7 +98,8 @@ namespace FreePressIde.Fdcl.AutoCAD
                 ProjectKey = projectKey,
                 FormName = dialog.Name,
                 Format = format,
-                Dialog = dialog
+                Dialog = dialog,
+                SuppressEvents = true
             };
 
             // 主题先定下来，Build 内部直接复用（.dcl→Classic，.odcl→运行时共享主题）
@@ -168,6 +191,7 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             // 应用初始值 / 选项列表
             host.ApplyInitialValues(dialog);
+            host.SuppressEvents = false;
 
             // FDCL 专有：表单级键位（shortcuts/keys/keymap/hotkeys，支持任意按键与鼠标键）
             try { HookShortcuts(window, dialog, host); }
@@ -261,13 +285,88 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public void RaiseEvent(string key, string suffix, string closeReason)
         {
-            if (_closed || string.IsNullOrEmpty(key)) return;
+            if (_closed || SuppressEvents || string.IsNullOrEmpty(key)) return;
+            if (IsContinuousSuffix(suffix))
+            {
+                DebounceContinuousEvent(key, suffix, closeReason);
+                return;
+            }
+            DispatchEventNow(key, suffix, closeReason);
+        }
+
+        private static bool IsContinuousSuffix(string suffix)
+        {
+            if (string.IsNullOrEmpty(suffix)) return false;
+            string s = suffix.Trim().ToLowerInvariant();
+            return s == "#oneditchanged" || s == "#onselchanged"
+                || s == "#onscroll" || s == "change" || s == "select" || s == "scroll";
+        }
+
+        private void DebounceContinuousEvent(string key, string suffix, string closeReason)
+        {
+            Dispatcher dispatcher = Window != null ? Window.Dispatcher : Dispatcher.CurrentDispatcher;
+            if (dispatcher == null || !dispatcher.CheckAccess())
+            {
+                DispatchEventNow(key, suffix, closeReason);
+                return;
+            }
+
+            string eventKey = key + "|" + suffix;
+            lock (_debounceGate)
+            {
+                DebouncedEvent pending;
+                if (_debouncedEvents.TryGetValue(eventKey, out pending))
+                {
+                    pending.CloseReason = closeReason;
+                    pending.Timer.Stop();
+                    pending.Timer.Start();
+                    return;
+                }
+
+                var timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+                {
+                    Interval = TimeSpan.FromMilliseconds(ContinuousEventDelayMs)
+                };
+                pending = new DebouncedEvent
+                {
+                    Key = key,
+                    Suffix = suffix,
+                    CloseReason = closeReason,
+                    Timer = timer
+                };
+                _debouncedEvents[eventKey] = pending;
+                timer.Tick += delegate
+                {
+                    timer.Stop();
+                    lock (_debounceGate) { _debouncedEvents.Remove(eventKey); }
+                    if (!_closed) DispatchEventNow(pending.Key, pending.Suffix, pending.CloseReason);
+                };
+                timer.Start();
+            }
+        }
+
+        private void DispatchEventNow(string key, string suffix, string closeReason)
+        {
+            if (_closed) return;
             string handler = "c:" + FullPath + "/" + key + suffix;
             FdclSession.DispatchEvent(handler, FullPath, closeReason);
         }
 
+        private void CancelDebouncedEvents()
+        {
+            lock (_debounceGate)
+            {
+                foreach (DebouncedEvent pending in _debouncedEvents.Values)
+                {
+                    try { pending.Timer.Stop(); } catch { }
+                }
+                _debouncedEvents.Clear();
+            }
+        }
+
         private void OnClosed()
         {
+            CancelDebouncedEvents();
             FdclSession.RemoveForm(this);
         }
 
