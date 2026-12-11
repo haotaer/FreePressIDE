@@ -55,6 +55,7 @@ It is **not** an Autodesk product and ships **no** Autodesk assemblies.
 | [HandyControl](https://github.com/HandyOrg/HandyControl) | 3.5.1 | MIT | WPF controls and themes | DLL under `packages/` |
 | [netcoredbg](https://github.com/Samsung/netcoredbg) | 3.2.0 | MIT | .NET debug engine (DAP) | `netcoredbg/` in the release folder |
 | vlforge | 0.3.0 | Apache-2.0 / MIT (dual) | Visual LISP related tooling | executable under `packages/` |
+| [OpenDCL](https://www.opendcl.com/) (compatibility target, not bundled) | — | GPL-2.0-or-later | DCL/ODCL function, control, event and file-format interoperability | no source or binary copied/distributed; see [LICENSES/OpenDCL.txt](LICENSES/OpenDCL.txt) |
 | @lisp extension key data (atlisp/atlispext) | — | MIT | DCL property keys, reactor event names | name lists only, converted to local TSV |
 | AutoCAD / AutoLISP function names and signatures | — | factual interface information | completion, arity checks | self-built TSV, no documentation prose |
 
@@ -68,6 +69,14 @@ Notes:
 - **No third-party help text is included**: function names, signatures and argument counts are
   interface facts; description columns are generated from the function names by scripts in
   `tools/opendcl-doc/`.
+- **OpenDCL copyright and license**: OpenDCL is maintained by the OpenDCL Consortium. Its official
+  notice is `Copyright (C) 2009 OpenDCL Consortium`, under the GNU GPL v2 or later
+  (GPL-2.0-or-later); official license page:
+  <https://www.opendcl.com/HelpFiles/ENU/License.htm>. This repository contains **no** OpenDCL
+  source code, binaries, installers, help-text bodies or sample projects; only function/control/
+  event/format names are used as interoperability facts. Full notice:
+  [LICENSES/OpenDCL.txt](LICENSES/OpenDCL.txt); the repository root [LICENSE](LICENSE) is the
+  full GPL-2.0 text.
 
 ---
 

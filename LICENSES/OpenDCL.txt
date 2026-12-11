@@ -1,0 +1,31 @@
+OpenDCL — compatibility notice
+================================
+
+Project: OpenDCL (OpenDCL Studio / OpenDCL Runtime)
+Copyright: Copyright (C) 2009 OpenDCL Consortium
+Upstream project: https://www.opendcl.com/
+License: GNU General Public License, version 2 or (at your option) any later version
+Official license text: https://www.opendcl.com/HelpFiles/ENU/License.htm
+
+This repository is an independent implementation of a DCL/ODCL-compatible
+runtime and IDE. It does not include, copy, link or redistribute OpenDCL
+source code, binaries, installers, help-text bodies or sample projects.
+
+OpenDCL function names, control names, property names, event names and file
+format identifiers are used only as factual interoperability information, so
+that existing AutoLISP projects can migrate to FDCL without rewriting their
+interface definitions. Names and short interface signatures are not a
+substitute for the upstream implementation.
+
+If this project ever distributes OpenDCL-derived code in the future, that
+code must be distributed under the GNU GPL v2 or later, with the upstream
+copyright notice preserved. The full GPL-2.0 text is in the repository root
+`LICENSE`; the upstream "or later" option is recorded here for clarity.
+
+OpenDCL is a trademark of its respective owner. This notice is descriptive
+and does not imply affiliation, authorization, endorsement or sponsorship.
+
+中文说明：本仓库是独立实现的 DCL/ODCL 兼容层，不包含 OpenDCL 的源码、二进制、
+安装包、帮助文档正文或示例工程；仅将函数名、控件/属性/事件名和文件格式标识
+作为互操作事实使用。若未来分发 OpenDCL 衍生代码，将按 GPL-2.0-or-later
+保留上游版权声明并公开对应源码。

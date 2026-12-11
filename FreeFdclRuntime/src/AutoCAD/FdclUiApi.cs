@@ -1121,12 +1121,19 @@ namespace FreePressIde.Fdcl.AutoCAD
                 string key = pair.Key.Substring(0, hash);
                 string eventName = pair.Key.Substring(hash + 1);
                 if (onlyKey != null && !string.Equals(key, onlyKey, StringComparison.OrdinalIgnoreCase)) continue;
-                if (key == "*") continue;
+
+                string handler = pair.Value;
+                if (key == "*")
+                {
+                    // 动态表单级事件：Size/Move/鼠标/键盘/焦点。IPC 模式下由
+                    // FdclIpc 的 "*" 登记表处理，这里只负责进程内窗口。
+                    form.Host.AttachFormEvent(eventName,
+                        delegate { Dispatch(form, "*", eventName); });
+                    continue;
+                }
 
                 FrameworkElement element = form.Host.Tile(key);
                 if (element == null) continue;
-
-                string handler = pair.Value;
                 switch (eventName.ToLowerInvariant())
                 {
                     case "click":
@@ -1176,6 +1183,14 @@ namespace FreePressIde.Fdcl.AutoCAD
                         {
                             control.MouseDoubleClick += delegate { Dispatch(form, key, "dblclick"); };
                         }
+                        break;
+                    }
+                    default:
+                    {
+                        // 新扩展事件（鼠标进出、右键、滚轮、焦点、树/列表列等）
+                        // 统一走 FdclFormHost.AttachEvent，避免每个事件在这里再抄一遍。
+                        form.Host.AttachEvent(key, eventName,
+                            delegate { Dispatch(form, key, eventName); });
                         break;
                     }
                 }

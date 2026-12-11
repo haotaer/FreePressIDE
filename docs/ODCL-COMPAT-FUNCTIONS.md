@@ -205,26 +205,43 @@ c:<项目key>/<表单名>[/<控件key>]#On<事件名>
 
 | 控件 | 事件 | 触发时机 |
 | --- | --- | --- |
-| 表单 | `#OnInitialize` | 窗口显示前 |
+| 表单 | `#OnInitialize` | 窗口显示后（`SuppressEvents` 关闭后） |
 | 表单 | `#OnClose` | 窗口已关闭（`closeReason` 可为 CLOSE/取消） |
 | 表单 | `#OnCancelClose` | 关闭前通知（**只通知，不能取消关闭**，异步派发） |
+| 表单 | `#OnSize` / `#OnMove` | 窗口尺寸/位置变化（约 60ms 尾部去抖） |
+| 表单 | `#OnMouseMove` / `#OnMouseDown` / `#OnMouseUp` / `#OnMouseWheel` | 表单区域鼠标事件（Move 去抖） |
+| 表单 | `#OnMouseEntered` / `#OnMouseMovedOff` | 鼠标进入/离开表单 |
+| 表单 | `#OnMouseDblClick` / `#OnRightClick` / `#OnRightDblClick` | 左双击/右键/右双击 |
+| 表单 | `#OnKeyDown` / `#OnKeyUp` / `#OnSetFocus` / `#OnKillFocus` | 键盘与激活状态 |
 | TextButton / GraphicButton | `#OnClicked` | 单击（key 为 accept/ok/cancel/close 时带 CLOSE） |
 | CheckBox / OptionButton | `#OnClicked` | 单击（先同步 Value） |
-| ComboBox / ListBox | `#OnSelChanged` | 选中项变化 |
-| ListBox | `#OnDblClicked` | 双击 |
-| TextBox | `#OnEditChanged` | 内容变化（约 60ms 尾部去抖，实时联动且不淹没命令队列） |
-| Slider | `#OnScroll` | 左键抬起 |
+| ComboBox | `#OnSelChanged` / `#OnDropDown` | 选中项变化 / 展开下拉 |
+| ListBox | `#OnSelChanged` / `#OnDblClicked` | 选中项变化 / 双击 |
+| ListView | `#OnSelChanged` / `#OnDblClicked` / `#OnColumnClick` | 选中 / 双击 / 列头点击 |
+| TreeView | `#OnSelChanged` / `#OnDblClicked` / `#OnNodeClicked` / `#OnItemExpanded` / `#OnItemCollapsed` | 选中 / 双击 / 点击节点 / 展开 / 折叠 |
+| TextBox | `#OnEditChanged` / `#OnReturnPressed` | 内容变化（60ms 去抖）/ 回车 |
+| Slider | `#OnChanged` / `#OnScroll` | 值变化（60ms 去抖）/ 左键抬起 |
 | Grid | `#OnSelChanged` / `#OnDblClicked` / `#OnButtonClicked` | 选中变化 / 双击 / 单元格按钮 |
+| 通用控件 | `#OnMouseEntered` / `#OnMouseMovedOff` / `#OnMouseMove` / `#OnMouseDown` / `#OnMouseUp` / `#OnMouseWheel` / `#OnRightClick` / `#OnRightDblClick` / `#OnMouseDblClick` / `#OnKeyDown` / `#OnKeyUp` / `#OnSetFocus` / `#OnKillFocus` | 所有控件通用；Move 去抖 |
 
-### 6.3 尚未派发
+### 6.3 仍未派发 / 仅扩展
 
-`OnRightDblClick(90)`、`OnMouseDblClick(141)`、`OnScrolled(188)`、`OnNodeClicked(15)`、
-拖放系列（172~177：`DragnDropBegin/AllowBegin/AllowDrop/FromControl/FromOther/ToAutoCAD`）、
-树节点展开/折叠、Tab 切换、ListView 列点击、表单 resize/scroll。
+已补齐：表单 Size/Move/鼠标/键盘/焦点、Tab 切换、ListView 列点击、Tree 节点点击与展开/折叠、
+控件通用鼠标/右键/滚轮事件。仍明确不做：
 
-这些事件在 `.odcl` 里能读到（属性表里有 `c:…#On…` 字符串），但界面动作不会触发回调。
-替代做法：用 FDCL 的 `on_clicked` 或 `fdcl:ui-on` 绑定（见 `FDCL-GUIDE.md`），
-或由 LISP 主动轮询控件状态。
+- 拖放系列（`DragnDropBegin/AllowBegin/AllowDrop/FromControl/FromOther/ToAutoCAD`）：
+  WPF 与 CAD 图元之间的 OLE 拖放语义不一致，强行模拟会破坏现有输入；
+- `SplitterMove`：当前 Splitter 只做分隔线，没有可拖动的分隔条；
+- `Scrolled`：表单/控件的 WPF ScrollViewer 滚动位置回调尚未聚合，滚动条自身的
+  `#OnScroll` 仍可用；
+- `Paint`：WPF 自行绘制，无法稳定映射到 LISP 的 WM_PAINT 回调；
+- `Timer` 回调：用 `dcl-Form-StartTimer` 启动后由 LISP 侧轮询/自有计时器处理；
+- `OptionsApply/OptionsCancel/OptionsOk` 等属性页按钮：需要属性页容器，当前按普通表单处理。
+
+`OnItemCollapsed` 是 FDCL 扩展名（WPF 有独立折叠事件；ODCL 官方只列
+`ItemExpanded/ItemExpanding`），用于让 LISP 区分展开与折叠；标准代码可忽略它。
+`OnNodeClicked` 只在点到 `TreeViewItem` 时触发，点空白区不触发。
+`OnCancelClose` 仍是通知语义，不能像同步回调那样返回 nil 取消关闭。
 
 ### 6.4 真实项目用到的事件（5 个 odcl / 106 控件统计）
 
@@ -364,7 +381,8 @@ akz 容器格式（实测，`OdclBinary` 双向支持）：
 1. **ActiveX(29)**：占位渲染，`dcl-AxControl-*` / `dcl-AxObject-*` 全部 `nil`。
 2. **DWG 实时预览**：`DwgPreview(25)`、`BlockView(22)`、`SlideView(23)`、`Hatch(35)` 只显示静态图片。
 3. **明文 odcl v9 反序列化**：未实现（见 7.2）。
-4. **事件缺口**：右双击、拖放、鼠标进出、树节点、Tab 切换、ListView 列点击、resize/scroll（见 6.3）。
+4. **事件缺口**：拖放、SplitterMove、Paint、Timer、Options* 属性页按钮仍未派发；
+   Size/Move/鼠标/键盘/焦点、Tab、ListView 列点击、Tree 节点与展开/折叠已补齐（见 6.2/6.3）。
 5. **`OnCancelClose` 无法取消关闭**：`SendStringToExecute` 是异步的，拿不到返回值。
 6. **滚动条控件(11)** 用 Slider 近似，不支持真正滚动条语义。
 7. **MetaFile/EMF 图片**（type=2/3）：能识别类型，不解析（无法安全跳过变长数据）。

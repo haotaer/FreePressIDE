@@ -1472,6 +1472,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                 return;
             }
 
+            // 通用事件先挂：鼠标进出/按下抬起/滚轮/右键/焦点/键盘。
+            // 控件自己的选择、编辑、点击事件随后再挂，互不覆盖。
+            WireCommonEvents(element, control, key, host);
+
             var button = element as Button;
             if (button != null)
             {
@@ -1520,6 +1524,50 @@ namespace FreePressIde.Fdcl.AutoCAD
                 return;
             }
 
+            var tabs = element as TabControl;
+            if (tabs != null)
+            {
+                // TabStrip 切页：ODCL 的 SelChanged；页内容控件仍按自己的 key 派发。
+                tabs.SelectionChanged += delegate { host.RaiseEvent(key, "#OnSelChanged", null); };
+                return;
+            }
+
+            var listView = element as ListView;
+            if (listView != null)
+            {
+                listView.SelectionChanged += delegate { host.RaiseEvent(key, "#OnSelChanged", null); };
+                listView.MouseDoubleClick += delegate { host.RaiseEvent(key, "#OnDblClicked", null); };
+                listView.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(delegate
+                {
+                    host.RaiseEvent(key, "#OnColumnClick", null);
+                }));
+                return;
+            }
+
+            var tree = element as TreeView;
+            if (tree != null)
+            {
+                tree.SelectedItemChanged += delegate { host.RaiseEvent(key, "#OnSelChanged", null); };
+                tree.MouseDoubleClick += delegate { host.RaiseEvent(key, "#OnDblClicked", null); };
+                // 节点点击：只有点到 TreeViewItem 才派发，空白区不触发。
+                tree.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                {
+                    TreeViewItem item = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
+                    if (item != null) host.RaiseEvent(key, "#OnNodeClicked", null);
+                };
+                tree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(delegate
+                {
+                    host.RaiseEvent(key, "#OnItemExpanded", null);
+                }));
+                tree.AddHandler(TreeViewItem.CollapsedEvent, new RoutedEventHandler(delegate
+                {
+                    // WPF 没有独立 Collapsed 的 ODCL 对等事件；用扩展名让 LISP 能区分，
+                    // 标准 OnItemExpanded 仍只在展开时触发。
+                    host.RaiseEvent(key, "#OnItemCollapsed", null);
+                }));
+                return;
+            }
+
             var combo = element as ComboBox;
             if (combo != null)
             {
@@ -1528,6 +1576,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                     host.SyncValue(key);
                     host.RaiseEvent(key, "#OnSelChanged", null);
                 };
+                combo.DropDownOpened += delegate { host.RaiseEvent(key, "#OnDropDown", null); };
                 return;
             }
 
@@ -1554,6 +1603,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                     host.SyncValue(key);
                     host.RaiseEvent(key, "#OnEditChanged", null);
                 };
+                textBox.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                {
+                    if (e.Key == Key.Enter) host.RaiseEvent(key, "#OnReturnPressed", null);
+                };
                 return;
             }
 
@@ -1563,9 +1616,90 @@ namespace FreePressIde.Fdcl.AutoCAD
                 slider.ValueChanged += delegate
                 {
                     host.SyncValue(key);
+                    host.RaiseEvent(key, "#OnChanged", null);
                 };
                 slider.PreviewMouseLeftButtonUp += delegate { host.RaiseEvent(key, "#OnScroll", null); };
             }
+        }
+
+        private static T FindAncestor<T>(DependencyObject node) where T : DependencyObject
+        {
+            while (node != null && !(node is T))
+            {
+                try { node = VisualTreeHelper.GetParent(node); }
+                catch { return null; }
+            }
+            return node as T;
+        }
+
+        /// <summary>
+        /// 所有控件共用的 ODCL 事件。只给文件里真正配置了对应事件的控件挂回调，
+        /// 避免一个普通表单的每个控件都往 CAD 命令队列里塞 MouseMove/KeyDown。
+        /// 高频的 MouseMove/Size/Move 由 FdclFormHost 做 60ms 尾部去抖。
+        /// </summary>
+        private static void WireCommonEvents(FrameworkElement element, FdclControl control, string key, FdclFormHost host)
+        {
+            if (element == null || host == null) return;
+
+            if (HasEvent(control, "OnMouseEntered"))
+                element.MouseEnter += delegate { host.RaiseEvent(key, "#OnMouseEntered", null); };
+            if (HasEvent(control, "OnMouseMovedOff"))
+                element.MouseLeave += delegate { host.RaiseEvent(key, "#OnMouseMovedOff", null); };
+            if (HasEvent(control, "OnMouseMove"))
+                element.MouseMove += delegate { host.RaiseEvent(key, "#OnMouseMove", null); };
+            if (HasEvent(control, "OnMouseDown") || HasEvent(control, "OnMouseDblClick"))
+            {
+                element.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                {
+                    if (HasEvent(control, "OnMouseDown")) host.RaiseEvent(key, "#OnMouseDown", null);
+                    if (e.ClickCount >= 2 && HasEvent(control, "OnMouseDblClick"))
+                        host.RaiseEvent(key, "#OnMouseDblClick", null);
+                };
+            }
+            if (HasEvent(control, "OnMouseUp"))
+                element.PreviewMouseLeftButtonUp += delegate { host.RaiseEvent(key, "#OnMouseUp", null); };
+            if (HasEvent(control, "OnRightClick") || HasEvent(control, "OnRightDblClick"))
+            {
+                element.PreviewMouseRightButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                {
+                    if (HasEvent(control, "OnRightClick")) host.RaiseEvent(key, "#OnRightClick", null);
+                    if (e.ClickCount >= 2 && HasEvent(control, "OnRightDblClick"))
+                        host.RaiseEvent(key, "#OnRightDblClick", null);
+                };
+            }
+            if (HasEvent(control, "OnMouseWheel"))
+                element.PreviewMouseWheel += delegate { host.RaiseEvent(key, "#OnMouseWheel", null); };
+            if (HasEvent(control, "OnSetFocus"))
+                element.GotKeyboardFocus += delegate { host.RaiseEvent(key, "#OnSetFocus", null); };
+            if (HasEvent(control, "OnKillFocus"))
+                element.LostKeyboardFocus += delegate { host.RaiseEvent(key, "#OnKillFocus", null); };
+            if (HasEvent(control, "OnKeyDown"))
+                element.KeyDown += delegate { host.RaiseEvent(key, "#OnKeyDown", null); };
+            if (HasEvent(control, "OnKeyUp"))
+                element.KeyUp += delegate { host.RaiseEvent(key, "#OnKeyUp", null); };
+        }
+
+        /// <summary>判断控件的模型上是否保存了某个事件（ODCL 的 EventOnXxx / fdcl 的 OnXxx）。</summary>
+        internal static bool HasEvent(FdclControl control, string eventName)
+        {
+            if (control == null || string.IsNullOrEmpty(eventName)) return false;
+            string name = eventName.TrimStart('#');
+            if (!string.IsNullOrEmpty(control.GetText("Event" + name))) return true;
+            if (!string.IsNullOrEmpty(control.GetText(name))) return true;
+            string snake = "on_" + ToSnake(name);
+            return !string.IsNullOrEmpty(control.GetText(snake));
+        }
+
+        private static string ToSnake(string name)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (i > 0 && char.IsUpper(c)) sb.Append('_');
+                sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
         }
 
         /// <summary>FDCL 专有：把控件主事件直接派发给指定 LISP 函数。</summary>

@@ -343,3 +343,20 @@ FDCL 用法见 **`FDCL-GUIDE.md`**。
    - `(fdcl:selftest)` 第 7 节新增 `fdcl-* aliases=530/530` 断言。
 
 5. **自检扩展**：selftest 新增第 9 节（图片表/图标）、第 10 节（导入导出往返）、第 11 节（事件覆盖）。
+
+## 13. 2026-12-11 新增：OpenDCL 版权声明与事件兼容扩展
+
+1. **版权与许可**：新增 `LICENSES/OpenDCL.txt`，并在 `NOTICE.md` / `NOTICE.en.md` /
+   `docs/THIRD-PARTY-NOTICES.md` 记录 OpenDCL Consortium 的
+   `Copyright (C) 2009 OpenDCL Consortium` 与 GPL-2.0-or-later 许可。
+   本仓库仍不包含 OpenDCL 源码、二进制、安装包、帮助正文或示例。
+2. **事件扩展**：表单 Size/Move/鼠标/键盘/焦点，控件通用鼠标/右键/滚轮事件，
+   Tab 切换、ListView 列点击、Tree 节点点击/展开/折叠、ComboBox 下拉、TextBox 回车、
+   Slider 值变化全部接入；高频事件沿用 60ms 尾部去抖。
+3. **命名规则**：表单级路径仍是 `c:<项目>/<表单>#On<Event>`，控件级是
+   `c:<项目>/<表单>/<控件>#On<Event>`；IPC 侧按路径中斜杠数量判断表单级，
+   不再只认 Close/Init 两个事件。
+4. **动态 API**：`fdcl:ui-on` 的新事件名通过 `FdclFormHost.AttachEvent` 统一挂接，
+   不再需要为每个事件单独写一套 WPF 接线。
+5. **限制**：拖放、SplitterMove、Paint、Timer、Options* 属性页按钮仍未派发；
+   `OnCancelClose` 仍是通知语义，不能取消关闭。

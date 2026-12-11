@@ -197,6 +197,28 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 已派发的事件清单见 `ODCL-COMPAT-FUNCTIONS.md` 第 6 节。`OnCancelClose` 只做通知，
 不能取消关闭（异步派发拿不到返回值）。
 
+表单级事件和控件事件使用同一套命名；表单级没有控件段：
+
+```lisp
+(defun c:P1/Main#OnSize () ...)              ; 窗口尺寸变化（60ms 去抖）
+(defun c:P1/Main#OnMouseMovedOff () ...)     ; 鼠标离开表单
+(defun c:P1/Main#OnKeyDown () ...)           ; 键盘按下
+(defun c:P1/Main/list#OnColumnClick () ...)  ; ListView 列头
+(defun c:P1/Main/tree#OnNodeClicked () ...)  ; Tree 节点点击
+(defun c:P1/Main/tree#OnItemExpanded () ...) ; Tree 展开
+```
+
+动态界面可用短名：
+
+```lisp
+(fdcl:ui-on *dlg* "list" "columnclick" "c:OnColumn")
+(fdcl:ui-on *dlg* "tree" "nodeclicked" "c:OnNode")
+(fdcl:ui-on *dlg* "ok" "mousedblclick" "c:OnDouble")
+```
+
+`OnItemCollapsed` 是 FDCL 扩展（标准事件表只有 `ItemExpanded/ItemExpanding`）；
+需要区分展开/折叠时再用它。
+
 ### 5.1 连续输入事件：实时但不去抖风暴
 
 文本框的 `#OnEditChanged` 在内容变化时就会派发，不再等失焦；输入框、下拉选择、滚动条

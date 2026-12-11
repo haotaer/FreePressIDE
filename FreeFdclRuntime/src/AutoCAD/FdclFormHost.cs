@@ -189,9 +189,12 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             host.Window = window;
 
+            // 表单级事件：Size/Move/Mouse/RightDblClick。初始 Show 期间由 SuppressEvents 抑制，
+            // 不会在 OnInitialize 之前刷一串回调。
+            HookFormEvents(window, host, dialog);
+
             // 应用初始值 / 选项列表
             host.ApplyInitialValues(dialog);
-            host.SuppressEvents = false;
 
             // FDCL 专有：表单级键位（shortcuts/keys/keymap/hotkeys，支持任意按键与鼠标键）
             try { HookShortcuts(window, dialog, host); }
@@ -203,6 +206,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             try
             {
                 window.Show();
+                host.SuppressEvents = false;
             }
             catch (Exception ex)
             {
@@ -213,16 +217,69 @@ namespace FreePressIde.Fdcl.AutoCAD
             return host;
         }
 
+        private static void HookFormEvents(Window window, FdclFormHost host, FdclControl dialog)
+        {
+            if (FdclUiBuilder.HasEvent(dialog, "OnSize"))
+                window.SizeChanged += delegate { host.RaiseEvent("*", "#OnSize", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMove"))
+                window.LocationChanged += delegate { host.RaiseEvent("*", "#OnMove", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseMove"))
+                window.MouseMove += delegate { host.RaiseEvent("*", "#OnMouseMove", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseEntered"))
+                window.MouseEnter += delegate { host.RaiseEvent("*", "#OnMouseEntered", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseMovedOff"))
+                window.MouseLeave += delegate { host.RaiseEvent("*", "#OnMouseMovedOff", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseWheel"))
+                window.PreviewMouseWheel += delegate { host.RaiseEvent("*", "#OnMouseWheel", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseDown"))
+                window.PreviewMouseDown += delegate { host.RaiseEvent("*", "#OnMouseDown", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseUp"))
+                window.PreviewMouseUp += delegate { host.RaiseEvent("*", "#OnMouseUp", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnMouseDblClick"))
+                window.MouseDoubleClick += delegate { host.RaiseEvent("*", "#OnMouseDblClick", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnRightClick") || FdclUiBuilder.HasEvent(dialog, "OnRightDblClick"))
+            {
+                window.PreviewMouseRightButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                {
+                    if (FdclUiBuilder.HasEvent(dialog, "OnRightClick"))
+                        host.RaiseEvent("*", "#OnRightClick", null);
+                    if (e.ClickCount >= 2 && FdclUiBuilder.HasEvent(dialog, "OnRightDblClick"))
+                        host.RaiseEvent("*", "#OnRightDblClick", null);
+                };
+            }
+            if (FdclUiBuilder.HasEvent(dialog, "OnKeyDown"))
+                window.PreviewKeyDown += delegate { host.RaiseEvent("*", "#OnKeyDown", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnKeyUp"))
+                window.PreviewKeyUp += delegate { host.RaiseEvent("*", "#OnKeyUp", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnSetFocus"))
+                window.Activated += delegate { host.RaiseEvent("*", "#OnSetFocus", null); };
+            if (FdclUiBuilder.HasEvent(dialog, "OnKillFocus"))
+                window.Deactivated += delegate { host.RaiseEvent("*", "#OnKillFocus", null); };
+        }
+
         public void RegisterTile(string key, FrameworkElement element)
         {
             if (string.IsNullOrEmpty(key) || element == null) return;
             Tiles[key] = element;
         }
 
+        private static T FindAncestor<T>(DependencyObject node) where T : DependencyObject
+        {
+            while (node != null && !(node is T))
+            {
+                try { node = VisualTreeHelper.GetParent(node); }
+                catch { return null; }
+            }
+            return node as T;
+        }
+
         /// <summary>
         /// 把「控件 + 事件名」接到 WPF 事件上，触发时回调 fire。
         /// 进程内（CAD）和独立宿主进程都走这里，保证两边事件语义一致。
-        /// 事件名沿用 fdcl:ui-on 的短名：click / change / select / dblclick / scroll / buttonclick。
+        /// 事件名沿用 fdcl:ui-on 的短名：click / change / select / dblclick / scroll /
+        /// buttonclick / mousemove / mouseentered / mousedown / mouseup / mousewheel /
+        /// rightclick / rightdblclick / keydown / keyup / columnclick / nodeclicked /
+        /// itemexpanded / itemcollapsed / dropdown / returnpressed。
         /// </summary>
         public bool AttachEvent(string key, string eventName, Action fire)
         {
@@ -277,11 +334,113 @@ namespace FreePressIde.Fdcl.AutoCAD
                         new RoutedEventHandler(delegate { fire(); }));
                     return true;
                 }
+                case "mousemove": element.MouseMove += delegate { fire(); }; return true;
+                case "mouseentered": element.MouseEnter += delegate { fire(); }; return true;
+                case "mousemovedoff": element.MouseLeave += delegate { fire(); }; return true;
+                case "mousedown":
+                    element.PreviewMouseLeftButtonDown += delegate { fire(); };
+                    return true;
+                case "mouseup":
+                    element.PreviewMouseLeftButtonUp += delegate { fire(); };
+                    return true;
+                case "mousedblclick":
+                    element.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                    {
+                        if (e.ClickCount >= 2) fire();
+                    };
+                    return true;
+                case "rightclick":
+                    element.PreviewMouseRightButtonDown += delegate { fire(); };
+                    return true;
+                case "rightdblclick":
+                    element.PreviewMouseRightButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                    {
+                        if (e.ClickCount >= 2) fire();
+                    };
+                    return true;
+                case "mousewheel":
+                    element.PreviewMouseWheel += delegate { fire(); };
+                    return true;
+                case "keydown": element.KeyDown += delegate { fire(); }; return true;
+                case "keyup": element.KeyUp += delegate { fire(); }; return true;
+                case "setfocus": element.GotKeyboardFocus += delegate { fire(); }; return true;
+                case "killfocus": element.LostKeyboardFocus += delegate { fire(); }; return true;
+                case "columnclick":
+                    if (!(element is ListView)) return false;
+                    element.AddHandler(GridViewColumnHeader.ClickEvent,
+                        new RoutedEventHandler(delegate { fire(); }));
+                    return true;
+                case "nodeclicked":
+                    if (!(element is TreeView)) return false;
+                    element.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                    {
+                        TreeViewItem item = FindAncestor<TreeViewItem>(e.OriginalSource as DependencyObject);
+                        if (item != null) fire();
+                    };
+                    return true;
+                case "itemexpanded":
+                    if (!(element is TreeView)) return false;
+                    element.AddHandler(TreeViewItem.ExpandedEvent,
+                        new RoutedEventHandler(delegate { fire(); }));
+                    return true;
+                case "itemcollapsed":
+                    if (!(element is TreeView)) return false;
+                    element.AddHandler(TreeViewItem.CollapsedEvent,
+                        new RoutedEventHandler(delegate { fire(); }));
+                    return true;
+                case "dropdown":
+                {
+                    var combo = element as ComboBox;
+                    if (combo == null) return false;
+                    combo.DropDownOpened += delegate { fire(); };
+                    return true;
+                }
+                case "returnpressed":
+                {
+                    var box = element as TextBox;
+                    if (box == null) return false;
+                    box.PreviewKeyDown += delegate(object sender, KeyEventArgs e)
+                    {
+                        if (e.Key == Key.Enter) fire();
+                    };
+                    return true;
+                }
             }
             return false;
         }
 
         // ---------------- 事件 ----------------
+
+        /// <summary>动态 fdcl:ui-on 的表单级事件（key="*"）。</summary>
+        public bool AttachFormEvent(string eventName, Action fire)
+        {
+            if (Window == null || fire == null || string.IsNullOrEmpty(eventName)) return false;
+            switch (eventName.ToLowerInvariant())
+            {
+                case "size": Window.SizeChanged += delegate { fire(); }; return true;
+                case "move": Window.LocationChanged += delegate { fire(); }; return true;
+                case "mousemove": Window.MouseMove += delegate { fire(); }; return true;
+                case "mouseentered": Window.MouseEnter += delegate { fire(); }; return true;
+                case "mousemovedoff": Window.MouseLeave += delegate { fire(); }; return true;
+                case "mousedown": Window.PreviewMouseDown += delegate { fire(); }; return true;
+                case "mouseup": Window.PreviewMouseUp += delegate { fire(); }; return true;
+                case "mousewheel": Window.PreviewMouseWheel += delegate { fire(); }; return true;
+                case "mousedblclick": Window.MouseDoubleClick += delegate { fire(); }; return true;
+                case "rightclick": Window.PreviewMouseRightButtonDown += delegate { fire(); }; return true;
+                case "rightdblclick":
+                    Window.PreviewMouseRightButtonDown += delegate(object sender, MouseButtonEventArgs e)
+                    {
+                        if (e.ClickCount >= 2) fire();
+                    };
+                    return true;
+                case "keydown": Window.PreviewKeyDown += delegate { fire(); }; return true;
+                case "keyup": Window.PreviewKeyUp += delegate { fire(); }; return true;
+                case "setfocus": Window.Activated += delegate { fire(); }; return true;
+                case "killfocus": Window.Deactivated += delegate { fire(); }; return true;
+                case "close": Window.Closed += delegate { fire(); }; return true;
+            }
+            return false;
+        }
 
         public void RaiseEvent(string key, string suffix, string closeReason)
         {
@@ -299,7 +458,10 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (string.IsNullOrEmpty(suffix)) return false;
             string s = suffix.Trim().ToLowerInvariant();
             return s == "#oneditchanged" || s == "#onselchanged"
-                || s == "#onscroll" || s == "change" || s == "select" || s == "scroll";
+                || s == "#onscroll" || s == "#onchanged"
+                || s == "change" || s == "select" || s == "scroll" || s == "changed"
+                || s == "#onsize" || s == "#onmove" || s == "#onmousemove"
+                || s == "size" || s == "move" || s == "mousemove";
         }
 
         private void DebounceContinuousEvent(string key, string suffix, string closeReason)
@@ -348,7 +510,10 @@ namespace FreePressIde.Fdcl.AutoCAD
         private void DispatchEventNow(string key, string suffix, string closeReason)
         {
             if (_closed) return;
-            string handler = "c:" + FullPath + "/" + key + suffix;
+            // "*" 是表单级事件：路径里不再拼控件 key。
+            string handler = key == "*"
+                ? "c:" + FullPath + suffix
+                : "c:" + FullPath + "/" + key + suffix;
             FdclSession.DispatchEvent(handler, FullPath, closeReason);
         }
 

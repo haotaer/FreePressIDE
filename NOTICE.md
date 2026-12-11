@@ -51,6 +51,7 @@ FreePressIDE 是一个运行在 Windows 上的**桌面 IDE**，面向 AutoCAD �
 | [HandyControl](https://github.com/HandyOrg/HandyControl) | 3.5.1 | MIT | WPF 控件库与主题 | `packages/` 内 DLL |
 | [netcoredbg](https://github.com/Samsung/netcoredbg) | 3.2.0 | MIT | .NET 调试引擎（DAP） | 发布目录 `netcoredbg/` |
 | vlforge | 0.3.0 | Apache-2.0 / MIT 双许可 | Visual LISP 相关工具 | `packages/` 内可执行文件 |
+| [OpenDCL](https://www.opendcl.com/)（兼容目标，非捆绑） | — | GPL-2.0-or-later | DCL/ODCL 函数、控件、事件与文件格式互操作 | 不复制、不分发；声明见 [LICENSES/OpenDCL.txt](LICENSES/OpenDCL.txt) |
 | @lisp 扩展关键字数据（atlisp/atlispext） | — | MIT | DCL 属性关键字、反应器事件名清单 | 仅名称清单，已转为本项目 TSV |
 | AutoCAD / AutoLISP 函数名与签名 | — | 事实性接口信息 | 补全、参数个数校验 | 自建 TSV（无原文正文） |
 
@@ -62,6 +63,13 @@ FreePressIDE 是一个运行在 Windows 上的**桌面 IDE**，面向 AutoCAD �
   ObjectARX SDK、中望/浩辰 SDK。它们只在编译期由本机安装路径引用（见各 `.csproj` 的 `HintDir` 属性）。
 - **不含他人帮助文档正文**：函数资料表中的函数名、签名、参数个数属接口事实；
   说明列由本项目脚本按函数名自动生成（见 `tools/opendcl-doc/sanitize-opendcl-tsv.ps1`）。
+- **OpenDCL 版权与许可**：OpenDCL 由 OpenDCL Consortium 维护，官方版权声明为
+  `Copyright (C) 2009 OpenDCL Consortium`，许可为 GNU GPL v2 或更高版本
+  （GPL-2.0-or-later），官方许可页为
+  <https://www.opendcl.com/HelpFiles/ENU/License.htm>。本仓库**不包含** OpenDCL
+  的源码、二进制、安装包、帮助文档正文或示例工程；仅将函数/控件/事件/格式名称
+  作为互操作事实使用。完整声明见 [LICENSES/OpenDCL.txt](LICENSES/OpenDCL.txt)，
+  仓库根 [LICENSE](LICENSE) 为 GPL-2.0 全文。
 
 ---
 

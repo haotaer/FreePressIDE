@@ -123,13 +123,28 @@ try {
         if (Test-Path -LiteralPath $docsSrc) {
             $docsDst = Join-Path $TargetDir 'docs'
             New-Item -ItemType Directory -Force -Path $docsDst | Out-Null
-            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'ODCL-COMPAT-FUNCTIONS.md', 'IDE-DCL-函数资料.md', 'PROJECT-MGMT-2026-12-09.md', 'PROJECT-MGMT-2.0-2026-12-09.md', 'FDCL-BINARY-2026-12-09.md')) {
+            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'ODCL-COMPAT-FUNCTIONS.md', 'OPENDCL-COMPAT.md', 'THIRD-PARTY-NOTICES.md', 'IDE-DCL-函数资料.md', 'PROJECT-MGMT-2026-12-09.md', 'PROJECT-MGMT-2.0-2026-12-09.md', 'FDCL-BINARY-2026-12-09.md')) {
                 $docSrc = Join-Path $docsSrc $docName
                 if (Test-Path -LiteralPath $docSrc) {
                     Copy-Item -LiteralPath $docSrc -Destination $docsDst -Force
                 }
             }
             Write-Ok "已复制文档 -> $docsDst"
+        }
+
+        # 开源合规：许可证/第三方声明跟部署目录一起走，避免发布包只有二进制没有版权信息
+        foreach ($legalName in @('LICENSE', 'NOTICE.md', 'NOTICE.en.md', 'README.md')) {
+            $legalSrc = Join-Path $ProjectDir $legalName
+            if (Test-Path -LiteralPath $legalSrc) {
+                Copy-Item -LiteralPath $legalSrc -Destination $TargetDir -Force
+            }
+        }
+        $licenseSrc = Join-Path $ProjectDir 'LICENSES'
+        if (Test-Path -LiteralPath $licenseSrc) {
+            $licenseDst = Join-Path $TargetDir 'LICENSES'
+            New-Item -ItemType Directory -Force -Path $licenseDst | Out-Null
+            Copy-Item -Path (Join-Path $licenseSrc '*') -Destination $licenseDst -Force
+            Write-Ok "已复制许可证/第三方声明 -> $licenseDst"
         }
 
         # 示例 LSP：部署目录会被整体重建，examples 要跟着走，否则 (load ".../examples/xxx.lsp") 找不到

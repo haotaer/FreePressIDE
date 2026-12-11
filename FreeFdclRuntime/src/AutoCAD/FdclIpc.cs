@@ -659,7 +659,9 @@ namespace FreePressIde.Fdcl.AutoCAD
                     {
                         // 没注册过的控件/事件：静默丢掉，绝不进 LISP。但要留痕，否则
                         // "点了没反应"没法查（多半是 ui-show 之后才 ui-on，登记表里没有）。
-                        FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
+                        // 通用鼠标事件会大量到达，同一条只记一次，避免日志反过来拖慢界面。
+                        if (_ignoredEvents.Count < 64 && _ignoredEvents.Add(item[0]))
+                            FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
                         continue;
                     }
                     handlers.Add(handler);
@@ -673,6 +675,8 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         private static int _lastDeferLog;
+        private static readonly HashSet<string> _ignoredEvents =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// 当前是否有命令/LISP/对话框在路上。用 CMDACTIVE 位标志（16=LISP，8=对话框，
@@ -713,6 +717,30 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "#oneditchanged": eventName = "change"; break;
                 case "#onscroll": eventName = "scroll"; break;
                 case "#onbuttonclicked": eventName = "buttonclick"; break;
+                case "#onsize": eventName = "size"; break;
+                case "#onmove": eventName = "move"; break;
+                case "#onmousemove": eventName = "mousemove"; break;
+                case "#onmouseentered": eventName = "mouseentered"; break;
+                case "#onmousemovedoff": eventName = "mousemovedoff"; break;
+                case "#onmousedown": eventName = "mousedown"; break;
+                case "#onmouseup": eventName = "mouseup"; break;
+                case "#onmousewheel": eventName = "mousewheel"; break;
+                case "#onmousedblclick": eventName = "mousedblclick"; break;
+                case "#onrightclick": eventName = "rightclick"; break;
+                case "#onrightdblclick": eventName = "rightdblclick"; break;
+                case "#onkeydown": eventName = "keydown"; break;
+                case "#onkeyup": eventName = "keyup"; break;
+                case "#onsetfocus": eventName = "setfocus"; break;
+                case "#onkillfocus": eventName = "killfocus"; break;
+                case "#oncolumnclick": eventName = "columnclick"; break;
+                case "#onnodeclicked": eventName = "nodeclicked"; break;
+                case "#onitemexpanded": eventName = "itemexpanded"; break;
+                case "#onitemexpanding": eventName = "itemexpanding"; break;
+                case "#onitemcollapsed": eventName = "itemcollapsed"; break;
+                case "#ondropdown": eventName = "dropdown"; break;
+                case "#onchanged": eventName = "changed"; break;
+                case "#onreturnpressed": eventName = "returnpressed"; break;
+                case "#onscrolled": eventName = "scrolled"; break;
                 // 窗体级：关闭/初始化
                 case "#onclose":
                 case "#onclosed":
@@ -722,9 +750,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                 default: eventName = suffix.TrimStart('#'); break;
             }
 
-            // 窗体级事件的 key 是 "*"
-            bool formLevel = eventName == "close" || eventName == "init";
-            if (formLevel) return RegisterEvent(FormPathOf(handler), "*", eventName, null);
+            // 窗体级事件没有控件段：c:项目/表单#OnSize 只有一个斜杠。
+            // 不能只按事件名判断，因为 Size/Click 等名字控件也会用。
+            int headSlash = 0;
+            for (int i = 2; i < hash; i++) if (handler[i] == '/') headSlash++;
+            if (headSlash <= 1) return RegisterEvent(FormPathOf(handler), "*", eventName, null);
 
             int slash = handler.LastIndexOf('/');
             if (slash < 0 || slash + 1 >= hash) return null;

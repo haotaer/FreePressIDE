@@ -527,6 +527,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 dialog.Set("Height", formNode.Height > 0 ? formNode.Height : 300.0);
                 dialog.Set("Left", 0.0);
                 dialog.Set("Top", 0.0);
+                CopyEventProps(formNode, dialog);
 
                 // 属性 135 的值是工程图片表里的图片号：解出位图落成 PNG，
                 // 由 FdclFormHost 设到 Window.Icon。没有对应的 dcl-Form-SetIcon，图标只来自这里。
@@ -599,7 +600,31 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (node.Props.TryGetValue(PEnabled, out enabled) && enabled is int) control.Set("Enabled", (int)enabled != 0);
             object visible;
             if (node.Props.TryGetValue(PVisible, out visible) && visible is int) control.Set("Visible", (int)visible != 0);
+            CopyEventProps(node, control);
             return control;
+        }
+
+        /// <summary>
+        /// 把事件属性（PropEvent 的 "c:项目/表单/控件#OnXxx"）保留到模型上，
+        /// 渲染层才能判断某个控件到底配置了哪些事件，避免给没配置的控件挂一堆高频回调。
+        /// </summary>
+        private static void CopyEventProps(Node node, FdclControl control)
+        {
+            if (node == null || control == null) return;
+            foreach (KeyValuePair<int, object> pair in node.Props)
+            {
+                string text = pair.Value as string;
+                if (string.IsNullOrEmpty(text)) continue;
+                int hash = text.LastIndexOf('#');
+                if (hash < 0 || hash + 1 >= text.Length) continue;
+                string eventName = text.Substring(hash + 1).Trim();
+                if (eventName.Length > 2
+                    && (eventName[0] == 'O' || eventName[0] == 'o')
+                    && (eventName[1] == 'n' || eventName[1] == 'N'))
+                {
+                    control.Set("Event" + eventName, text);
+                }
+            }
         }
 
         /// <summary>0xFFFFFFFF（-1）与高位系统色索引都表示"用默认色"，不算显式指定。</summary>

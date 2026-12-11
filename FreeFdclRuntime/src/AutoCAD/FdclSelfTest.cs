@@ -541,13 +541,15 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             // 11) 事件覆盖：宿主实际派发的事件 vs 真实 odcl 里配置的事件
             report.AppendLine("11) control events vs lisp callbacks:");
-            report.AppendLine("   dispatched: form #OnInitialize/#OnClose/#OnCancelClose(通知), "
+            report.AppendLine("   dispatched: form #OnInitialize/#OnClose/#OnCancelClose(通知)/"
+                              + "#OnSize/#OnMove/#OnMouse*/#OnKey*/#OnSetFocus/#OnKillFocus, "
                               + "button #OnClicked, check/radio #OnClicked, combo/list #OnSelChanged, "
-                              + "list #OnDblClicked, textbox #OnEditChanged, slider #OnScroll, "
-                              + "grid #OnSelChanged/#OnDblClicked/#OnButtonClicked");
+                              + "list #OnDblClicked, textbox #OnEditChanged/#OnReturnPressed, "
+                              + "slider #OnChanged/#OnScroll, grid #OnSelChanged/#OnDblClicked/#OnButtonClicked, "
+                              + "listview #OnColumnClick, tree #OnNodeClicked/#OnItemExpanded");
             report.AppendLine("   callback form: c:<ProjectKey>/<Form>[/<Tile>]#On<Event>, 由 fdcl:_ev 派发到 LISP");
-            report.AppendLine("   not dispatched: right-dblclick, drag&drop(*), mouse move/enter/leave, "
-                              + "tree node events, tab change, listview column click, form resize/scroll");
+            report.AppendLine("   still not dispatched: drag&drop, splitter move, paint, timer, scrolled, options-*; "
+                              + "OnCancelClose is notification-only (cannot cancel close)");
 
             // 12) 键位绑定：任意键盘键 / 修饰组合 / 鼠标中键侧键滚轮 / 双击
             report.AppendLine("12) key bindings (keyboard + mouse):");
@@ -590,6 +592,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                 A("wheelup", FdclKeyBinding.MatchesWheel(P("wheelup"), 120, System.Windows.Input.ModifierKeys.None));
                 A("wheeldown", FdclKeyBinding.MatchesWheel(P("wheeldown"), -120, System.Windows.Input.ModifierKeys.None));
                 { FdclKeyBinding.Binding bad; A("非法键名被拒", !FdclKeyBinding.TryParse("nosuchkey", out bad)); }
+
+                FdclControl probe = new FdclControl(FdclControlType.TextBox);
+                probe.Set("EventOnMouseMove", "c:P/F/T#OnMouseMove");
+                A("事件模型 OnMouseMove", FdclUiBuilder.HasEvent(probe, "OnMouseMove"));
+                A("未配置事件不挂", !FdclUiBuilder.HasEvent(probe, "OnMouseEntered"));
 
                 List<string> problems;
                 List<FdclKeyBinding.Binding> pairs = FdclKeyBinding.ParsePairs(

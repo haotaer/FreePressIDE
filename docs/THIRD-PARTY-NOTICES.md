@@ -57,6 +57,22 @@ SOFTWARE.
 
 ## DCL / ODCL 兼容层与 OpenDCL 的关系
 
+### 版权与许可声明
+
+- 项目：OpenDCL / OpenDCL Studio / OpenDCL Runtime
+- 维护方：OpenDCL Consortium
+- 版权声明：`Copyright (C) 2009 OpenDCL Consortium`
+- 许可证：**GNU General Public License v2.0 or later（GPL-2.0-or-later）**
+- 官方许可页：<https://www.opendcl.com/HelpFiles/ENU/License.htm>
+- 官方项目页：<https://www.opendcl.com/>
+- 本仓库的完整声明：[LICENSES/OpenDCL.txt](../LICENSES/OpenDCL.txt)；
+  GPL-2.0 全文：[LICENSE](../LICENSE)。
+
+本仓库是独立实现的 DCL/ODCL 兼容层，**不包含、不复制、不链接、不分发** OpenDCL 的
+源码、二进制、安装包、帮助文档正文或示例工程。函数/控件/属性/事件/文件格式名称仅作为
+互操作所必需的事实性接口信息使用。若未来分发 OpenDCL 衍生代码，将按 GPL-2.0-or-later
+保留上游版权声明并公开对应源码。
+
 1. 本项目**不包含** OpenDCL 的源码、帮助文档正文、示例代码或安装包，分发目录里也没有它们的副本。
 2. `dcl-*` / `dcl_*` 函数名与签名属于互操作必需的接口标识，本项目据此自研了 WPF 实现
    （`src/Dcl/OpenDclBridge.cs`、`FreeFdclRuntime/src/AutoCAD/FdclDclApi.cs`），代码为独立编写。

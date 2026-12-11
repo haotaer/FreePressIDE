@@ -689,5 +689,6 @@ LispDebugger 里的编辑能力已全部并入 `src/Editing/CodeEditor.cs`，语
 
 - 许可证：**GNU General Public License v2.0**，全文见 [LICENSE](LICENSE)。
 - 纯 AI 编程声明、第三方组件清单、商标说明、侵权处理方式：见 [NOTICE.md](NOTICE.md)。
+- OpenDCL 兼容层的版权与 GPL-2.0-or-later 声明：见 [LICENSES/OpenDCL.txt](LICENSES/OpenDCL.txt)；本项目不包含其源码或二进制。
 - 仓库操作（分支、提交规范、双远端、常见报错）：见 [GIT-GUIDE.md](GIT-GUIDE.md)。
 
