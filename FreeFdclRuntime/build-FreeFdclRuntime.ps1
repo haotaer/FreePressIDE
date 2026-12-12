@@ -140,6 +140,14 @@ catch {
 }
 
 Write-Host ''
+# ---- 给编译后的 DLL/EXE 写版本号（版本号在 BuildScripts\dll-version.txt，也可用 -Version 或 $env:FREEPRESS_DLL_VERSION 覆盖）----
+$__dllVerScript = 'D:\FreePressProjects\BuildScripts\Set-DllVersion.ps1'
+if (Test-Path -LiteralPath $__dllVerScript) {
+    . $__dllVerScript
+    Set-DllVersion -Path @("$root\bin\Release","$ideDir","$ideDir\net8","$ideDir\cad\zwcad","$ideDir\cad\gstarcad") -Name @('FreePressIde.Fdcl.dll') -Recurse
+} else {
+    Write-Host ('[版本] 找不到 ' + $__dllVerScript + '，跳过版本号写入') -ForegroundColor Yellow
+}
 if ($failed.Count -eq 0) {
     Complete-Build $true ("平台: " + ($built -join ', '))
 } else {
