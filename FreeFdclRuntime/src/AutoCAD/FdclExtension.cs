@@ -84,6 +84,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                 {
                     FdclSession.Log("注册 Idle 失败：" + ex.Message);
                 }
+
+                // 把 COM 自动化对象注册进 ROT：VBA / Python / C++ 等可
+                // GetObject(, "FreePressIde.Fdcl") 直接调用 FDCL。失败只记日志，不影响主流程。
+                try { FdclAutomation.Start(); }
+                catch (Exception comEx) { FdclSession.Log("COM 自动化注册异常：" + comEx.Message); }
             }
             catch (Exception ex)
             {
@@ -96,6 +101,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             try
             {
+                FdclAutomation.Stop();        // 从 ROT 注销 COM 自动化对象
                 FdclSession.CloseAll();
                 FdclIpc.CloseAll();          // 独立界面宿主进程一起收掉，别留孤儿进程
                 FdclSession.Log("Terminate");
@@ -118,6 +124,29 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             var doc = AcApp.DocumentManager.MdiActiveDocument;
             if (doc != null) doc.Editor.WriteMessage("\n" + BuildInfoText());
+        }
+
+        [CommandMethod("FDCLCOM", CommandFlags.Modal)]
+        public static void ComInfoCommand()
+        {
+            var auto = new FdclAutomation();
+            var sb = new StringBuilder();
+            sb.AppendLine("\n[Fdcl] COM 自动化（VBA/Python/C++ 等调用入口）：");
+            sb.AppendLine("  ROT 注册：" + (FdclComRot.IsRegistered ? "是" : "否"));
+            sb.AppendLine("  ROT 名称：" + (FdclComRot.DisplayName ?? "(空)"));
+            sb.AppendLine("  获取方式：GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")");
+            sb.AppendLine("  当前平台：" + auto.Platform);
+            sb.AppendLine("  可用 fdcl:/dcl: 函数数：" + auto.FunctionCount);
+            var doc = AcApp.DocumentManager.MdiActiveDocument;
+            if (doc != null) doc.Editor.WriteMessage(sb.ToString());
+        }
+
+        [CommandMethod("FDCLCOMREG", CommandFlags.Modal)]
+        public static void ComRegCommand()
+        {
+            bool ok = FdclAutomation.Start();
+            Lisp.Write("[Fdcl] COM 自动化(重)注册 ROT：" + (ok ? "ok" : "失败")
+                + "（VBA: GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")）");
         }
 
         [CommandMethod("FDCLTEST", CommandFlags.Modal)]
