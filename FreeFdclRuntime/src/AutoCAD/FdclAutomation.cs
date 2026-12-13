@@ -95,9 +95,10 @@ namespace FreePressIde.Fdcl.AutoCAD
             catch (Exception ex) { return "ERR:" + ex.Message; }
         }
 
+        // 状态文本走 CAD 无关实现：进程里没有 AutoCAD 时也能返回完整信息，而不是抛 FileNotFound。
         public string Info()
         {
-            try { return FdclExtension.BuildInfoText(); }
+            try { return FdclInfoText.Build(null); }
             catch (Exception ex) { return "ERR:" + ex.Message; }
         }
 

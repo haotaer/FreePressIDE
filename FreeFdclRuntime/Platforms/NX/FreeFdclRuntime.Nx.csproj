@@ -1,0 +1,63 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    NX / UG 宿主示例工程
+    ==================================================================
+    演示：在 NX 里用 C# 直接调用 FDCL 显示 WPF 对话框（不需要 AutoCAD，不生成 .dlx）。
+
+    依赖：
+      1. FreePressIde.Fdcl.dll —— 先编译 FreeFdclRuntime 的 net48 产物（CAD-free 门面 Fdcl.* 在此）。
+         本工程用文件引用（而非 ProjectReference），这样不会把 accoremgd 等 AutoCAD 互操作程序集
+         拉进 NX 的编译/加载链路；运行期门面会把 FdclFormHost.UseCadOwner 置 false，永不解析它们。
+      2. NXOpen.dll —— 必须与目标 NX 版本严格一致（NX 12 / 1847 / 1926 / 2206 / 2306 / 2406 …）。
+         修改下方 NxOpenDir 指向本机 NX 的托管程序集目录（常见于 NXBIN\managed 或 ugii\managed）。
+
+    产物：FreePressIde.Fdcl.Nx.dll，与 FreePressIde.Fdcl.dll 一起拷到 NX 加载目录后由 NXOpen 入口调用。
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>FreePressIde.Fdcl.Nx</AssemblyName>
+    <RootNamespace>FreePressIde.Fdcl.Nx</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Deterministic>true</Deterministic>
+
+    <!-- FDCL 产物位置：优先 IDE 发布目录，其次工程 bin -->
+    <FdclDllPath Condition="'$(FdclDllPath)' == '' AND Exists('D:\FreePressIDE\FreePressIde.Fdcl.dll')">D:\FreePressIDE\FreePressIde.Fdcl.dll</FdclDllPath>
+    <FdclDllPath Condition="'$(FdclDllPath)' == ''">..\..\bin\Release\FreePressIde.Fdcl.dll</FdclDllPath>
+
+    <!-- 本机 NX 托管程序集目录（按实际安装位置修改，或用 -p:NxOpenDir=... 指定） -->
+    <NxOpenDir Condition="'$(NxOpenDir)' == '' AND Exists('C:\Program Files\Siemens\NX 2406\NXBIN\managed\NXOpen.dll')">C:\Program Files\Siemens\NX 2406\NXBIN\managed</NxOpenDir>
+    <NxOpenDir Condition="'$(NxOpenDir)' == '' AND Exists('C:\Program Files\Siemens\NX 2306\NXBIN\managed\NXOpen.dll')">C:\Program Files\Siemens\NX 2306\NXBIN\managed</NxOpenDir>
+    <NxOpenDir Condition="'$(NxOpenDir)' == '' AND Exists('C:\Program Files\Siemens\NX 2212\NXBIN\managed\NXOpen.dll')">C:\Program Files\Siemens\NX 2212\NXBIN\managed</NxOpenDir>
+    <NxOpenDir Condition="'$(NxOpenDir)' == '' AND Exists('C:\Program Files\Siemens\NX 12.0\UGII\managed\NXOpen.dll')">C:\Program Files\Siemens\NX 12.0\UGII\managed</NxOpenDir>
+    <NxOpenDir Condition="'$(NxOpenDir)' == '' AND Exists('C:\Program Files\Siemens\NX 8.0\UGII\managed\NXOpen.dll')">C:\Program Files\Siemens\NX 8.0\UGII\managed</NxOpenDir>
+    <NxOpenDir Condition="'$(NxOpenDir)' == ''">C:\Program Files\Siemens\NX 2406\NXBIN\managed</NxOpenDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- FDCL 门面 DLL（Private=true：随本 DLL 拷贝，NX 才能加载到） -->
+    <Reference Include="FreePressIde.Fdcl">
+      <HintPath>$(FdclDllPath)</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <!-- NXOpen：Private=false，不拷贝（NX 自己目录里有） -->
+    <Reference Include="NXOpen">
+      <HintPath>$(NxOpenDir)\NXOpen.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="NXOpen.UF">
+      <HintPath>$(NxOpenDir)\NXOpen.UF.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- NX 8~12 的 Session 基类所在程序集；新版本同样存在 -->
+    <Reference Include="NXOpen.Utilities" Condition="Exists('$(NxOpenDir)\NXOpen.Utilities.dll')">
+      <HintPath>$(NxOpenDir)\NXOpen.Utilities.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

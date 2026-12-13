@@ -133,6 +133,44 @@ try {
             }
         }
     }
+
+    # NX / UG 宿主示例：用 C# 门面在 NX 里弹 FDCL 对话框（不需要 AutoCAD）。
+    # 本机没有 NX 托管程序集就跳过，不影响 CAD 侧产物。
+    $nxProj = Join-Path $root 'Platforms\NX\FreeFdclRuntime.Nx.csproj'
+    if ($Platforms -contains 'AutoCAD' -and (Test-Path -LiteralPath $nxProj)) {
+        $nxDir = @(
+            'C:\Program Files\Siemens\NX 2406\NXBIN\managed',
+            'C:\Program Files\Siemens\NX 2306\NXBIN\managed',
+            'C:\Program Files\Siemens\NX 2212\NXBIN\managed',
+            'C:\Program Files\Siemens\NX 2007\NXBIN\managed',
+            'C:\Program Files\Siemens\NX 12.0\UGII\managed',
+            'C:\Program Files\Siemens\NX 8.0\UGII\managed'
+        ) | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'NXOpen.dll') } | Select-Object -First 1
+        if ($nxDir) {
+            Write-Info ('[NX] 编译 NX 宿主示例（NXOpen: ' + $nxDir + '）...')
+            & $dotnet build $nxProj -c Release --nologo -p:NxOpenDir="$nxDir"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Err '[NX] 编译失败（不影响 CAD 侧产物）'
+            }
+            else {
+                $nxDll = Get-ChildItem -Path (Join-Path $root 'Platforms\NX\bin') -Recurse -Filter 'FreePressIde.Fdcl.Nx.dll' -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($nxDll) {
+                    $nxDest = Join-Path $ideDir 'nx'
+                    if (-not (Test-Path -LiteralPath $nxDest)) { New-Item -ItemType Directory -Path $nxDest | Out-Null }
+                    Copy-Item -LiteralPath $nxDll.FullName -Destination $nxDest -Force
+                    $fdclDll = Join-Path $ideDir 'FreePressIde.Fdcl.dll'
+                    if (Test-Path -LiteralPath $fdclDll) { Copy-Item -LiteralPath $fdclDll -Destination $nxDest -Force }
+                    Write-Ok ("[NX] " + $nxDest + "\FreePressIde.Fdcl.Nx.dll")
+                }
+                else {
+                    Write-Err '[NX] 未找到 FreePressIde.Fdcl.Nx.dll'
+                }
+            }
+        }
+        else {
+            Write-Info '[NX] 未检测到 NX 托管程序集，跳过 NX 宿主示例'
+        }
+    }
 }
 catch {
     Write-Err $_.Exception.Message

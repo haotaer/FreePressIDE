@@ -198,11 +198,10 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             try
             {
-#if !FDCL_HOST
-                // 进程内：Owner 用 CAD 主窗口；独立宿主由调用方把 CAD 主窗口句柄传进来
-                // 纯 .NET 宿主把 UseCadOwner 置 false 即可避免触达 AutoCAD 互操作程序集
-                if (UseCadOwner && owner == IntPtr.Zero && AcApp.MainWindow != null) owner = AcApp.MainWindow.Handle;
-#endif
+                // 进程内：Owner 用 CAD 主窗口；独立宿主 / NX 等纯 .NET 宿主由调用方传句柄进来。
+                // AcApp 必须在单独方法里取，否则 JIT 整个 BuildCore 时就会去解析 accoremgd，
+                // 没有装 AutoCAD 的进程（NX / 控制台）会直接 FileNotFound。
+                if (owner == IntPtr.Zero && UseCadOwner) owner = TryGetCadOwnerHandle();
                 if (owner != IntPtr.Zero)
                     new WindowInteropHelper(window).Owner = owner;
             }
@@ -254,6 +253,21 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 初始值已灌完，构建期的事件抑制可以解除；之后的事件都来自用户操作或窗口显示。
             host.SuppressEvents = false;
             return host;
+        }
+
+        /// <summary>
+        /// 取 CAD 主窗口句柄。单独成方法并禁止内联：只有真正需要 CAD Owner 时才会 JIT 到这里，
+        /// 纯 .NET 宿主（NX / 控制台）永远不会解析 accoremgd。
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static IntPtr TryGetCadOwnerHandle()
+        {
+#if FDCL_HOST
+            return IntPtr.Zero;
+#else
+            try { return AcApp.MainWindow != null ? AcApp.MainWindow.Handle : IntPtr.Zero; }
+            catch { return IntPtr.Zero; }
+#endif
         }
 
         private static void HookFormEvents(Window window, FdclFormHost host, FdclControl dialog)

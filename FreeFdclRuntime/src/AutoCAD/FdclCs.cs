@@ -70,6 +70,9 @@ namespace FreePressIde.Fdcl
             { "ok", "cancel", "close", "yes", "no", "abort", "retry", "ignore" };
         private FdclFormHost _host;
 
+        /// <summary>宿主主窗口句柄（NX / 其它非 CAD 宿主用；0 表示不设 Owner）。</summary>
+        public IntPtr OwnerHandle;
+
         internal FdclForm(FdclControl dialog) { Dialog = dialog; }
 
         /// <summary>添加控件。props 为 "name=value" 形式的运行期属性（如 "theme=dark"）。</summary>
@@ -188,7 +191,7 @@ namespace FreePressIde.Fdcl
             try
             {
                 string error;
-                _host = FdclFormHost.BuildCore(null, "fdcl", Dialog, IntPtr.Zero, out error);
+                _host = FdclFormHost.BuildCore(null, "fdcl", Dialog, OwnerHandle, out error);
                 if (_host == null)
                     throw new InvalidOperationException("FDCL 构建失败：" + (error ?? "未知错误"));
             }

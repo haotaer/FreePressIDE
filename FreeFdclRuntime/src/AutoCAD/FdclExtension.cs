@@ -504,57 +504,12 @@ namespace FreePressIde.Fdcl.AutoCAD
             return list.ToArray();
         }
 
+        // 文本主体由 CAD 无关的 FdclInfoText 拼装：CAD 接口类自身一加载就要解析
+        // accoremgd/acdbmgd，纯 .NET 宿主（NX / 控制台 / C# 门面）碰不得。
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static string BuildInfoText()
         {
-            Assembly assembly = typeof(FdclExtension).Assembly;
-            var builder = new StringBuilder();
-            builder.AppendLine("=== FreePressIde.Fdcl / ODCL 兼容层 ===");
-            builder.AppendLine("程序集：" + SafeLocation(assembly));
-            builder.AppendLine("版本：" + assembly.GetName().Version
-                               + "，目标框架 " + SafeTargetFramework() + "，x64，LISP 原语 " + CountLispFunctions() + " 个");
-            builder.AppendLine("CAD：" + SafeCadVersion() + "，CLR " + Environment.Version);
-            builder.AppendLine("垫片：" + BootstrapPath
-                               + (File.Exists(BootstrapPath) ? "（已释放）" : "（未释放，执行 FDCLINIT）"));
-
-            try { builder.AppendLine("自启动：").AppendLine(FdclInstaller.DetailStatus()); }
-            catch (Exception ex) { builder.AppendLine("自启动：查询失败（" + ex.Message + "）"); }
-
-            builder.AppendLine("已加载项目：");
-            int projectCount = 0;
-            foreach (FdclProjectInfo info in FdclSession.LoadedProjects)
-            {
-                projectCount++;
-                builder.AppendLine(string.Format("  · {0}  对话框 {1} 个  格式 {2}  {3}",
-                    info.Key, info.Doc.Dialogs.Count, info.Format, info.LoadedPath));
-                if (info.Warnings.Count > 0)
-                {
-                    foreach (string warning in info.Warnings) builder.AppendLine("      提示：" + warning);
-                }
-            }
-            if (projectCount == 0) builder.AppendLine("  （无）");
-
-            builder.AppendLine("打开的对话框：");
-            int formCount = 0;
-            foreach (FdclFormHost host in FdclSession.OpenForms)
-            {
-                formCount++;
-                builder.AppendLine("  · " + host.FullPath + "  控件 " + host.Tiles.Count + " 个");
-            }
-            if (formCount == 0) builder.AppendLine("  （无）");
-
-            // 回调异常账本：一个坏按钮被停用了多少次、最近错在哪，都在这两行里。
-            builder.AppendLine("回调异常：");
-            builder.AppendLine("  " + FdclErrorLog.Describe().TrimEnd());
-            if (FdclGuard.InterceptCount > 0)
-            {
-                builder.AppendLine("  内部异常已拦截 " + FdclGuard.InterceptCount + " 次："
-                                   + (FdclGuard.LastError ?? "（无详情）"));
-            }
-            builder.AppendLine("  崩溃日志目录：" + FdclGuard.CrashDirectory
-                               + "（异常详情，CAD 不会因为这些异常退出）");
-
-            builder.AppendLine("日志：" + FdclSession.LogPath);
-            return builder.ToString();
+            return FdclInfoText.Build(SafeCadVersion(), CountLispFunctions);
         }
 
         private static string SafeLocation(Assembly assembly)
@@ -590,7 +545,10 @@ namespace FreePressIde.Fdcl.AutoCAD
             catch { return "unknown"; }
         }
 
-        private static string SafeCadVersion()        {
+        // 禁止内联：一旦被内联进调用方，JIT 调用方时就要解析 accoremgd，没装 AutoCAD 的进程（NX / 控制台）直接崩
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static string SafeCadVersion()
+        {
             try { return Convert.ToString(AcApp.Version); }
             catch { return "(未知)"; }
         }
