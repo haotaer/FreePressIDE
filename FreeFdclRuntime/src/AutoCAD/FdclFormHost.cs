@@ -41,6 +41,12 @@ namespace FreePressIde.Fdcl.AutoCAD
         public readonly Dictionary<string, object> Values =
             new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// 为 true（默认）时，BuildCore 会尝试用 AutoCAD 主窗口作 owner；
+        /// 纯 .NET / 非 CAD 应用应设为 false，避免加载 AutoCAD 互操作程序集。
+        /// </summary>
+        internal static bool UseCadOwner { get; set; } = true;
+
         /// <summary>"Proj/Form"</summary>
         public string FullPath
         {
@@ -69,6 +75,27 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// </summary>
         public static FdclFormHost ShowCore(string projectKey, string format, FdclControl dialog,
                                            IntPtr owner, out string error)
+        {
+            FdclFormHost host = BuildCore(projectKey, format, dialog, owner, out error);
+            if (host == null || host.Window == null) return null;
+            try
+            {
+                host.Window.Show();
+            }
+            catch (Exception ex)
+            {
+                error = "显示对话框失败：" + ex.Message;
+                return null;
+            }
+            return host;
+        }
+
+        /// <summary>
+        /// 构建窗口与全部控件但不 Show：供 C# 门面 / 独立宿主在显示前先挂事件，
+        /// 再决定用 Show() 还是 ShowDialog()。不依赖 CAD（owner 为零即无主窗口）。
+        /// </summary>
+        public static FdclFormHost BuildCore(string projectKey, string format, FdclControl dialog,
+                                             IntPtr owner, out string error)
         {
             error = null;
             var host = new FdclFormHost
@@ -142,7 +169,8 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
 #if !FDCL_HOST
                 // 进程内：Owner 用 CAD 主窗口；独立宿主由调用方把 CAD 主窗口句柄传进来
-                if (owner == IntPtr.Zero && AcApp.MainWindow != null) owner = AcApp.MainWindow.Handle;
+                // 纯 .NET 宿主把 UseCadOwner 置 false 即可避免触达 AutoCAD 互操作程序集
+                if (UseCadOwner && owner == IntPtr.Zero && AcApp.MainWindow != null) owner = AcApp.MainWindow.Handle;
 #endif
                 if (owner != IntPtr.Zero)
                     new WindowInteropHelper(window).Owner = owner;
@@ -176,16 +204,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             try { FdclKeyBinding.Attach(window, host.KeyBindings, host.ActivateTile, delegate { return host._closed; }, FdclSession.Log); }
             catch (Exception ex) { FdclSession.Log("键位挂载失败：" + ex.Message); }
 
-            try
-            {
-                window.Show();
-            }
-            catch (Exception ex)
-            {
-                error = "显示对话框失败：" + ex.Message;
-                return null;
-            }
-
+            // 注意：这里不调用 window.Show()，由调用方（ShowCore / C# 门面）决定 Show 还是 ShowDialog
             return host;
         }
 

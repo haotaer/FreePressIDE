@@ -469,6 +469,19 @@ namespace FreePressIde.Fdcl.AutoCAD
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
+            // 进程隔离模式：实时灌数据走管道，不必退回 inline
+            if (form.Ipc != null && form.Ipc.IsAlive)
+            {
+                string[] items = Lisp.StringList(args, a.Cursor);
+                int index = Lisp.Int(args, a.Cursor + 1, -1);
+                string joined = string.Join("|", items);
+                FdclControl c = FindControl(form.Dialog, key);
+                if (c != null) c.Set("items", joined);
+                bool ok = FdclIpc.Request(form.Ipc, "items", key, joined,
+                                          index.ToString(CultureInfo.InvariantCulture)) != null;
+                return ok ? Lisp.ToT() : Lisp.ToNil();
+            }
+
             if (form.Host == null || !form.Host.IsAlive)
             {
                 // 窗口还没显示：先写进模型的 items 属性，显示时由宿主灌进去
@@ -514,6 +527,34 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!a.TakeText(out key)) return Lisp.ToNil();
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+            // 进程隔离模式：表头 | 分隔，行换行分隔、单元格 | 分隔
+            if (form.Ipc != null && form.Ipc.IsAlive)
+            {
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> columns = ReadNode(all, ref pos);
+                List<object> rows = ReadNode(all, ref pos);
+                var cols = new List<string>();
+                if (columns != null)
+                    foreach (object o in columns) cols.Add(Convert.ToString(o, CultureInfo.InvariantCulture) ?? "");
+                var rowLines = new List<string>();
+                if (rows != null)
+                {
+                    foreach (object r in rows)
+                    {
+                        var cells = r as List<object>;
+                        var parts = new List<string>();
+                        if (cells != null)
+                            foreach (object cell in cells) parts.Add(Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "");
+                        rowLines.Add(string.Join("|", parts));
+                    }
+                }
+                bool ok = FdclIpc.Request(form.Ipc, "grid", key,
+                                          string.Join("|", cols), string.Join("\n", rowLines)) != null;
+                return ok ? Lisp.ToT() : Lisp.ToNil();
+            }
+
             if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
 
             var grid = form.Host.Tile(key) as DataGrid;
@@ -557,6 +598,19 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!a.TakeText(out key)) return Lisp.ToNil();
             UiForm form;
             if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+            // 进程隔离模式：把嵌套表拍平成 "depth\ttext" 行，宿主端重建树
+            if (form.Ipc != null && form.Ipc.IsAlive)
+            {
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> nodes = ReadNode(all, ref pos);
+                var flat = new List<string>();
+                FlattenTree(nodes, 0, flat);
+                bool ok = FdclIpc.Request(form.Ipc, "tree", key, string.Join("\n", flat)) != null;
+                return ok ? Lisp.ToT() : Lisp.ToNil();
+            }
+
             if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
 
             var tree = form.Host.Tile(key) as TreeView;
@@ -591,6 +645,27 @@ namespace FreePressIde.Fdcl.AutoCAD
                 if (child != null) item.Items.Add(child);
             }
             return item;
+        }
+
+        /// <summary>把嵌套表拍平成 "depth\ttext" 行，供进程隔离宿主重建树。</summary>
+        private static void FlattenTree(List<object> nodes, int depth, List<string> flat)
+        {
+            if (nodes == null) return;
+            foreach (object node in nodes)
+            {
+                var list = node as List<object>;
+                string text = list != null && list.Count > 0
+                    ? Convert.ToString(list[0], CultureInfo.InvariantCulture)
+                    : Convert.ToString(node, CultureInfo.InvariantCulture);
+                flat.Add(depth.ToString(CultureInfo.InvariantCulture) + "\t" + (text ?? string.Empty));
+                if (list != null)
+                {
+                    var children = new List<object>();
+                    for (int i = 1; i < list.Count; i++)
+                        if (list[i] is List<object>) children.Add(list[i]);
+                    FlattenTree(children, depth + 1, flat);
+                }
+            }
         }
 
         /// <summary>(fdcl:ui-progress 表单 "键" 62.5) —— 直接设进度（0-100）。</summary>
