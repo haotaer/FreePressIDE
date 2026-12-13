@@ -413,9 +413,11 @@ namespace FreePressIde.Project
 
         private static void CheckNxCpp(string vcxproj, ProjectProperties props, List<PreflightIssue> issues)
         {
+            // 有多个 NX 时先挑"带 UGOPEN\uf.h"的那个：只装 NX 本体、没装 NX Open C++ 的版本
+            // 排在最前会让用户看到"缺 uf.h"，而另一台已装好开发包的 NX 明明可用。
             string nx = props.NxConfig != null && Directory.Exists(props.NxConfig.NxInstallDir)
                 ? props.NxConfig.NxInstallDir
-                : FindNxInstall();
+                : FindNxInstallWithUfOpen();
             if (nx == null)
             {
                 PreflightIssue issue = Error("NX-DIR", "没有找到 NX 安装目录", "需要 UGOPEN\\uf.h 与 libufun/libnxopencpp/libugopenint。", "nx:auto");
@@ -428,6 +430,42 @@ namespace FreePressIde.Project
             {
                 issues.Add(Error("NX-UGOPEN", "NX 安装目录里没有 UGOPEN\\uf.h", uf, "nx:auto"));
             }
+        }
+
+        /// <summary>在所有 NX 安装里挑一个带 UGOPEN\uf.h 的（NX Open C++ 开发包）。</summary>
+        public static string FindNxInstallWithUfOpen()
+        {
+            List<string> candidates = new List<string>();
+            foreach (string root in NxRoots())
+            {
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    foreach (string dir in Directory.EnumerateDirectories(root))
+                    {
+                        if (!Path.GetFileName(dir).StartsWith("NX", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (File.Exists(Path.Combine(dir, "UGOPEN", "uf.h")))
+                        {
+                            candidates.Add(dir);
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            return candidates.OrderByDescending(d => NxVersionScore(Path.GetFileName(d))).FirstOrDefault();
+        }
+
+        private static string[] NxRoots()
+        {
+            return new[]
+            {
+                @"D:\Program Files\Siemens",
+                @"C:\Program Files\Siemens",
+                @"D:\Program Files\Siemens PLM Software",
+                @"C:\Program Files\Siemens PLM Software"
+            };
         }
 
         // ─────────────────────────────────────────────────────────────
@@ -639,15 +677,8 @@ namespace FreePressIde.Project
 
         public static string FindNxInstall()
         {
-            string[] roots =
-            {
-                @"D:\Program Files\Siemens",
-                @"C:\Program Files\Siemens",
-                @"D:\Program Files\Siemens PLM Software",
-                @"C:\Program Files\Siemens PLM Software"
-            };
             List<string> candidates = new List<string>();
-            foreach (string root in roots)
+            foreach (string root in NxRoots())
             {
                 if (!Directory.Exists(root))
                 {
@@ -676,16 +707,20 @@ namespace FreePressIde.Project
 
         private static int NxVersionScore(string name)
         {
-            int score = 0;
-            foreach (string token in (name ?? string.Empty).Split(' ', '_', '-', '.'))
+            // "NX 12.0" → 12，"NX2406" → 2406：取第一段连续数字。
+            // 以前按分隔符切 token 再 TryParse，"NX2406" 整个 token 不是数字，分数是 0，
+            // 结果新装的 NX2406 反而排在 NX 12.0 后面。
+            string s = name ?? string.Empty;
+            int i = 0;
+            while (i < s.Length && !char.IsDigit(s[i])) i++;
+            int start = i;
+            while (i < s.Length && char.IsDigit(s[i])) i++;
+            int score;
+            if (i > start && int.TryParse(s.Substring(start, i - start), out score))
             {
-                int v;
-                if (int.TryParse(token, out v))
-                {
-                    score = Math.Max(score, v);
-                }
+                return score;
             }
-            return score;
+            return 0;
         }
 
         public static string FindNxManaged(string nxRoot)
@@ -710,8 +745,15 @@ namespace FreePressIde.Project
             return null;
         }
 
+        private static string _msbuildCache;
+
         public static string FindMsBuild()
         {
+            if (_msbuildCache != null)
+            {
+                return _msbuildCache.Length == 0 ? null : _msbuildCache;
+            }
+            // 1) 工具链发现服务里记录的
             try
             {
                 foreach (ToolchainInfo tc in ToolchainDiscoveryService.Instance.AllToolchains)
@@ -720,39 +762,132 @@ namespace FreePressIde.Project
                         && File.Exists(tc.ExecutablePath)
                         && Path.GetFileName(tc.ExecutablePath).IndexOf("MSBuild", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
-                        return tc.ExecutablePath;
+                        _msbuildCache = tc.ExecutablePath;
+                        return _msbuildCache;
                     }
                 }
             }
             catch
             {
             }
+
+            // 2) vswhere 直接问一遍：VS 2022/2026 预览版、非默认安装路径都靠它才找得到。
+            try
+            {
+                string vswhere = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                    @"Microsoft Visual Studio\Installer\vswhere.exe");
+                if (File.Exists(vswhere))
+                {
+                    var startInfo = new System.Diagnostics.ProcessStartInfo(vswhere,
+                        "-latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\\**\\Bin\\MSBuild.exe")
+                    {
+                        CreateNoWindow = true,
+                        UseShellExecute = false,
+                        RedirectStandardOutput = true
+                    };
+                    using (var process = System.Diagnostics.Process.Start(startInfo))
+                    {
+                        string output = process.StandardOutput.ReadToEnd();
+                        process.WaitForExit(15000);
+                        foreach (string line in output.Split('\n'))
+                        {
+                            string path = line.Trim();
+                            if (path.Length > 0 && File.Exists(path))
+                            {
+                                _msbuildCache = path;
+                                return path;
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            // 3) 固定路径兜底
+            string[] probes =
+            {
+                @"Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe",
+                @"Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe",
+                @"Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe",
+                @"Microsoft Visual Studio\2019\Community\MSBuild\Current\Bin\MSBuild.exe",
+                @"Microsoft Visual Studio\2019\Professional\MSBuild\Current\Bin\MSBuild.exe"
+            };
+            foreach (string relative in probes)
+            {
+                foreach (string programFiles in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                                                          Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) })
+                {
+                    string path = Path.Combine(programFiles, relative);
+                    if (File.Exists(path))
+                    {
+                        _msbuildCache = path;
+                        return path;
+                    }
+                }
+            }
+
+            _msbuildCache = string.Empty;
             return null;
         }
 
         public static string FindGripCompiler(ProjectProperties props)
         {
-            string nx = props != null && props.NxConfig != null && Directory.Exists(props.NxConfig.NxInstallDir)
-                ? props.NxConfig.NxInstallDir
-                : FindNxInstall();
-            if (nx == null)
+            List<string> roots = new List<string>();
+            if (props != null && props.NxConfig != null && Directory.Exists(props.NxConfig.NxInstallDir))
             {
-                return null;
+                roots.Add(props.NxConfig.NxInstallDir);
             }
-            string[] probes =
+            else
             {
-                Path.Combine(nx, "UGOPEN", "gripnc.exe"),
-                Path.Combine(nx, "UGII", "gripnc.exe"),
-                Path.Combine(nx, "NXBIN", "gripnc.exe")
-            };
-            foreach (string p in probes)
+                roots.AddRange(AllNxInstalls());
+            }
+            // GRIP 编译器可能只在旧版本里：逐个 NX 安装探，别只看默认那个。
+            foreach (string nx in roots)
             {
-                if (File.Exists(p))
+                string[] probes =
                 {
-                    return p;
+                    Path.Combine(nx, "UGOPEN", "gripnc.exe"),
+                    Path.Combine(nx, "UGII", "gripnc.exe"),
+                    Path.Combine(nx, "NXBIN", "gripnc.exe")
+                };
+                foreach (string p in probes)
+                {
+                    if (File.Exists(p))
+                    {
+                        return p;
+                    }
                 }
             }
             return null;
+        }
+
+        /// <summary>本机所有 NX 安装目录（去重、按版本号从新到旧）。</summary>
+        public static List<string> AllNxInstalls()
+        {
+            List<string> list = new List<string>();
+            foreach (string root in NxRoots())
+            {
+                if (!Directory.Exists(root)) continue;
+                try
+                {
+                    foreach (string dir in Directory.EnumerateDirectories(root))
+                    {
+                        string name = Path.GetFileName(dir);
+                        if (!name.StartsWith("NX", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (FindNxManaged(dir) != null || Directory.Exists(Path.Combine(dir, "UGOPEN")))
+                        {
+                            if (!list.Contains(dir)) list.Add(dir);
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            return list.OrderByDescending(d => NxVersionScore(Path.GetFileName(d))).ToList();
         }
 
         // ─────────────────────────────────────────────────────────────

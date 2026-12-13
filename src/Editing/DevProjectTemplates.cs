@@ -98,7 +98,7 @@ namespace FreePressIde.Editing
                 case "cad.arx.cpp.multi":
                     Write(root, file + ".cpp", ArxCppSource(cls, file), createdFiles);
                     Write(root, file + ".def", ArxDef(file), createdFiles);
-                    Write(root, file + ".vcxproj", ArxVcxproj(file, cls), createdFiles);
+                    Write(root, file + ".vcxproj", ArxVcxproj(file, cls, cadVersion), createdFiles);
                     Write(root, "build-multi.ps1", ArxBuildScript(file), createdFiles);
                     break;
 
@@ -298,8 +298,20 @@ namespace FreePressIde.Editing
 "    acrxEntryPoint\n";
         }
 
-        private static string ArxVcxproj(string file, string cls)
+        private static string ArxVcxproj(string file, string cls, string cadVersion)
         {
+            string libSuffix = ArxLibSuffix(cadVersion);
+            // 库后缀在工程里按 AcadVersion 推导：构建脚本只传 /p:AcadVersion=2024 这类单值参数，
+            // 不用在命令行上传 "acdb24.lib;acge24.lib" 这种带分号的值（MSBuild 会把分号当分隔符，
+            // 结果整个字符串被当成一个文件名，链接时报 LNK1104）。
+            var suffixLines = new StringBuilder();
+            foreach (string version in new[] { "2013", "2014", "2015", "2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026" })
+            {
+                suffixLines.Append("    <AcadLibSuffix Condition=\"'$(AcadLibSuffix)' == '' and '$(AcadVersion)' == '" + version + "'\">"
+                                   + ArxLibSuffix(version) + "</AcadLibSuffix>\n");
+            }
+            suffixLines.Append("    <AcadLibSuffix Condition=\"'$(AcadLibSuffix)' == ''\">" + libSuffix + "</AcadLibSuffix>\n");
+
             return
 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" +
 "<Project DefaultTargets=\"Build\" ToolsVersion=\"15.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n" +
@@ -317,10 +329,13 @@ namespace FreePressIde.Editing
 "    <Keyword>Win32Proj</Keyword>\n" +
 "    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>\n" +
 "    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>\n" +
-"    <AcadSdkRoot Condition=\"'$(AcadSdkRoot)' == ''\">D:\\ObjectARX\\ObjectARX 2024</AcadSdkRoot>\n" +
+"    <!-- 多版本：build-multi.ps1 只改 AcadVersion / AcadSdkRoot 两个单值属性 -->\n" +
+"    <AcadVersion Condition=\"'$(AcadVersion)' == ''\">" + cadVersion + "</AcadVersion>\n" +
+"    <AcadSdkRoot Condition=\"'$(AcadSdkRoot)' == ''\">D:\\ObjectARX\\ObjectARX $(AcadVersion)</AcadSdkRoot>\n" +
 "    <AcadIncDir Condition=\"'$(AcadIncDir)' == ''\">$(AcadSdkRoot)\\inc</AcadIncDir>\n" +
 "    <AcadLibDir Condition=\"'$(AcadLibDir)' == ''\">$(AcadSdkRoot)\\lib-x64</AcadLibDir>\n" +
-"    <AcadLibNames Condition=\"'$(AcadLibNames)' == ''\">rxapi.lib;ac1st24.lib;acdb24.lib;acge24.lib;acgiapi.lib;accore.lib</AcadLibNames>\n" +
+suffixLines.ToString() +
+"    <AcadLibNames Condition=\"'$(AcadLibNames)' == ''\">rxapi.lib;ac1st$(AcadLibSuffix).lib;acdb$(AcadLibSuffix).lib;acge$(AcadLibSuffix).lib;acgiapi.lib;accore.lib</AcadLibNames>\n" +
 "  </PropertyGroup>\n" +
 "  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\n" +
 "  <PropertyGroup Label=\"Configuration\">\n" +
@@ -363,15 +378,14 @@ namespace FreePressIde.Editing
 "$vswhere = \"${env:ProgramFiles(x86)}\\Microsoft Visual Studio\\Installer\\vswhere.exe\"\n" +
 "$msbuild = if (Test-Path $vswhere) { & $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\\**\\Bin\\MSBuild.exe' | Select-Object -First 1 } else { 'msbuild' }\n" +
 "if (-not $msbuild) { throw '未找到 MSBuild，请安装 Visual Studio。' }\n" +
-"$libMap = @{ '2013'='19'; '2014'='19'; '2015'='20'; '2016'='20'; '2017'='21'; '2018'='22'; '2019'='23'; '2020'='23'; '2021'='24'; '2022'='24'; '2023'='24'; '2024'='24'; '2025'='25'; '2026'='25' }\n" +
 "foreach ($v in $Versions) {\n" +
 "    $sdk = Join-Path $SdkRoot ('ObjectARX ' + $v)\n" +
 "    if (-not (Test-Path $sdk)) { Write-Warning \"跳过 $v：未找到 $sdk\"; continue }\n" +
-"    $lv = if ($libMap.ContainsKey($v)) { $libMap[$v] } else { '24' }\n" +
-"    $libs = \"rxapi.lib;ac1st$lv.lib;acdb$lv.lib;acge$lv.lib;acgiapi.lib;accore.lib\"\n" +
+"    # 只传单值属性：库名（acdb24.lib 之类）由 vcxproj 按 AcadVersion 自己推导。\n" +
+"    # 在命令行上传带分号的属性值会被 MSBuild 当成分隔符，链接阶段报 LNK1104。\n" +
 "    Write-Host \"== ARX $v ==\" -ForegroundColor Cyan\n" +
 "    & $msbuild (Join-Path $here '" + file + ".vcxproj') /p:Configuration=Release /p:Platform=x64 `\n" +
-"        /p:AcadIncDir=\"$sdk\\inc\" /p:AcadLibDir=\"$sdk\\lib-x64\" /p:AcadLibNames=\"$libs\" `\n" +
+"        /p:AcadVersion=$v /p:AcadSdkRoot=\"$sdk\" `\n" +
 "        /p:OutDir=\"$here\\bin\\$v\\\" /v:minimal /nologo\n" +
 "    if ($LASTEXITCODE -ne 0) { Write-Host \"$v 编译失败\" -ForegroundColor Red }\n" +
 "}\n" +
@@ -641,8 +655,18 @@ namespace FreePressIde.Editing
 "param([string]$UgRoot, [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
 "if (-not $UgRoot) {\n" +
-"    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
-"    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
+"    # 多盘符、多版本各装一份 NX 很常见：只认“带 UGOPEN\\uf.h”的那份，按版本号取最新。\n" +
+"    $bases = @('C:\\Program Files\\Siemens', 'C:\\Program Files\\Siemens PLM Software', 'D:\\Program Files\\Siemens', 'D:\\Program Files\\Siemens PLM Software')\n" +
+"    $cands = @()\n" +
+"    foreach ($b in $bases) {\n" +
+"        if (Test-Path $b) {\n" +
+"            $cands += Get-ChildItem $b -Directory -ErrorAction SilentlyContinue |\n" +
+"                Where-Object { $_.Name -like 'NX*' -and (Test-Path (Join-Path $_.FullName 'UGOPEN\\uf.h')) }\n" +
+"        }\n" +
+"    }\n" +
+"    if ($cands) {\n" +
+"        $UgRoot = ($cands | Sort-Object { [int](([regex]::Match($_.Name, '\\d+')).Value) } -Descending | Select-Object -First 1).FullName\n" +
+"    }\n" +
 "}\n" +
 "if (-not $UgRoot -or -not (Test-Path (Join-Path $UgRoot 'UGOPEN\\uf.h'))) {\n" +
 "    throw '未找到 NXOpen C++ 开发包（UGOPEN\\uf.h）。请安装 NX Open C++ 或传 -UgRoot 指向带 UGOPEN 的 NX 根目录。'\n" +
@@ -682,8 +706,18 @@ namespace FreePressIde.Editing
 "param([string]$UgRoot, [switch]$NoPause)\n" +
 "$ErrorActionPreference = 'Stop'\n" +
 "if (-not $UgRoot) {\n" +
-"    $candidates = Get-ChildItem 'C:\\Program Files\\Siemens' -Directory -Filter 'NX *' -ErrorAction SilentlyContinue | Sort-Object Name -Descending\n" +
-"    if ($candidates) { $UgRoot = $candidates[0].FullName }\n" +
+"    # 多盘符、多版本各装一份 NX 很常见：只认“带 UGOPEN\\uf.h”的那份，按版本号取最新。\n" +
+"    $bases = @('C:\\Program Files\\Siemens', 'C:\\Program Files\\Siemens PLM Software', 'D:\\Program Files\\Siemens', 'D:\\Program Files\\Siemens PLM Software')\n" +
+"    $cands = @()\n" +
+"    foreach ($b in $bases) {\n" +
+"        if (Test-Path $b) {\n" +
+"            $cands += Get-ChildItem $b -Directory -ErrorAction SilentlyContinue |\n" +
+"                Where-Object { $_.Name -like 'NX*' -and (Test-Path (Join-Path $_.FullName 'UGOPEN\\uf.h')) }\n" +
+"        }\n" +
+"    }\n" +
+"    if ($cands) {\n" +
+"        $UgRoot = ($cands | Sort-Object { [int](([regex]::Match($_.Name, '\\d+')).Value) } -Descending | Select-Object -First 1).FullName\n" +
+"    }\n" +
 "}\n" +
 "$gripnc = $null\n" +
 "foreach ($sub in @('NXBIN', 'UGII', '')) {\n" +
@@ -719,7 +753,7 @@ namespace FreePressIde.Editing
 "\n" +
 "// " + file + " —— NX BlockStyler 回调骨架（由 FreePress IDE 模板生成）\n" +
 "// 块 id 与同目录 " + file + ".dlx 一一对应：group1 / text1 / toggle1\n" +
-"// 使用 NX 2306+ 的 BlockStyler API（BlockDialog.TopBlock.FindBlock / Launch）。\n" +
+"// 使用 BlockStyler API（BlockDialog.TopBlock.FindBlock / Show），NX 8 ~ 2312 通用。\n" +
 "public class " + cls + "Dialog\n" +
 "{\n" +
 "    private static Session theSession = Session.GetSession();\n" +
@@ -747,7 +781,7 @@ namespace FreePressIde.Editing
 "        " + cls + "Dialog dlg = new " + cls + "Dialog();\n" +
 "        try\n" +
 "        {\n" +
-"            dlg._dialog.Launch();\n" +
+"            dlg._dialog.Show();\n" +
 "        }\n" +
 "        catch (Exception ex)\n" +
 "        {\n" +
@@ -1145,14 +1179,42 @@ dlg + " : dialog {\n" +
             return ToFileName(projectName);
         }
 
+        /// <summary>AutoCAD 年份 → ObjectARX 库后缀（acdbXX.lib），与 build-multi.ps1 的 libMap 保持一致。</summary>
+        internal static string ArxLibSuffix(string year)
+        {
+            switch ((year ?? string.Empty).Trim())
+            {
+                case "2013":
+                case "2014": return "19";
+                case "2015":
+                case "2016": return "20";
+                case "2017": return "21";
+                case "2018": return "22";
+                case "2019":
+                case "2020": return "23";
+                case "2021":
+                case "2022":
+                case "2023":
+                case "2024": return "24";
+                case "2025":
+                case "2026": return "25";
+                default: return "24";
+            }
+        }
+
         private static void Write(string root, string name, string text, List<string> created)
         {
             string path = Path.Combine(root, name);
             // NX 的 .dlx 是 UTF-16LE + BOM，文件头也写着 encoding="utf-16"；
             // 用 UTF-8 写会得到"声明 utf-16 却没有 BOM"的坏文件，NX/设计器都打不开。
+            //
+            // .ps1 必须带 UTF-8 BOM：Windows PowerShell 5.1 在无 BOM 时按 ANSI 读，
+            // 模板里的中文注释被读成乱码后会把引号/括号一起吃掉，脚本直接语法错误。
             Encoding encoding = name.EndsWith(".dlx", StringComparison.OrdinalIgnoreCase)
                 ? new UnicodeEncoding(false, true)
-                : new UTF8Encoding(false);
+                : name.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
+                    ? new UTF8Encoding(true)
+                    : new UTF8Encoding(false);
             File.WriteAllText(path, text, encoding);
             created.Add(path);
         }

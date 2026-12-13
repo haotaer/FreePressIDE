@@ -61,6 +61,28 @@ namespace FreePressIde.Project
     /// </summary>
     public static class ProjectDebugPlanner
     {
+        /// <summary>目录里挑一个最能代表工程的工程文件（sln > vcxproj > csproj > prj）。</summary>
+        private static string FindProjectFileIn(string folder)
+        {
+            try
+            {
+                string[] order = { "*.sln", "*.vcxproj", "*.csproj", "*.prj", "*.fplisp", "*.grip", "*.grx" };
+                foreach (string pattern in order)
+                {
+                    string[] hits = Directory.GetFiles(folder, pattern);
+                    if (hits.Length > 0)
+                    {
+                        Array.Sort(hits, StringComparer.OrdinalIgnoreCase);
+                        return hits[0];
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
         public static DebugProjectPlan Plan(string projectPath, ProjectProperties props)
         {
             props = props ?? new ProjectProperties();
@@ -77,6 +99,20 @@ namespace FreePressIde.Project
             bool isCsproj = ext == ".csproj";
             bool isVcxproj = ext == ".vcxproj";
             bool isGrip = ext == ".grip" || ext == ".grx";
+
+            // 目录工程：目录里要是有 sln / csproj / vcxproj / prj，就按真正的工程文件排方案。
+            // 以前一律按 "AutoLISP" 处理，导致打开一个含 csproj 的文件夹时给出的宿主和加载命令全不对。
+            if (Directory.Exists(projectPath))
+            {
+                string resolved = FindProjectFileIn(projectPath);
+                if (!string.IsNullOrEmpty(resolved))
+                {
+                    DebugProjectPlan inner = Plan(resolved, props);
+                    inner.ProjectPath = projectPath;
+                    inner.Steps.Insert(0, "工程文件：" + Path.GetFileName(resolved) + "（目录工程自动采用）");
+                    return inner;
+                }
+            }
 
             if (isPrj || Directory.Exists(projectPath))
             {

@@ -28,6 +28,7 @@ namespace FreePressIde
                     string[] flags =
                     {
                         "--selftest", "--exttest", "--dcltest", "--aitest", "--gittest", "--menutest",
+                        "--projtest",
                         "--settingstest", "--autoshot", "--pickershot", "--gitshot", "--check",
                         "--windowshot", "--singlefile", "--obftest", "--cadtest", "--debugdemo", "--debugtab", "--veilhold", "--menushot", "--tabshot", "--openlist",
                         "--runcheck", "--designerfile", "--dsselect", "--dcldesigner", "--dclselect", "--actbar",
@@ -214,6 +215,14 @@ namespace FreePressIde
                     Shutdown(Ai.AiSelfTest.Run(IdePaths.Log("ide_aitest.log")));
                     return;
                 }
+            }
+
+            // --projtest：工程全流程自测（CAD lsp/arx/c#/dcl/opendcl/fdcl、UG grx/c#/C++ UFUN/NXOpen）：
+            // 新建 → 识别 → 建树 → 属性 → 体检 → 真编译 → 调试方案，结论写 ide_projtest.log。
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--projtest") >= 0)
+            {
+                Shutdown(Project.ProjectWorkflowSelfTest.Run(IdePaths.Log("ide_projtest.log")));
+                return;
             }
 
             // --selftest：无界面回归（工程识别/建树/LISP 检查/多文件求值/断点），结果写日志后退出。

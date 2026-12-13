@@ -272,6 +272,8 @@ FreePressIde.exe --dcltest     # DCL 解析/往返/内嵌提取/离屏渲染 PNG
 FreePressIde.exe --aitest      # 37 个工具 schema/MCP 握手+prompts/技能库/LSP 全方法 -> ide_aitest.log
 FreePressIde.exe --gittest     # 临时仓库跑 init/status/stage/commit/diff/blame/分支 -> ide_gittest.log
 FreePressIde.exe --menutest    # 右键菜单/命令面板/快捷键提示的有效性        -> ide_menutest.log
+FreePressIde.exe --projtest    # CAD lsp/arx/c#/dcl/opendcl/fdcl + UG grx/c#/C++/NXOpen
+                               # 全流程：新建→识别→建树→体检→真编译→调试方案 -> ide_projtest.log
 python tools\handshake_test.py # 真实子进程握手：LSP/MCP/HTTP API/CLI 四通道
 ```
 
