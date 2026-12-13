@@ -54,6 +54,22 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private bool _closed;
 
+        /// <summary>
+        /// 是否用 CAD 主窗口作为对话框 Owner（默认 true）。
+        /// 非 CAD 宿主（NX / 任意 .NET 进程）通过 C# 门面调用前应置为 false，
+        /// 这样不会解析 accoremgd / ZwManaged 等 CAD 互操作程序集。
+        /// 详见 <see cref="TryGetCadOwner"/> 的隔离说明。
+        /// </summary>
+        public static bool UseCadOwner { get; set; } = true;
+
+        /// <summary>
+        /// 是否把控件/窗体事件派发给 LISP（默认 true）。
+        /// C# 门面（Fdcl.*）走纯 .NET 委托回调，不需要 LISP 派发，应置为 false——
+        /// 这样 Raise* 系列不会调用 FdclSession.DispatchEvent，
+        /// 避免非 CAD 宿主下 JIT 该方法时解析 CAD 互操作程序集。
+        /// </summary>
+        public static bool DispatchEvents { get; set; } = true;
+
 #if !FDCL_HOST
         public static FdclFormHost Show(FdclProjectInfo project, FdclControl dialog, out string error)
         {
@@ -64,11 +80,14 @@ namespace FreePressIde.Fdcl.AutoCAD
 #endif
 
         /// <summary>
-        /// 真正建窗口的入口，不依赖 CAD 的项目模型：独立 UI 宿主进程（FreeFdclHost.exe）
-        /// 也用这一条路径，只是 owner 换成 CAD 主窗口句柄，保证对话框压在图面上。
+        /// 只构建窗口与控件树，不调用 Show / ShowDialog。
+        /// 供 C# 门面（Fdcl.*）与独立宿主选择 Show（非模态）或 ShowDialog（模态）。
+        /// 不依赖 CAD 的项目模型：独立 UI 宿主进程（FreeFdclHost.exe）也走这条路径，
+        /// 只是 owner 换成 CAD 主窗口句柄，保证对话框压在图面上。
+        /// 非 CAD 宿主请把 <see cref="UseCadOwner"/> 置 false，避免解析 CAD 互操作程序集。
         /// </summary>
-        public static FdclFormHost ShowCore(string projectKey, string format, FdclControl dialog,
-                                           IntPtr owner, out string error)
+        public static FdclFormHost BuildCore(string projectKey, string format, FdclControl dialog,
+                                             IntPtr owner, out string error)
         {
             error = null;
             var host = new FdclFormHost
@@ -140,10 +159,9 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             try
             {
-#if !FDCL_HOST
-                // 进程内：Owner 用 CAD 主窗口；独立宿主由调用方把 CAD 主窗口句柄传进来
-                if (owner == IntPtr.Zero && AcApp.MainWindow != null) owner = AcApp.MainWindow.Handle;
-#endif
+                // 仅在允许 CAD 属主时才去取 CAD 主窗口句柄——该调用会 JIT TryGetCadOwner，
+                // 进而解析 CAD 互操作程序集；非 CAD 宿主下 UseCadOwner=false，永不走到这里。
+                if (owner == IntPtr.Zero && UseCadOwner) owner = TryGetCadOwner();
                 if (owner != IntPtr.Zero)
                     new WindowInteropHelper(window).Owner = owner;
             }
@@ -176,17 +194,44 @@ namespace FreePressIde.Fdcl.AutoCAD
             try { FdclKeyBinding.Attach(window, host.KeyBindings, host.ActivateTile, delegate { return host._closed; }, FdclSession.Log); }
             catch (Exception ex) { FdclSession.Log("键位挂载失败：" + ex.Message); }
 
+            return host;
+        }
+
+        /// <summary>建窗并非模态显示（LISP / 兼容层路径）。</summary>
+        public static FdclFormHost ShowCore(string projectKey, string format, FdclControl dialog,
+                                           IntPtr owner, out string error)
+        {
+            FdclFormHost host = BuildCore(projectKey, format, dialog, owner, out error);
+            if (host == null) return null;
             try
             {
-                window.Show();
+                host.Window.Show();
             }
             catch (Exception ex)
             {
                 error = "显示对话框失败：" + ex.Message;
                 return null;
             }
-
             return host;
+        }
+
+        /// <summary>
+        /// 取 CAD 主窗口句柄作为对话框 Owner。
+        /// ★ 独立成方法的目的：仅在 <see cref="UseCadOwner"/>==true 时才被调用（从而被 JIT）。
+        /// 把对 AcApp（CAD 互操作程序集 accoremgd / ZwManaged 等）的引用隔离在本方法体内，
+        /// 非 CAD 宿主（NX / 任意 .NET 进程）走 C# 门面时 UseCadOwner=false，
+        /// 本方法永不 JIT → 不触发 CAD 程序集解析 → 无需安装 AutoCAD 即可加载 FreePressIde.Fdcl.dll。
+        /// </summary>
+        private static IntPtr TryGetCadOwner()
+        {
+#if !FDCL_HOST
+            try
+            {
+                if (AcApp.MainWindow != null) return AcApp.MainWindow.Handle;
+            }
+            catch { }
+#endif
+            return IntPtr.Zero;
         }
 
         public void RegisterTile(string key, FrameworkElement element)
@@ -261,7 +306,7 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public void RaiseEvent(string key, string suffix, string closeReason)
         {
-            if (_closed || string.IsNullOrEmpty(key)) return;
+            if (_closed || string.IsNullOrEmpty(key) || !DispatchEvents) return;
             string handler = "c:" + FullPath + "/" + key + suffix;
             FdclSession.DispatchEvent(handler, FullPath, closeReason);
         }
@@ -274,21 +319,21 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>对话框初始化事件：c:Proj/Form#OnInitialize。</summary>
         public void RaiseInitialize()
         {
-            if (_closed) return;
+            if (_closed || !DispatchEvents) return;
             FdclSession.DispatchEvent("c:" + FullPath + "#OnInitialize", FullPath, null);
         }
 
         /// <summary>用户直接点窗口 X 时的关闭通知。</summary>
         public void NotifyClose()
         {
-            if (_closed) return;
+            if (_closed || !DispatchEvents) return;
             FdclSession.DispatchEvent("c:" + FullPath + "#OnClose", FullPath, null);
         }
 
         /// <summary>关闭前的 c:Proj/Form#OnCancelClose（兼容层为通知语义，不拦截关闭）。</summary>
         public void RaiseCancelClose()
         {
-            if (_closed) return;
+            if (_closed || !DispatchEvents) return;
             FdclSession.DispatchEvent("c:" + FullPath + "#OnCancelClose", FullPath, null);
         }
 
