@@ -39,16 +39,18 @@ namespace FreePressIde.Fdcl.AutoCAD
 
                 string bootstrap = WriteBootstrapFile();
 
-                // 首选：命令上下文内直接同步执行 load（批处理 / 脚本场景也能生效）。
-                // 失败（NETLOAD 进行中不允许嵌套命令）就走排队 + 一次性 Idle 兜底。
-                if (!TryLoadSynchronously(bootstrap))
-                {
-                    QueueLoad(bootstrap);
-                    _pendingBootstrap = bootstrap;
-                }
+                // ★ 关键：这一阶段绝不往命令行塞字符串。
+                //   NETLOAD / 自启动（LOADCTRLS 含 2）时 AutoCAD 还没进入空闲命令上下文，
+                //   SendStringToExecute 只会把 (load "…bootstrap.lsp") 写进命令行输入区、
+                //   不执行 —— 用户看到的就是"启动界面停在半截命令上、光标一直闪"，
+                //   而且那条半截命令还会挡住后续输入。
+                //   统一推迟到第一次真正空闲的 Idle：那时命令行为空、文档就绪。
+                _pendingBootstrap = bootstrap;
+                FdclSession.Log("垫片已释放，等待 CAD 空闲后注入：" + bootstrap);
 
-                Lisp.Write("[Fdcl] ODCL/DCL 兼容层已加载（" + assembly.GetName().Version + "）。"
-                           + "已注册 LISP 原语 " + CountLispFunctions() + " 个；FDCLINFO 查看状态，FDCLTEST 自检。");
+                Lisp.Write("[Fdcl] ODCL/DCL 兼容层已载入（" + assembly.GetName().Version + "）。"
+                           + "已注册 LISP 原语 " + CountLispFunctions() + " 个；"
+                           + "垫片将在 CAD 空闲时自动注入；FDCLINFO 查看状态，FDCLTEST 自检。");
 
                 // 自安装：把自己写进 HKCU 启动组（下次随 CAD 自动加载）+ 加支持路径。
                 // 幂等，重复 NETLOAD 只会覆盖成同一个值。
@@ -247,6 +249,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                     string text = reader.ReadToEnd();
                     text = text + Environment.NewLine + BuildDclShims();
                     text = text + Environment.NewLine + BuildFdclShims();
+                    text = text + Environment.NewLine + BuildLoadMarker();
                     File.WriteAllText(target, text, new UTF8Encoding(false));
                 }
             }
@@ -330,8 +333,37 @@ namespace FreePressIde.Fdcl.AutoCAD
             return builder.ToString();
         }
 
-        private static string[] BuildParameterNames(int count)
+        /// <summary>垫片注入成功的落点文件：FDCLINFO 据此显示"注入时间"，自测也靠它判断真的执行过。</summary>
+        public static string LoadedMarkerPath
         {
+            get
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreePress");
+                try { Directory.CreateDirectory(dir); } catch { }
+                return Path.Combine(dir, "Fdcl.loaded");
+            }
+        }
+
+        /// <summary>
+        /// 追加到垫片末尾的"我确实被执行了"标记。
+        /// 只写文件、只 princ，不碰任何 CAD 命令 —— 注入点已经保证命令行为空。
+        /// </summary>
+        private static string BuildLoadMarker()
+        {
+            string marker = LoadedMarkerPath.Replace("\\", "/");
+            var builder = new StringBuilder();
+            builder.AppendLine(";; ---- 注入标记（自动生成，勿手改）----");
+            builder.AppendLine("(setq *fdcl-loaded* T)");
+            builder.AppendLine("(setq _fdcl-mk (open \"" + marker + "\" \"w\"))");
+            builder.AppendLine("(if _fdcl-mk (progn (write-line (strcat \"loaded \" (getvar \"ACADVER\") \" \" (getvar \"PRODUCT\")) _fdcl-mk) (close _fdcl-mk)))");
+            builder.AppendLine("(setq _fdcl-mk nil)");
+            builder.AppendLine("(princ \"\\n[Fdcl] 垫片就绪：dcl-* / fdcl-* 已定义（FDCLINFO 查状态）。\")");
+            builder.AppendLine("(princ)");
+            return builder.ToString();
+        }
+
+        private static string[] BuildParameterNames(int count)        {
             var names = new string[count];
             for (int i = 0; i < count; i++) names[i] = "a" + (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             return names;
@@ -397,51 +429,122 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>NETLOAD 阶段支持路径常常写不进去，留到第一次 Idle 再补。</summary>
         private static bool _pendingPaths;
 
-        /// <summary>尝试用 Editor.Command 立刻把垫片 load 进去；不行就返回 false 走排队。</summary>
-        private static bool TryLoadSynchronously(string bootstrapPath)
+        /// <summary>
+        /// CAD 是否处在"可以接收命令行输入"的空闲状态。
+        ///
+        /// 三条都满足才算就绪：
+        ///   1) Application.IsQuiescent（AutoCAD 2013+；中望/浩辰不一定有，用反射探，没有就当满足）；
+        ///   2) CMDNAMES 为空 —— 还有命令在执行/挂在提示符上时，塞进去只会变成半截命令；
+        ///   3) 有活动文档。
+        /// </summary>
+        private static bool IsIdleReady()
         {
             try
             {
-                var doc = AcApp.DocumentManager.MdiActiveDocument;
-                if (doc == null) return false;
-                string expr = "(load \"" + bootstrapPath.Replace("\\", "/") + "\")";
-                // Editor.Command 只有 AutoCAD 有；中望/浩辰走 SendStringToExecute。
-                var commandMethod = doc.Editor != null
-                    ? doc.Editor.GetType().GetMethod("Command", new[] { typeof(string) })
-                    : null;
-                if (commandMethod != null)
+                PropertyInfo q = typeof(AcApp).GetProperty("IsQuiescent",
+                    BindingFlags.Public | BindingFlags.Static);
+                if (q != null)
                 {
-                    commandMethod.Invoke(doc.Editor, new object[] { expr });
+                    object v = q.GetValue(null, null);
+                    if (v is bool && !(bool)v) return false;
                 }
-                else
-                {
-                    doc.SendStringToExecute(expr, true, false, false);
-                }
-                FdclSession.Log("垫片同步加载完成：" + bootstrapPath);
-                return true;
             }
-            catch (System.Exception ex)
+            catch
             {
-                FdclSession.Log("垫片同步加载不可用（改排队）：" + ex.Message);
+                // 平台没这个属性：继续用后两条判断
+            }
+
+            try
+            {
+                object names = AcApp.GetSystemVariable("CMDNAMES");
+                string text = names == null ? string.Empty : Convert.ToString(names);
+                if (!string.IsNullOrEmpty(text)) return false;
+            }
+            catch
+            {
+                // 中望/浩辰取不到就当没命令在执行
+            }
+
+            try
+            {
+                return AcApp.DocumentManager.MdiActiveDocument != null;
+            }
+            catch
+            {
                 return false;
             }
         }
 
-        /// <summary>NETLOAD 结束后命令行为空，第一次 Idle 时把垫片同步 load 进去，并补一次支持路径。</summary>
+        /// <summary>
+        /// 把 (load "…") 提交给命令行。只在空闲 Idle 里调用：
+        /// 提交后 AutoCAD 会立刻执行，命令行为空，不会残留半截命令。
+        /// </summary>
+        private static bool SubmitBootstrap(string bootstrapPath)
+        {
+            var doc = AcApp.DocumentManager.MdiActiveDocument;
+            if (doc == null)
+            {
+                return false;
+            }
+
+            string expr = "(load \"" + bootstrapPath.Replace("\\", "/") + "\") ";
+            doc.SendStringToExecute(expr + "\n", true, false, false);
+            FdclSession.Log("垫片已提交（空闲上下文）：" + bootstrapPath);
+            return true;
+        }
+
+        /// <summary>垫片注入尝试次数：空闲状态一直等不到就放弃，并提示手工 FDCLINIT。</summary>
+        private static int _idleTries;
+
+        /// <summary>
+        /// 第一次 Idle：命令行为空、CAD 空闲，这里才是安全的注入点。
+        /// 没就绪就继续挂 Idle 等下一次（Idle 每秒会触发多次，不会卡住 CAD）。
+        /// </summary>
         private static void OnFirstIdle(object sender, EventArgs e)
         {
             try
             {
-                AcApp.Idle -= OnFirstIdle;
+                bool pending = false;
+
                 string path = _pendingBootstrap;
-                _pendingBootstrap = null;
-                if (!string.IsNullOrEmpty(path)) QueueLoad(path);
+                if (!string.IsNullOrEmpty(path))
+                {
+                    if (IsIdleReady())
+                    {
+                        _pendingBootstrap = null;
+                        if (!SubmitBootstrap(path))
+                        {
+                            // 没有文档（启动组里 CAD 还停在开始页）→ 继续等下一个 Idle
+                            _pendingBootstrap = path;
+                            pending = true;
+                        }
+                        else
+                        {
+                            _idleTries = 0;
+                        }
+                    }
+                    else
+                    {
+                        pending = true;
+                    }
+
+                    if (pending && ++_idleTries > 240)
+                    {
+                        // 约 2～10 秒都等不到空闲（极少见：有模态框一直开着）
+                        _pendingBootstrap = null;
+                        _idleTries = 0;
+                        FdclSession.Log("等待空闲超时，垫片改为手工加载（命令 FDCLINIT）");
+                        try { Lisp.Write("[Fdcl] 垫片未自动注入，请执行 FDCLINIT。"); } catch { }
+                        pending = false;
+                    }
+                }
 
                 if (_pendingPaths)
                 {
                     _pendingPaths = false;
                     try
                     {
+                        FdclInstaller.ClearHeadlessVerdict();
                         string result = FdclInstaller.EnsurePaths();
                         foreach (string line in result.Split('\n'))
                         {
@@ -451,6 +554,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                             Lisp.Write("[Fdcl] 支持路径未补全（可在需要时手工 FDCLINSTALL）。");
                     }
                     catch (Exception ex) { FdclSession.Log("Idle 补路径失败：" + ex.Message); }
+                }
+
+                if (!pending)
+                {
+                    AcApp.Idle -= OnFirstIdle;
                 }
             }
             catch (Exception ex)

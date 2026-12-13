@@ -34,6 +34,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                                + "，CLR " + Environment.Version);
             builder.AppendLine("垫片：" + BootstrapPath
                                + (File.Exists(BootstrapPath) ? "（已释放）" : "（未释放，执行 FDCLINIT）"));
+            builder.AppendLine("垫片注入：" + LoadedMarkerState());
 
             if (string.IsNullOrEmpty(cadVersion))
             {
@@ -90,6 +91,26 @@ namespace FreePressIde.Fdcl.AutoCAD
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreePress");
                 try { Directory.CreateDirectory(dir); } catch { }
                 return Path.Combine(dir, "Fdcl.bootstrap.lsp");
+            }
+        }
+
+        /// <summary>垫片是否真的被 LISP 执行过（看注入标记文件的时间）。</summary>
+        private static string LoadedMarkerState()
+        {
+            string marker = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreePress", "Fdcl.loaded");
+            try
+            {
+                if (!File.Exists(marker))
+                {
+                    return "未注入（若一直不出现：命令行执行 FDCLINIT，或检查是否被模态框挡住）";
+                }
+                return "已注入 " + File.GetLastWriteTime(marker).ToString("yyyy-MM-dd HH:mm:ss")
+                       + "（dcl-* / fdcl-* 已定义）";
+            }
+            catch (Exception ex)
+            {
+                return "读取失败（" + ex.Message + "）";
             }
         }
 

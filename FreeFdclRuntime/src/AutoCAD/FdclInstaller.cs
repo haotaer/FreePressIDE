@@ -22,7 +22,7 @@ namespace FreePressIde.Fdcl.AutoCAD
     ///       DESCRIPTION = "FreePress FDCL - ODCL/DCL 兼容层"
     ///       LOADER      = &lt;本 DLL 全路径&gt;
     ///       MANAGED     = 1      (DWORD，托管程序集)
-    ///       LOADCTRLS   = 14     (DWORD，2 随 CAD 启动 + 4 开图 + 8 命令按需)
+    ///       LOADCTRLS   = 12     (DWORD，4 开图 + 8 命令按需；**不含 2**，见 LoadCtrls 注释)
     /// 这一项就是 AutoCAD「启动组」（Startup Suite）里看到的那一项，卸载也可以在界面里删。
     ///
     /// 支持路径：
@@ -40,8 +40,13 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public const string Description = "FreePress FDCL - ODCL/DCL 兼容层";
 
-        /// <summary>2=随 CAD 启动，4=每次开图，8=执行命令时按需。</summary>
-        public const int LoadCtrls = 14;
+        /// <summary>
+        /// 4 = 每次开图加载，8 = 执行命令时按需加载。**不写 2（随 CAD 启动）**：
+        /// 启动阶段 AutoCAD 还没到空闲命令上下文，托管的 Initialize 里任何往命令行
+        /// 塞字符串的动作都会变成"半截命令"停在启动界面（光标闪、绘图区不出来）。
+        /// 开图时加载已经足够早，而且那时文档/命令行都已就绪。
+        /// </summary>
+        public const int LoadCtrls = 12;
 
         private const string LogTag = "自启动: ";
 

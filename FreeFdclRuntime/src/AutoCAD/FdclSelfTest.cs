@@ -30,6 +30,25 @@ namespace FreePressIde.Fdcl.AutoCAD
             var report = new StringBuilder();
             report.AppendLine("=== Fdcl compatibility self test ===");
 
+            // 0) 启动注入链路：垫片文件是否释放、是否真的被 LISP 执行过。
+            //    （曾经的故障：启动阶段直接 SendStringToExecute，(load …) 停在命令行里不执行）
+            try
+            {
+                string bootstrap = FdclExtension.BootstrapPath;
+                string marker = FdclExtension.LoadedMarkerPath;
+                bool hasBootstrap = System.IO.File.Exists(bootstrap);
+                bool injected = System.IO.File.Exists(marker);
+                report.AppendLine("0) bootstrap: released=" + (hasBootstrap ? "OK" : "MISSING")
+                                  + ", injected=" + (injected ? "OK" : "MISSING（执行 FDCLINIT 重试）")
+                                  + (injected
+                                      ? ", at=" + System.IO.File.GetLastWriteTime(marker).ToString("yyyy-MM-dd HH:mm:ss")
+                                      : string.Empty));
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("0) bootstrap: probe failed " + ex.Message);
+            }
+
             // 1) LISP 原语注册
             var names = new List<string>();
             foreach (Type type in typeof(FdclExtension).Assembly.GetTypes())
