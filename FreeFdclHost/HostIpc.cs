@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Globalization;
 using System.IO.Pipes;
 using System.Text;
 using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using FreePressIde.Fdcl;
 using FreePressIde.Fdcl.AutoCAD;
@@ -439,6 +442,80 @@ namespace FreeFdclHost
                     return form.SetItems(key, items, index) ? "ok\t1" : "err\tno-items-tile";
                 }
 
+                case "grid":
+                {
+                    if (parts.Length < 4) return "err\targs";
+                    string key = UnB64(parts[1]);
+                    string cols = UnB64(parts[2]);
+                    string rows = UnB64(parts[3]);
+                    var grid = form.Tile(key) as DataGrid;
+                    if (grid == null) return "err\tno-tile";
+                    var table = new DataTable();
+                    foreach (string c in (cols ?? string.Empty).Split('|'))
+                        table.Columns.Add(string.IsNullOrEmpty(c) ? "列" : c);
+                    if (!string.IsNullOrEmpty(rows))
+                    {
+                        foreach (string line in rows.Split('\n'))
+                        {
+                            string[] cells = line.Split('|');
+                            var values = new object[table.Columns.Count];
+                            for (int i = 0; i < values.Length; i++)
+                                values[i] = i < cells.Length ? cells[i] : string.Empty;
+                            table.Rows.Add(values);
+                        }
+                    }
+                    grid.AutoGenerateColumns = table.Columns.Count > 0;
+                    grid.ItemsSource = table.DefaultView;
+                    return "ok\t1";
+                }
+
+                case "tree":
+                {
+                    if (parts.Length < 3) return "err\targs";
+                    string key = UnB64(parts[1]);
+                    string flat = UnB64(parts[2]);
+                    var tree = form.Tile(key) as TreeView;
+                    if (tree == null) return "err\tno-tile";
+                    tree.Items.Clear();
+                    if (string.IsNullOrEmpty(flat)) return "ok\t1";
+                    var stack = new List<TreeViewItem>();
+                    foreach (string raw in flat.Split('\n'))
+                    {
+                        string line = raw;
+                        if (line.Length == 0) continue;
+                        int depth = 0;
+                        int tab = line.IndexOf('\t');
+                        if (tab > 0 && int.TryParse(line.Substring(0, tab), out depth))
+                            line = line.Substring(tab + 1);
+                        var item = new TreeViewItem { Header = line, IsExpanded = true };
+                        if (depth > 0 && stack.Count >= depth) stack[depth - 1].Items.Add(item);
+                        else tree.Items.Add(item);
+                        while (stack.Count > depth) stack.RemoveAt(stack.Count - 1);
+                        stack.Add(item);
+                    }
+                    return "ok\t1";
+                }
+
+                case "theme":
+                {
+                    if (parts.Length < 2) return "err\targs";
+                    string name = UnB64(parts[1]);
+                    try
+                    {
+                        var theme = FreePressIde.Fdcl.FdclTheme.Parse(name);
+                        form.Theme = theme;
+                        if (form.Window != null)
+                        {
+                            theme.Apply(form.Window);
+                            Style sb = theme.StyleFor("ScrollBar");
+                            if (sb != null)
+                                form.Window.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = sb;
+                        }
+                        return "ok\t" + B64(name);
+                    }
+                    catch (Exception ex) { return "err\t" + B64(ex.Message); }
+                }
+
                 case "key":
                 {
                     if (parts.Length < 3) return "err\targs";
@@ -503,6 +580,12 @@ namespace FreeFdclHost
             if (value == "1") return true;
             bool b;
             return bool.TryParse(value, out b) && b;
+        }
+
+        private static int ParseInt(string value, int fallback)
+        {
+            int n;
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n) ? n : fallback;
         }
     }
 }

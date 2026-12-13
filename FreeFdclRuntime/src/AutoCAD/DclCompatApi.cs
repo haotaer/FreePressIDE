@@ -476,6 +476,42 @@ namespace FreePressIde.Fdcl.AutoCAD
                     ConfigApply[host] = Bool(a, 1, true);
                     return Lisp.ToT();
                 }
+                case "istopmost":
+                {
+                    FdclFormHost h = FdclSession.FindForm(formPath);
+                    return h != null && h.Window != null && h.Window.Topmost ? Lisp.ToT() : Lisp.ToNil();
+                }
+                case "settopmost":
+                {
+                    FdclFormHost h = FdclSession.FindForm(formPath);
+                    if (h == null || h.Window == null) return Lisp.ToNil();
+                    h.Window.Topmost = Bool(a, 1, false);
+                    return Lisp.ToT();
+                }
+                case "maximize":
+                case "minimize":
+                case "restore":
+                case "setwindowstate":
+                {
+                    FdclFormHost h = FdclSession.FindForm(formPath);
+                    if (h == null || h.Window == null) return Lisp.ToNil();
+                    string state = action;
+                    if (action == "setwindowstate" && a.Count > 1)
+                        state = Convert.ToString(a[1].Value, CultureInfo.InvariantCulture);
+                    switch ((state ?? string.Empty).ToLowerInvariant())
+                    {
+                        case "maximize": case "maximized": h.Window.WindowState = WindowState.Maximized; break;
+                        case "minimize": case "minimized": h.Window.WindowState = WindowState.Minimized; break;
+                        default: h.Window.WindowState = WindowState.Normal; break;
+                    }
+                    return Lisp.ToT();
+                }
+                case "getwindowstate":
+                {
+                    FdclFormHost h = FdclSession.FindForm(formPath);
+                    if (h == null || h.Window == null) return Lisp.ToNil();
+                    return Lisp.ToStr(h.Window.WindowState.ToString().ToLowerInvariant());
+                }
                 case "dump":
                     return Lisp.ToStr(FdclExtension.BuildInfoText());
                 default:
