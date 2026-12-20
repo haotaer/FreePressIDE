@@ -19,12 +19,13 @@
 
 | 项目 | 数量 | 说明 |
 | --- | --- | --- |
-| 官方函数名 | 530 | `dcl-Family-Action`，同时注册下划线别名 `dcl_Family_Action` |
+| 官方函数名 | 877 | 运行时表 850 项（含 320 个 `Control-Get/Set<Prop>` 属性访问器）；注册 `dcl-Family-Action` 与下划线别名 `dcl_Family_Action` |
 | 函数族 | 11 主族 + 15 小族 | 见第 3 节 |
 | 控件类型 | 36 | `Common/ControlTypes.h` 的 1~36，映射见第 4 节 |
 | 控件事件 | 13 类已派发 | 见第 6 节 |
 | 回归样本 | 5 个 odcl / 106 控件 | `D:\FreePress\ODCL\*.odcl`，解析 0 失败 |
-| FDCL 别名 | 530 | 每个 `dcl-*` 都有 `fdcl-*` 版本（第 3 节末） |
+| 控件属性访问器 | 161 属性 / 320 访问器 | `Control-Get<Prop>` / `Control-Set<Prop>`，见第 3.1 节 |
+| FDCL 别名 | 858 | 每个 `dcl-*` 都有 `fdcl-*` 版本（850 运行时名 + 额外手写名） |
 
 调用链三层，任何一层出问题都能从另外两层看出来：
 
@@ -40,7 +41,7 @@ FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
 
 ---
 
-## 2. 函数族统计（官方 530 项）
+## 2. 函数族统计（官方 557 个函数族名字 + 320 个属性访问器 = 877 个 dcl-*）
 
 | 族 | 数量 | 族 | 数量 | 族 | 数量 |
 | --- | --- | --- | --- | --- | --- |
@@ -85,10 +86,30 @@ FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
 `BinFile / OpenBin / CloseBin / CheckBin / ReadBin / WriteBin` 由 `BinApi` 处理（二进制文件句柄表），
 `FlushGraphicButtons` 直接返回 `T`，`GetOlePictureFromId / GetOlePictureFromFile` 走图片字段（AxObject 相关）。
 
+### 3.1 Control 属性访问器（320 个，2026-12-20 补齐）
+
+官方 161 个控件属性各有一对 `dcl-Control-Get<Prop>` / `dcl-Control-Set<Prop>`
+（`Get` 160 + `Set` 160；`ToolTip` 只有 Set、`ToolTipTitleColor` 只有 Get），另有通用入口
+`dcl-Control-GetProperty` / `dcl-Control-SetProperty`。实现位置：`FreeFdclRuntime/src/AutoCAD/DclCompatProps.cs`
+（`FdclControlProps`），`DclCompatApi.ControlApi` 的 `default` 分支交给 `TryControlProperty`。
+
+- **直接联动 WPF 控件**：`Text/Caption`、`Value`、`Enabled`、`Visible`、`Left/Top/Width/Height`、
+  `BackColor/ForeColor`、`FontSize/FontBold/FontItalic/FontUnderline/FontStrikeout/Font`、`ReadOnly`、
+  `IsTabStop`、`TextLimit`、`List`（ComboBox/ListBox）、`CurrentSelection`、`MinValue/MaxValue/LargeChange/SmallChange/TickFrequency`、`ToolTip/ToolTipMainText`。
+- **控件级状态袋**：纯设计期属性（`TabStyle`、`BorderStyle`、`ColumnCaptionList`、`ShowOK`…）按官方
+  Get 返回类型（Bool 59 / Int 58 / Float 1 / String 16 / Color 4 / List 17 / Picture 4 / ImageList 1 / Property 1）
+  存在 `ConditionalWeakTable<FrameworkElement, Dictionary<string,object>>`，Get/Set 同类型往返，控件释放自动回收。
+- **返回值**：`BuildDclShims()` 给属性访问器生成的 `dcl-*` 包装套 `fdcl:_g`，AutoLISP 侧直接得到标量
+  （字符串/整数/实数/列表/T/nil），与 `(strcat (dcl-Control-GetBackColor …) …)` 这类老代码一致。
+- **已有手写名不重复**：`Control-GetText/GetValue`（垫片手写）、`Control-SetText/SetValue/SetBackColor`（.NET 手写）
+  继续由原实现负责，生成器自动跳过。
+- **路径解析**：`Resolve` 先按完整控件路径 `"Proj/Form/Tile"` 解析，再退到两参 `(form key)` 与裸 key；
+  `ArgStart` 统一算值实参下标，使「单串完整路径 + 多实参」的调用（如 `dcl-Grid-SetCellText`、`dcl-Control-SetProperty`）参数不再错位。
+
 ### FDCL 别名层
 
-`Fdcl.bootstrap.lsp` 在 `dcl-*`（501 个通用包装 + 26 个 LISP 手写）之后，再生成 **543 个**（官方 530 + 兼容层额外 13 个手写名，如 `Control-SetText`）
-`fdcl-Family-Action`：
+`BuildDclShims()` 生成 **816 个** `dcl-*` 通用包装（850 个运行时名减去 34 个已有 .NET/垫片手写实现）；
+属性访问器包装经 `fdcl:_g` 拆成标量。再生成 **858 个** `fdcl-*` 别名（850 运行时名 + 额外手写名，如 `Control-SetText`）：
 
 ```lisp
 (defun fdcl-Form-Show (a1 … a12 / _fdclArgs)
@@ -246,6 +267,9 @@ c:<项目key>/<表单名>[/<控件key>]#On<事件名>
 `OnNodeClicked` 只在点到 `TreeViewItem` 时触发，点空白区不触发。
 `OnCancelClose` 仍是通知语义；需要同步拦截关闭时，可由宿主设置
 `FdclFormHost.CloseGuard` 返回 false 阻止本次关闭。
+独立界面宿主的中继翻译已把 `#OnCancelClose` 与 `#OnClose/#OnClosed` 拆成两个独立事件名
+（`cancelclose` / `close`），点 X 时不会再误把"即将关闭"当成"已关闭"回调；
+动态/数据表单只有在确实挂接了 `#OnClose` 时才派发关闭通知。
 
 ### 6.4 真实项目用到的事件（5 个 odcl / 106 控件统计）
 
@@ -376,14 +400,26 @@ akz 容器格式（实测，`OdclBinary` 双向支持）：
 
 ## 9. 限制清单（明确不做的）
 
-> 本轮补齐（不再是空实现）：`Grid-GetColCount`、`Grid-GetRowCells`、`Grid-SelCurRow`
-> （真实返回列数 / 整行文本表 / 定位并滚动到该行）；`Tree-CancelLabelEdit`、
-> `ListView-CancelLabelEdit` 返回 `T`（本实现从不进入内联编辑，语义为“没有待取消的编辑”）。
-> `Grid-SetItemDropList` 仍然 `nil`：WPF DataGrid 的单元格下拉要按列建模板列，
-> 不能按单元格挂，硬做会破坏用户已有的列定义，故不做静默成功。
+> 本轮补齐（不再是空实现）：`Grid-GetCurSel`、`Grid-InsertString`、`Grid-SetItemDropList/GetItemDropList`
+> （候选项按单元格 `row,col` 保存并可回读）；`ListView-GetRowItems`（返回整行单元格）；
+> `ListView-CancelLabelEdit` 返回 `T`。
+> `DwgList-GetDir/GetType`（记录 `dir` 设置的目录并返回条目扩展名）；
+> `Hatch-SetPattern`（图案名/比例/角度写入模型与悬停提示）、`Hatch-Clear`；
+> `AxControl-*` / `AxObject-*` 全部接入（COM 晚绑定，见下）；
+> `BlockView-*`(15)、`DwgPreview-*`(5) 在 CAD 宿主内读 DWG 块表与内嵌缩略图，
+> 宿主外保留状态；`SlideView-*`(8) 记录路径/高亮/缩放。**557/557 个函数族名字 + 320/320 个属性访问器均有实现分支。**
 
-1. **ActiveX(29)**：占位渲染，`dcl-AxControl-*` / `dcl-AxObject-*` 全部 `nil`。
-2. **DWG 实时预览**：`DwgPreview(25)`、`BlockView(22)`、`SlideView(23)`、`Hatch(35)` 只显示静态图片。
+> 兼容层自检口径：`DclCompatApi.Call` 的所有族分派均已覆盖官方全部 `dcl-*`（运行时表 850 项，
+> 覆盖官方 877 个 dash 名）；第 7 节断言 `table=850/850`、`covered=850/850`、`fdcl-* aliases=858`，
+> 不再有动作落到 `UnsupportedNames`；此前文档第 4 节“未实现 488 个”的旧统计已作废。
+
+1. **ActiveX(29)**：视觉仍是占位控件（WPF 不内嵌 ActiveX），但 `dcl-AxControl-*` / `dcl-AxObject-*`
+   函数可用：`GetOleObject/GetAxObject` 按控件 ProgID 创建 COM 对象返回 `ax:N` 句柄，
+   `Get/GetProperty/Put/SetProperty/Invoke/DoMethod/Close/Release` 走 .NET 反射调用 IDispatch。
+2. **DWG 实时预览**：`DwgPreview(25)`/`BlockView(22)` 在 CAD 宿主内通过 `Database.ReadDwgFile`
+   读取块表并取 `ThumbnailBitmap` 显示缩略图；无法取得缩略图（或宿主外）时保留路径/块名/
+   缩放/高亮状态，不绘制矢量图；`SlideView(23)` 不解析 `.sld` 矢量记录，只记录路径与状态；
+   `Hatch(35)` 不重绘填充，保存图案/比例/角度并显示在悬停提示。
 3. **明文 odcl v9 反序列化**：未实现（见 7.2）。
 4. **事件语义边界**：拖放、SplitterMove、Paint、Timer、Scrolled、Options* 已接入；
    `DragnDropToAutoCAD` 是通知，图元写入仍由 LISP 完成；Paint 是重绘通知而非 LISP 直接绘制。
@@ -404,9 +440,10 @@ CAD 里执行 `(fdcl:selftest)`，或命令行：
 tools\ui-preview\bin\Release\net48\UiPreview.exe selftest
 ```
 
-会依次打印 13 节：LISP 原语、DCL 解析、WPF 构建、主题、动态 API、dcl 覆盖（530，含
-`fdcl-* aliases=530/530`）、真实 odcl 解析、图片表与图标、项目导入导出、事件覆盖、
-键位绑定、自启动安装。
+会依次打印 0–23 节：启动注入、LISP 原语、DCL 解析、WPF 构建、参数语义、主题、动态 API、
+dcl 覆盖（第 7 节：`table=850/850`、`covered=850/850`、`fdcl-* aliases=858`）、真实 odcl 解析、
+图片表与图标、项目导入导出、事件覆盖、键位绑定、自启动安装、宿主属性设置、
+动态状态层、CAD 互动（19–21）、IPC 常驻读线程（22）、Control 属性访问器（23）。
 
 第 13 节（自启动）依赖 CAD 宿主，在 `UiPreview.exe selftest` 下会打印 `skip：非 CAD 进程`；
 要在 CAD 里看真实值，命令行执行 `FDCLTEST` 或 `(fdcl:selftest)`。

@@ -12,7 +12,7 @@
 
 | 环节 | 本项目实现 | 口径来源 |
 | --- | --- | --- |
-| 函数名总表（530 项，含历史别名） | `OdclFunctionTable.g.cs`，同时注册 `dcl-Xxx-Yyy` 与 `dcl_Xxx_Yyy` 两种拼写 | 公开帮助文档函数索引 |
+| 函数名总表（850 个运行时名，覆盖官方 877 个 dcl-*） | `OdclFunctionTable.g.cs`，同时注册 `dcl-Xxx-Yyy` 与 `dcl_Xxx_Yyy` 两种拼写 | 公开帮助文档函数索引 |
 | 参数解析与报错 | `OdclCompat.cs` 的 `ArgReader` 槽位读取器 + 六类判定（`ArgFault`） | 各函数参数表（必选 / 可选 / 类型） |
 | 错误提示文案 | `OdclError`（本项目自有措辞） | —— |
 | 消息抑制 | `dcl-SuppressMessages` / `dcl-HideErrorMsgBox` / `dcl-ShowErrorMsgBox` | 公开帮助文档 |
@@ -54,29 +54,31 @@ FDCL 参数处理异常！
 - 表单参数：字符串必须是"项目名 + 表单名"两段；本层额外兼容 `"Proj/Form"` 单串（垫片把裸符号绑成这种串）。
 - 找不到表单/控件：参数错误框报"没有对象实例"，函数返回 `nil`。
 
-## 4. 覆盖度（官方 530 个函数名）
+## 4. 覆盖度（官方 877 个函数名 = 557 函数族名字 + 320 个 Control 属性访问器）
 
-已实现 **42** 个，均按参数表规则校验后再执行：
+`DclCompatApi` 按族分派的 850 个运行时名字（官方 877 个 dash 名大小写/别名归一后）现已**全部有实现分支，无 `Unsupported` 兜底**：
+原 530 个函数族动作与 320 个 `Control-Get<Prop>` / `Control-Set<Prop>` 属性访问器均可用
+（属性访问器见第 19 节，实现于 `DclCompatProps.cs`）。
 
-- Project: `Load`、`Unload`
-- Form: `Show`、`Close`、`Hide`、`SetTitle`、`IsActive`
-- Control: `SetValue`、`SetText`、`GetValue`、`GetText`、`SetBackColor`、`Enable`、`Visible`、`SetFocus`、`IsEnabled`、`IsVisible`
-- ComboBox: `AddString`、`InsertString`、`Clear`、`SetCurSel`、`GetCurSel`、`GetEBText`、`FindString`
-- ListBox: `AddList`、`AddString`、`Clear`、`SetCurSel`、`GetCurSel`、`GetCount`、`DeleteString`
-- Grid: `AddRow`、`Clear`、`SetCellText`、`GetCellText`、`SetCellCheckState`、`GetCellCheckState`、`SetCellStyle`、`GetRowCount`
-- 消息开关: `SuppressMessages`、`HideErrorMsgBox`、`ShowErrorMsgBox`
-
-未实现 **488** 个（含别名），按类别：
-
-| 类别 | 缺口 | 说明 |
-| --- | --- | --- |
-| Grid / Tree / ListView | 58 / 43 / 40 | 列、行、节点、子项级 API，需要先补齐 WPF 控件的列模型 |
-| ListBox / ComboBox / ImageComboBox | 25 / 23 / 24 | 剩下的多选、Tab 停靠、图像列表等 |
-| Form / Control | 23 / 23 | 位置尺寸、Z 序、Tooltip、属性通配 |
-| DwgList / DwgPreview / BlockList / BlockView / SlideView | 24 / 5 / 12 / 15 / 8 | 依赖 DWG 缩略图与块表 |
-| OptionList / PictureBox / Html / TextBox | 19 / 18 / 16 / 14 | 含图片、HTML 面板 |
-| Calendar / Month / ProgressBar / Animation / Hatch / TabStrip / Tab / FileExplorer / FileDlg | 11+11+2+5+2+7+7+9+9 | 专用控件 |
-| AxControl / AxObject / BinFile / ImageList / Project 其它 | 8+8+5+3+9 | ActiveX 宿主、二进制文件、导出导入 |
+- 基础 42 个（Project/Form/Control/ComboBox/ListBox/Grid 常用项 + 消息开关）继续保持参数校验后执行；
+- 其余按族补齐：Grid/Tree/ListView 行列与单元格级 API、Form/Control 位置尺寸/Z 序/Tooltip、
+  DwgList/BlockList/OptionList、PictureBox/Html/TextBox、Calendar/Month/ProgressBar/Animation/
+  Hatch/TabStrip/Tab/FileExplorer/FileDlg、BinFile/ImageList/Project 导出导入；
+- 本轮新落地：`Grid-GetCurSel`、`Grid-InsertString`、`Grid-Set/GetItemDropList`、
+  `ListView-GetRowItems`、`DwgList-GetDir/GetType`、`Hatch-SetPattern/Clear`（保存图案/比例/角度并可回读）、
+  `AxControl-*` / `AxObject-*` 全部 16 个（COM 晚绑定：`GetOleObject/GetAxObject` 按控件的 ProgID 创建，
+  `Get/GetProperty/SetProperty/Put/Invoke/DoMethod/Close/Release` 走反射调用 IDispatch，句柄形如 `ax:N`）；
+  `BlockView-*`(15) 与 `DwgPreview-*`(5) 在 CAD 宿主内用 `Database.ReadDwgFile` 读块表与内嵌缩略图
+  （`ThumbnailBitmap` → WPF `BitmapSource`），宿主外降级为状态保存；`SlideView-*`(8) 记录路径与
+  高亮/缩放状态。
+- 图形预览类（BlockView/DwgPreview/SlideView/Hatch）在无法取得位图时按"状态完整 + 占位显示"工作，
+  所有函数都返回可用结果而不是 `nil` 空实现；`(fdcl:selftest)` 第 7 节 `covered=850/850` 不变。
+- **本轮新增（属性访问器）**：官方 161 个控件属性对应的 320 个 `Control-Get<Prop>/Control-Set<Prop>`
+  已全部接入（含通用 `Control-GetProperty/Control-SetProperty`）。可由 WPF 控件真实读写的
+  `Text/Caption/Value/Enabled/Visible/Left/Top/Width/Height/BackColor/ForeColor/FontSize/FontBold/FontItalic/ReadOnly/TextLimit/List/CurrentSelection/ToolTip/MinValue/MaxValue/…`
+  直接作用到控件；纯设计期属性（`TabStyle/BorderStyle/ColumnCaptionList/ShowOK/…`）按官方返回类型
+  存控件级状态袋可 Get/Set 往返。`DclCompatProps.cs` 提供后端，`BuildDclShims()` 给属性访问器套
+  `fdcl:_g` 拆外层表，返回标量/`T`/`nil` 与原版一致。
 
 ## 5. 验证方式
 
@@ -363,3 +365,170 @@ FDCL 用法见 **`FDCL-GUIDE.md`**。
    `dcl-Form-StartTimer` 支持进程内和独立宿主两种模式，传 0 可停止。
    拖放的 `ToAutoCAD` 是通知语义，实际图元写入由 LISP 处理；`OnCancelClose` 仍是
    通知语义，需要同步拦截时可使用 `FdclFormHost.CloseGuard` 注入关闭校验。
+
+## 14. 2026-12-18 独立界面宿主补齐与事件细分
+
+1. **ui-set 全属性**：`FdclFormHost.SetProperty` 统一实现 `value/text` `enabled` `visible`
+   `focus` `background` `foreground/color` `fontsize/font_size` `tooltip` `title`；
+   独立宿主进程 `HostIpc` 的 `set` 命令直接转发到该方法，`fdcl:ui-set` 去掉了
+   「独立界面模式下暂不支持属性」的限制；控件 key 不存在或属性不支持时返回 `nil`
+   并记录 `; fdcl:ui-set: 宿主不支持属性或控件不存在：...`。
+2. **ui-progress 宿主模式**：新增 IPC 命令 `progress`（值夹紧 0–100 后写
+   `ProgressBar.Value`），`fdcl:ui-progress` 在独立界面模式下实时生效。
+3. **关闭事件语义**：
+   - `FdclIpc.TranslateHandler` 把 `#OnCancelClose` 单独映射为 `cancelclose`，不再并入 `close`；
+   - 表单关闭时仅当该表单确实挂了 `#OnClose` 回调才派发关闭通知，避免动态/数据表单
+     把空的关闭事件推到错误账本；
+   - `FdclFormHost.OnClosed` 修正 `_closed` 提前置位导致关闭事件丢失的问题，
+     定时器、去抖事件、会话注册统一收口。
+4. **全局小窗全部走宿主**：`fdcl:ui-toast` / `fdcl:ui-message` / `fdcl:ui-input` / `fdcl:ui-wait` /
+   `fdcl:ui-wait-end` 在独立界面模式下由宿主进程显示（新增 IPC 命令 `toast` `message` `input`
+   `wait` `waitend`）；`input`/`message` 为宿主机模态窗，请求超时放宽到 10 分钟，取消用
+   协议标记 `\u0001cancel` 回传为 nil；`fdcl:ui-theme` 会把新主题同步推给所有已打开的宿主表单
+   与进程内表单；宿主断开时自动退回进程内实现，功能不丢。
+5. **自检**：`FdclSelfTest` 新增第 17 节（`SetProperty` 全属性回归）并提供 `RunHeadless()`
+   供无 CAD 宿主的 `UiPreview.exe selftest` 调用（跳过依赖 `ResultBuffer` 的第 5 节，
+   该节需在真实 CAD 中用 `FDCLTEST` 验证）；修复第 10 节判空变量写错、无样本 `.odcl`
+   时抛 `ArgumentNullException` 的问题。
+
+## 15. 2026-12-19 动态界面状态层（v2 扩展）
+
+`fdcl:ui-*` 从「建窗/设属性」扩到状态与持久化，新增原语在独立宿主与进程内两种模式下都可用：
+
+| 原语 | 语义 | 宿主 IPC |
+| --- | --- | --- |
+| `fdcl:ui-spec` | 声明式一次建多个控件：`(("类型" "键" x y w h [文本] ["k=v" ...]) ...)`，返回新增个数 | 无需（纯模型） |
+| `fdcl:ui-snapshot` | 读整张表单/指定控件的值，返回关联表 `(("键" "值") ...)`，只含带值控件 | `snapshot` |
+| `fdcl:ui-restore` | 一次性回填多控件值，返回生效个数 | `restore` |
+| `fdcl:ui-batch` | 批量 `set` / `value` / `progress`，合并为一趟请求，返回生效条数 | `batch` |
+| `fdcl:ui-values-save` / `ui-values-load` | 值快照落盘/读回：`%AppData%\FreePress\ui-state\<名称>.values.ini`，换行/反斜杠转义 | 复用 snapshot/restore |
+| `fdcl:ui-layout-save` / `ui-layout-restore` | 窗口位置尺寸与最大化状态：`<名称>.layout.ini`，恢复时夹到虚拟屏幕可见范围 | `bounds`（get/set） |
+| `fdcl:ui-file` | 系统打开/保存/选目录对话框，返回路径或 nil；超时放宽到 10 分钟（模态） | `file` |
+| `fdcl:ui-clipboard` | 无参读剪贴板文本；带参写入并返回 T | 进程内直接调用 |
+
+实现要点：
+- IPC 负载用 `\u001f` 分隔字段、`\u001e` 分隔记录，经 `Request` 外层 Base64 包裹，值里含换行/制表符/中文都安全；
+- `snapshot` 按模型布局顺序遍历 `Dialog.Children`，用 `FdclFormHost.IsValueControlType` 统一判定带值控件
+  （补了 `RichTextBox` 的读写，`ReadValue`/`WriteValue` 两端一致）；
+- 宿主返回后 CAD 侧模型同步写入 `Value`/属性，表单关闭后再次 `ui-values-save` 仍能拿到最新值；
+- `FdclSelfTest.RunHeadless()` 新增第 18 节回归：快照（含富文本/换行/反斜杠）、回填、值文件往返、几何串解析。
+
+## 16. 2026-12-19 与 CAD 互动的基础扩展（fdcl:cad-*）
+
+在动态界面与 ODCL 兼容层之外，新增 33 个 CAD 互动原语，三端同一套 ObjectARX 托管 API 实现：
+
+| 类别 | 原语 |
+| --- | --- |
+| 图档 / 系统变量 | `cad-info`（图名、路径、版本、当前层、实体数、范围）`cad-var` `cad-setvar` `cad-docs` `cad-switch` |
+| 命令 / 视图 | `cad-command` `cad-lisp`（SendStringToExecute 排队）`cad-echo` `cad-regen` `cad-undo` `cad-zoom`（extents/all/window/scale/object/previous）`cad-save`（仅已有文件名） |
+| 命令行提示 | `cad-getstring` `cad-getpoint` `cad-getreal` `cad-getint` `cad-pick`（取消返回 nil） |
+| 选择集 | `cad-select`（`pick` 交互 / `all` 模型空间 / `pickfirst` 预选；类型过滤同时认类名与 DXF 名、支持通配）`cad-entities` |
+| 实体 | `cad-entity`（类型/图层/颜色/线型/可见/范围 + 文本、块、直线、圆、曲线专属属性）`cad-entity-set`（layer/color/linetype/visible/text/position/height/rotation/radius/start/end/scale）`cad-entity-delete`（单句柄或句柄表）`cad-add-line` `cad-add-circle` `cad-add-text` `cad-insert` |
+| 图层 / 块 | `cad-layers` `cad-layer-info` `cad-layer-create` `cad-layer-current` `cad-layer-set` `cad-layer-delete` `cad-blocks` |
+
+实现要点：
+- 全部原语无活动文档/参数非法时返回 `nil` 并写 `[fdcl:cad] ...` 到命令行，不抛异常；
+- 读写都走独立事务并提交/回滚；`cad-entity-set` 不认识的属性返回 `nil` 不静默成功；
+- `PlatformUsings.cs` 三平台补齐 `CadHandle / CadLayerTable / CadLayerTableRecord / CadLinetypeTable /
+  CadBlockTable / CadBlockTableRecord / CadBlockReference / CadLine / CadCircle / CadDBText / CadMText /
+  CadCurve / CadPoint3d / CadScale3d / CadColor / CadColorMethod` 及 Prompt/Editor 选项类型别名；
+- `FdclLisp.cs` 新增 `ToNestedList`（嵌套表构造）与 `TryReal`（数字/数字串宽容读取）；
+- `FdclSelfTest.RunHeadless()` 新增第 19 节：点坐标/颜色/类型通配解析与无文档安全退化；
+- 文档：新增 `docs/FDCL-CAD-API.md`、`examples/fdcl-cad-demo.lsp`、`FDCL-GUIDE.md` 9.6 节。
+
+## 17. 2026-12-20 CAD 互动基础扩展 v2（fdcl:cad-* 补齐到 66 个）
+
+在上一轮 33 个 CAD 原语基础上再新增 33 个，三端仍同一套 ObjectARX 托管 API：
+
+| 类别 | 原语 |
+| --- | --- |
+| 查询 / 空间选择 | `cad-find`（`type=` `layer=` `text=` `color=` `space=model\|paper\|all` `limit=`，条件间为「与」，类型/图层/文字支持逗号通配）`cad-select-window`（window/crossing）`cad-select-polygon` |
+| 图元创建 | `cad-add-mtext` `cad-add-polyline` `cad-add-arc`（起止角自动跨 0° 展开）`cad-add-point` `cad-add-ellipse`（短长比 (0,1] + 旋转角） |
+| 几何变换 | `cad-move` `cad-copy`（克隆 + 位移，返回新句柄）`cad-rotate` `cad-scale` `cad-mirror`（可删原对象）`cad-explode`（子图元追加回原属主，默认删原对象） |
+| 块 / 属性 | `cad-block-info` `cad-block-create` `cad-block-delete` `cad-attribs` `cad-attrib-set` |
+| 扩展数据 | `cad-xdata-set`（自动注册 RegApp；字符串 1000 / 整数 1070|1071 / 实数 1040 / T,nil 1071 / 2~3 数字表 1010）`cad-xdata-get`（`(应用名 类型码 "值")`）`cad-xdata-clear` |
+| 符号表 / 布局 / 视图 / 文件 | `cad-linetypes` `cad-linetype-load` `cad-textstyles` `cad-dimstyles` `cad-layer-rename` `cad-layouts` `cad-layout`（无参读 CTAB / 带参切换）`cad-view` `cad-view-set` `cad-open` `cad-saveas` |
+
+同时扩展：
+- `cad-entity` 补充多段线（closed/vertices/length）、圆弧（center/radius/startangle/endangle/length）、
+  点（position）、块属性（tag/text/position/height）、椭圆（center/ratio/majorradius）、MText（height/width）；
+- `cad-entity-set` 新增 `closed`、`width`、`startangle`、`endangle`，`position` 支持点对象与圆弧圆心，
+  `radius` 同时支持圆弧。
+
+实现要点：
+- `PlatformUsings.cs` 三平台新增 `CadPolyline / CadArc / CadEllipse / CadDBPoint / CadAttributeReference /
+  CadRegAppTable(Record) / CadDBDictionary / CadLayout / CadViewTableRecord / CadDBObject(Collection) /
+  CadSymbolTable(Record) / CadDwgVersion / CadDxfCode / CadPoint2d / CadVector3d / CadMatrix3d / CadPlane /
+  CadPoint3dCollection / CadSelectionFilter / CadDocumentCollectionExtension` 等别名；
+- `CadOpen` 通过 `DocumentCollectionExtension.Open` 静态调用（项目不做命名空间 using，避免与 WPF 撞名）；
+- `FdclCadApi` 新增纯辅助 `MatchesList` / `TryParseKeyValue` / `IsProtectedBlockName` /
+  `TryNormalizeArcAngles`，以及 `AppendClone`（克隆 + 可选变换追加回原属主）与 `CollectSpaceIds`；
+- 所有新原语无文档/参数非法仍返回 `nil` 并写 `[fdcl:cad] ...`；
+- `FdclSelfTest.RunHeadless()` 新增第 20 节：key=value 解析、多模式通配、块名保护、圆弧角度规范化
+  （含 350°→10° 跨零与 NaN），以及 33 个新原语无文档调用的安全退化；
+- 文档：`docs/FDCL-CAD-API.md` 扩为 13 节 66 个原语，新增 `examples/fdcl-cad-v2-demo.lsp`，同步 `FDCL-GUIDE.md` 9.6。
+
+## 18. 2026-12-20 CAD 互动扩展 v3（fdcl:cad-* 66 → 81）+ 运行时性能优化
+
+**CAD 原语 v3（15 个）**：
+
+| 类别 | 原语 |
+| --- | --- |
+| 几何辅助（纯计算，不依赖文档） | `cad-geom-dist`（距离）`cad-geom-angle`（方向角 0–360°，度）`cad-geom-polar`（极坐标点 `"x,y,z"`）`cad-geom-mid`（中点） |
+| 标注 | `cad-add-dimlinear`（旋转/线性标注）`cad-add-dimaligned`（对齐标注）`cad-add-dimradial`（半径标注）——均使用当前标注样式，返回新句柄 |
+| 查询 / 批量修改 | `cad-entity-bounds`（`"minx,miny,maxx,maxy"`）`cad-replace-text`（模型空间 DBText/MText 子串替换，可按类型/图层过滤，返回替换数）`cad-set-layer`（句柄或句柄表批量改图层，返回改动数） |
+| 块 / 外部参照 | `cad-block-rename` `cad-block-entities` `cad-xrefs`（`(块名 路径 叠加 已卸载)`）`cad-xref-attach`（`Database.AttachXref` + 块参照）`cad-xref-detach`（`Database.DetachXref`） |
+
+- `PlatformUsings.cs` 三平台新增 `CadRotatedDimension / CadAlignedDimension / CadRadialDimension / CadExtents3d` 别名。
+- 全部新原语无文档/参数非法返回 `nil` 并写 `[fdcl:cad] ...`；实现细节见 `docs/FDCL-CAD-API.md` 第 12 节。
+
+**性能优化**：
+
+- **IPC 去掉每请求一线程**：`FdclIpc.Request` 以前每次请求都 `new Thread` + `ManualResetEventSlim` 读一行回执；
+  现在每张表单一个常驻读线程（`FdclIpc.StartReplyPump`），`ReqIo` 串行化请求、`ReqGate` 上 `Monitor.Wait` 带超时等待回执。
+  读线程是**按需读**：请求方先写完一整行再唤醒它 `ReadLine`——net48 的命名管道流不支持「一个读挂起的同时另一个线程写」，
+  常驻阻塞读会让第二条请求直接卡死在 `WriteLine`（自检第 22 节专门覆盖：连续 50 次、错误回执、并发两线程各 30 次、断管即返、释放后线程退出）。
+  读线程退出/管道断了置 `ReplyDead`，之后请求立刻返回 `nil`，不再白等 1.8s 超时；`Dispose` 同步置 `StopPump` 唤醒读线程退出。
+- **CAD 通配匹配去正则**：`WildcardMatch` 改为双指针回溯线性匹配（语义与旧正则版一致：`*`/`?` 不跨换行、整串匹配、大小写不敏感），
+  `MatchesType`/`MatchesList` 的逗号拆分结果进 `PatternCache`（上限 512 条），大图选择/查找不再逐实体 `Regex.IsMatch`。
+- **`FindLiveIpc` 缓存**：`fdcl:ui-toast/message/input/wait` 等全局小窗入口缓存上一个仍存活的宿主连接，免去每次遍历 `Forms` 哈希表。
+
+**自检**：
+
+- `FdclSelfTest.RunHeadless()` 新增第 21 节（通配语义边界、几何辅助数值、15 个新原语无文档安全退化）与第 22 节（IPC 常驻读线程行为）。
+- `UiPreview.exe selftest`：21) OK、22) OK（echo/err/parallel/closed/stopped 全 True），17–20 与 530/530 保持通过。
+
+**文档与示例**：`docs/FDCL-CAD-API.md` 扩为 14 节 81 个原语，新增 `examples/fdcl-cad-v3-demo.lsp`
+（`FDCADV3` / `FDCADTEXT` / `FDCADXREF`），同步 `FDCL-GUIDE.md` 9.6 与 `examples/README.md` 3.7。
+
+## 19. 2026-12-20 OpenDCL 320 个 Control 属性访问器补齐（完善度 877/877）
+
+官方函数索引共 877 个 `dcl-*`，此前运行时表是 530 个函数族动作（其中 `DwgList-*` 等 27 个名字仅大小写/别名归一）。
+本轮把剩余 **320 个控件属性访问器**（161 个属性，`Get` 160 + `Set` 160；缺 `ToolTip-Get` 与 `ToolTipTitleColor-Set`）全部补齐：
+
+1. **函数名表**：`tools/opendcl-functions.tsv` 530 → 850 行，`OdclFunctionTable.g.cs` 相应 850 项；
+   `(fdcl:selftest)` 第 7 节断言 `table=850/850`、`covered=850/850`、`fdcl-* aliases=858（≥850）`。
+2. **后端**：新增 `FdclControlProps`（`DclCompatProps.cs`），`DclCompatApi.ControlApi` 的 `default` 分支交给
+   `TryControlProperty` 处理 `Get<Prop>` / `Set<Prop>`（并支持 `GetProperty/SetProperty` 通用入口）。
+   属性清单按官方 Get 返回类型登记（Bool 59 / Int 58 / Float 1 / String 16 / Color 4 / List 17 / Picture 4 / ImageList 1 / Property 1）。
+3. **真实联动 vs 状态袋**：
+   - 直接读写 WPF：`Text`/`Caption`、`Value`、`Enabled`、`Visible`、`Left`/`Top`/`Width`/`Height`、
+     `BackColor`/`ForeColor`、`FontSize`/`FontBold`/`FontItalic`/`FontUnderline`/`FontStrikeout`/`Font`、
+     `ReadOnly`、`IsTabStop`、`TextLimit`、`List`（ComboBox/ListBox 灌入 `host.SetItems`）、
+     `CurrentSelection`、`MinValue`/`MaxValue`/`LargeChange`/`SmallChange`/`TickFrequency`、`ToolTip`/`ToolTipMainText`；
+   - 其余设计期属性按声明类型存入控件级 `ConditionalWeakTable` 状态袋（控件释放自动回收），Get 返回同类型默认值/回读值；
+   - 数值非法（如 `SetFontSize "abc"`）返回 `nil`，未知属性不吞错（仍走 `Unsupported` 记账）。
+4. **标量返回**：官方属性 Get/Set 是标量返回值。`BuildDclShims()` 对 `Control-Get/Set<Prop>` 生成的
+   `dcl-*` / `dcl_*` 包装改为 `(fdcl:_g '(lambda () (fdcl:dcl "Control-…" a1…a12)))`，AutoLISP 侧直接拿到
+   字符串/整数/布尔/列表/T/nil；已有 5 个手写实现（`Control-GetText/GetValue/SetText/SetValue/SetBackColor`）不重复生成。
+   垫片固定 12 参下尾部 nil 会被裁掉，因此 Set 的缺值按 nil 处理（布尔关/字符串空/数值解析失败返回 nil）。
+5. **控件路径解析修正**：`DclCompatApi.Resolve` 先按完整控件路径 `"Proj/Form/Tile"` 解析，再退到
+   `(formPath key)` 两参写法与裸 key；新增 `ArgStart` 统一计算首个值实参下标。修复了此前
+   `(dcl-Grid-SetCellText "P1/Main/grd1" 0 1 "值")` 这类「单串完整路径 + 多实参」调用会把第二个参数当成控件 key/值下标错位的问题。
+6. **自检**：`FdclSelfTest` 新增第 23 节（`known` 161 属性、Text/Enabled/Visible/Color/Font/ReadOnly/TextLimit/Left/ToolTip、
+   CheckBox Value、ComboBox List、Button Caption、状态属性 TabStyle/MultiRow/HatchScale/ColumnCaptionList/Picture、
+   非法值拒绝、生成的属性垫片形态与 5 个手写名不重复生成），`UiPreview.exe selftest` 全部 OK（仅缺失 `D:\FreePress\Theme` 的环境项仍按设计 FAILED）。
+
+**验证**：`dotnet build FreeFdclRuntime.csproj -c Release -f net48` 与 `-f net8.0-windows` 双目标 0 错误，
+已部署 `D:\FreePressIDE\FreePressIde.Fdcl.dll` 与 `D:\FreePressIDE\net8\FreePressIde.Fdcl.dll`；
+`UiPreview.exe selftest`：7) `table=850/850 covered=850/850 aliases=858` OK，23) OK。

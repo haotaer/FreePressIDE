@@ -209,7 +209,6 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             window.Closed += delegate
             {
-                host._closed = true;
                 if (host.CloseReason == null) host.CloseReason = "close";
                 host.OnClosed();
             };
@@ -621,6 +620,20 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private void OnClosed()
         {
+            if (_closed) return;
+
+            // OpenDCL 语义：表单关闭后派发 #OnClose。
+            // 只在本表单确实声明了 OnClose 事件时才发（HasEvent 查 odcl/dcl 的 EventOnClose）：
+            // 动态 fdcl:ui 表单的关闭回调走 fdcl:ui-on 的 "close" 登记表，
+            // 如果这里无条件发一条 c:Proj/Form#OnClose，LISP 侧找不到同名函数，
+            // 会被垫片记成"回调失败"并计入停用阈值，白白污染错误账本。
+            try
+            {
+                if (FdclUiBuilder.HasEvent(Dialog, "OnClose")) NotifyClose();
+            }
+            catch (Exception ex) { FdclSession.Log("OnClose 派发失败：" + ex.Message); }
+
+            _closed = true;
             StopTimer();
             CancelDebouncedEvents();
             FdclSession.RemoveForm(this);
@@ -914,6 +927,13 @@ namespace FreePressIde.Fdcl.AutoCAD
             var textBox = element as TextBox;
             if (textBox != null) return textBox.Text;
 
+            var rich = element as System.Windows.Controls.RichTextBox;
+            if (rich != null)
+            {
+                var range = new System.Windows.Documents.TextRange(rich.Document.ContentStart, rich.Document.ContentEnd);
+                return (range.Text ?? string.Empty).TrimEnd('\r', '\n');
+            }
+
             var password = element as PasswordBox;
             if (password != null) return password.Password;
 
@@ -961,6 +981,15 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             var textBox = element as TextBox;
             if (textBox != null) { textBox.Text = text; return; }
+
+            var rich = element as System.Windows.Controls.RichTextBox;
+            if (rich != null)
+            {
+                rich.Document.Blocks.Clear();
+                if (text.Length > 0)
+                    rich.Document.Blocks.Add(new System.Windows.Documents.Paragraph(new System.Windows.Documents.Run(text)));
+                return;
+            }
 
             var password = element as PasswordBox;
             if (password != null) { password.Password = text; return; }
@@ -1204,6 +1233,78 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (block != null) { block.Background = brush; }
         }
 
+        public void SetForeColor(string key, string color)
+        {
+            FrameworkElement element;
+            if (string.IsNullOrEmpty(key) || !Tiles.TryGetValue(key, out element)) return;
+            Brush brush = FdclUiBuilder.ParseBrush(color);
+            if (brush == null) return;
+
+            var controlElement = element as Control;
+            if (controlElement != null) { controlElement.Foreground = brush; return; }
+            var block = element as TextBlock;
+            if (block != null) { block.Foreground = brush; }
+        }
+
+        /// <summary>
+        /// 通用属性设置（独立宿主模式的 fdcl:ui-set 走这里；以前宿主端只认 5 个属性，
+        /// 其余一律回 "暂不支持属性 xxx"）。返回 false 表示宿主端确实做不到，调用方回 nil。
+        /// 支持：value/text、enabled、visible、focus、background、foreground/color、
+        ///       fontsize/font_size、tooltip、title（表单级，key 忽略）。
+        /// </summary>
+        public bool SetProperty(string key, string name, string value)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            string prop = name.Trim().ToLowerInvariant();
+            if (prop == "title")
+            {
+                if (Window == null) return false;
+                Window.Title = value ?? string.Empty;
+                return true;
+            }
+            if (string.IsNullOrEmpty(key)) return false;
+            FrameworkElement element = Tile(key);
+            if (element == null) return false;
+            switch (prop)
+            {
+                case "value":
+                case "text":
+                    WriteValue(key, value ?? string.Empty);
+                    return true;
+                case "enabled":
+                    SetEnabled(key, IsOn(value));
+                    return true;
+                case "visible":
+                    SetVisible(key, IsOn(value));
+                    return true;
+                case "focus":
+                    SetFocus(key);
+                    return true;
+                case "background":
+                    SetBackColor(key, value);
+                    return true;
+                case "foreground":
+                case "color":
+                    SetForeColor(key, value);
+                    return true;
+                case "fontsize":
+                case "font_size":
+                {
+                    double size;
+                    if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out size) || size <= 0) return false;
+                    var controlElement = element as Control;
+                    if (controlElement != null) { controlElement.FontSize = size; return true; }
+                    var block = element as TextBlock;
+                    if (block != null) { block.FontSize = size; return true; }
+                    return false;
+                }
+                case "tooltip":
+                    ToolTipService.SetToolTip(element, value ?? string.Empty);
+                    return true;
+            }
+            return false;
+        }
+
         public void Close(string reason)
         {
             CloseReason = reason ?? "close";
@@ -1245,6 +1346,35 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
                 return parsed;
             return fallback;
+        }
+
+        /// <summary>
+        /// 是否属于「带值控件」——快照 / 保存 / 回填只处理这些类型，
+        /// 按钮、标签、图片之类不参与值序列化。宿主进程与 CAD 侧共用这一份判定。
+        /// </summary>
+        public static bool IsValueControlType(FdclControlType type)
+        {
+            switch (type)
+            {
+                case FdclControlType.TextBox:
+                case FdclControlType.NumericBox:
+                case FdclControlType.PasswordBox:
+                case FdclControlType.RichTextBox:
+                case FdclControlType.ComboBox:
+                case FdclControlType.AutoCompleteBox:
+                case FdclControlType.CheckBox:
+                case FdclControlType.RadioButton:
+                case FdclControlType.ToggleButton:
+                case FdclControlType.ListBox:
+                case FdclControlType.CheckedListBox:
+                case FdclControlType.Slider:
+                case FdclControlType.ProgressBar:
+                case FdclControlType.DatePicker:
+                case FdclControlType.TimePicker:
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 }

@@ -144,6 +144,31 @@ namespace FreePressIde.Fdcl.AutoCAD
             return fallback;
         }
 
+        /// <summary>尝试读取实数实参：数字或数字字符串都认，nil/非数字返回 false。</summary>
+        public static bool TryReal(ResultBuffer args, int index, out double value)
+        {
+            value = 0;
+            TypedValue[] a = Arr(args);
+            if (index < 0 || index >= a.Length) return false;
+            TypedValue tv = Unwrap(args, index);
+            if (tv.Value == null || tv.TypeCode == (short)LispDataType.Nil) return false;
+            if (tv.Value is double) { value = (double)tv.Value; return true; }
+            if (tv.Value is int) { value = (int)tv.Value; return true; }
+            if (tv.Value is short) { value = (short)tv.Value; return true; }
+            if (tv.Value is long) { value = (long)tv.Value; return true; }
+            string s = tv.Value as string;
+            if (s != null)
+            {
+                double parsed;
+                if (double.TryParse(s.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out parsed))
+                {
+                    value = parsed;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         public static bool Bool(ResultBuffer args, int index, bool fallback = false)
         {
             TypedValue[] a = Arr(args);
@@ -237,6 +262,96 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
             list.Add(new TypedValue((int)LispDataType.ListEnd));
             return new ResultBuffer(list.ToArray());
+        }
+
+        /// <summary>关联表：每项一对 (key value)，用于快照/状态回传。</summary>
+        public static ResultBuffer ToPairList(IEnumerable<KeyValuePair<string, string>> pairs)
+        {
+            var list = new List<TypedValue>();
+            list.Add(new TypedValue((int)LispDataType.ListBegin));
+            if (pairs != null)
+            {
+                foreach (KeyValuePair<string, string> p in pairs)
+                {
+                    list.Add(new TypedValue((int)LispDataType.ListBegin));
+                    list.Add(new TypedValue((int)LispDataType.Text, p.Key ?? string.Empty));
+                    list.Add(new TypedValue((int)LispDataType.Text, p.Value ?? string.Empty));
+                    list.Add(new TypedValue((int)LispDataType.ListEnd));
+                }
+            }
+            list.Add(new TypedValue((int)LispDataType.ListEnd));
+            return new ResultBuffer(list.ToArray());
+        }
+
+        /// <summary>
+        /// 任意嵌套列表：每项可为 string / int / double / bool / null，或 IEnumerable（递归成子表）。
+        /// 供实体信息、图层清单等结构化结果使用。
+        /// </summary>
+        public static ResultBuffer ToNestedList(IEnumerable<object> items)
+        {
+            var list = new List<TypedValue>();
+            list.Add(new TypedValue((int)LispDataType.ListBegin));
+            AppendNodes(list, items);
+            list.Add(new TypedValue((int)LispDataType.ListEnd));
+            return new ResultBuffer(list.ToArray());
+        }
+
+        private static void AppendNodes(List<TypedValue> list, System.Collections.IEnumerable items)
+        {
+            if (items == null) return;
+            foreach (object item in items)
+            {
+                if (item == null)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Nil));
+                    continue;
+                }
+                string s = item as string;
+                if (s != null)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Text, s));
+                    continue;
+                }
+                if (item is bool)
+                {
+                    list.Add(new TypedValue((int)((bool)item ? LispDataType.T_atom : LispDataType.Nil)));
+                    continue;
+                }
+                if (item is int)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Int32, (int)item));
+                    continue;
+                }
+                if (item is short)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Int32, (int)(short)item));
+                    continue;
+                }
+                if (item is long)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Int32, (int)(long)item));
+                    continue;
+                }
+                if (item is double)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Double, (double)item));
+                    continue;
+                }
+                if (item is float)
+                {
+                    list.Add(new TypedValue((int)LispDataType.Double, (double)(float)item));
+                    continue;
+                }
+                System.Collections.IEnumerable en = item as System.Collections.IEnumerable;
+                if (en != null)
+                {
+                    list.Add(new TypedValue((int)LispDataType.ListBegin));
+                    AppendNodes(list, en);
+                    list.Add(new TypedValue((int)LispDataType.ListEnd));
+                    continue;
+                }
+                list.Add(new TypedValue((int)LispDataType.Text, Convert.ToString(item, CultureInfo.InvariantCulture)));
+            }
         }
 
         /// <summary>把值统一成 LISP 结果：null→nil，int→Int32，double→Double，其它→字符串。</summary>

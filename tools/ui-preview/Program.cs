@@ -20,11 +20,43 @@ namespace UiPreview
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
         private static extern bool SetDllDirectory(string path);
 
+        private static string FindAcadDir()
+        {
+            // 本机可能装了多个版本、且不一定在 C: 盘（如 AutoCAD 2024 与 2025 并存），
+            // 优先挑与测试目录里已复制的那份 accoremgd.dll 版本（长度相同）匹配的安装目录，
+            // 否则取版本号最大的那个。
+            long baseLen = 0;
+            try
+            {
+                string baseDll = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "accoremgd.dll");
+                if (File.Exists(baseDll)) baseLen = new FileInfo(baseDll).Length;
+            }
+            catch { }
+            string fallback = @"C:\Program Files\Autodesk\AutoCAD 2024";
+            foreach (string drive in new[] { "C", "D", "E" })
+            {
+                string autodesk = drive + @":\Program Files\Autodesk";
+                if (!Directory.Exists(autodesk)) continue;
+                string[] dirs;
+                try { dirs = Directory.GetDirectories(autodesk, "AutoCAD *"); }
+                catch { continue; }
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = dirs.Length - 1; i >= 0; i--)
+                {
+                    string core = Path.Combine(dirs[i], "accoremgd.dll");
+                    if (!File.Exists(core)) continue;
+                    if (baseLen == 0 || new FileInfo(core).Length == baseLen) return dirs[i];
+                    if (fallback == @"C:\Program Files\Autodesk\AutoCAD 2024") fallback = dirs[i];
+                }
+            }
+            return fallback;
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
             // AutoCAD 托管程序集会连带加载其原生依赖，先把安装目录挂进 DLL 搜索路径
-            SetDllDirectory(@"C:\Program Files\Autodesk\AutoCAD 2024");
+            SetDllDirectory(FindAcadDir());
 
             if (args.Length > 0 && args[0] == "odclform")
             {
@@ -622,18 +654,26 @@ namespace UiPreview
 
             if (args.Length > 0 && args[0] == "selftest")
             {
+                foreach (string cadDll in new[] { "accoremgd.dll", "acdbmgd.dll", "acmgd.dll", "AdWindows.dll" })
+                {
+                    try { Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, cadDll)); }
+                    catch (Exception pex) { Console.WriteLine("preload " + cadDll + " -> " + pex.GetType().Name + ": " + pex.Message); }
+                }
                 _asm = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FreePressIde.Fdcl.dll"));
                 Type testType = _asm.GetType("FreePressIde.Fdcl.AutoCAD.FdclSelfTest", true);
                 try
                 {
-                    string report = (string)testType.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
-                        .Invoke(null, null);
+                    MethodInfo headless = testType.GetMethod("RunHeadless", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    MethodInfo run = headless ?? testType.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    string report = (string)run.Invoke(null, null);
                     Console.WriteLine(report);
                 }
                 catch (Exception ex)
                 {
                     Exception inner = ex is TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
                     Console.WriteLine("selftest threw: " + inner.GetType().Name + ": " + inner.Message);
+                    if (inner is FileNotFoundException fnf && !string.IsNullOrEmpty(fnf.FusionLog)) Console.WriteLine(fnf.FusionLog);
+                    if (inner is FileNotFoundException fnf2) Console.WriteLine("missing file: " + fnf2.FileName);
                     Console.WriteLine(inner.StackTrace);
                 }
                 return;

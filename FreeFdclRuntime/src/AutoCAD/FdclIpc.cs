@@ -31,6 +31,27 @@ namespace FreePressIde.Fdcl.AutoCAD
         public StreamWriter ReqWriter;
         public NamedPipeServerStream EvtServer;
 
+        // ---- 常驻回执读线程（性能） ----
+        // 以前每个请求都 new Thread + ManualResetEventSlim 去等一行回执；界面上 ui-set / ui-get /
+        // ui-progress 这类高频小请求一秒几十次，线程创建本身就是主要开销。
+        // 现在每张表单一个常驻读线程，但它是「按需读」：请求方先写完整一行，再唤醒它去 ReadLine。
+        // 不能让它一直阻塞在 ReadLine 上——net48 的管道流同一时刻只容许一个阻塞 I/O，
+        // 一直挂着读会让下一次写入卡死（实测第二条请求就再也写不出去）。
+        // ReqIo 把同一张表单的请求串行化（管道是一问一答，不能并发写）。
+        public readonly object ReqIo = new object();
+        public readonly object ReqGate = new object();
+        public string ReplyLine;
+        public bool ReplyReady;
+        public bool ReplyClosed;
+        /// <summary>请求方已写完一行，允许读线程去读回执。</summary>
+        public bool ReadWanted;
+        /// <summary>表单释放，读线程退出。</summary>
+        public bool StopPump;
+        /// <summary>回执读线程已结束（宿主管道断了/被拆了）——之后所有请求立刻返回 nil，不再白等超时。</summary>
+        public bool ReplyDead;
+        public Exception ReplyError;
+        public Thread ReplyThread;
+
         public volatile bool Closed;
         public string CloseReason;
         public int TileCount;
@@ -70,6 +91,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 只摘引用，真正的关闭丢到后台：管道 Dispose 在还有阻塞中的读写时会等，
             // 放在 CAD 主线程上就是"界面没了、CAD 卡住"。
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { lock (ReqGate) { StopPump = true; Monitor.PulseAll(ReqGate); } } catch { }
             StreamWriter w = ReqWriter;
             StreamReader r = ReqReader;
             NamedPipeClientStream req = Req;
@@ -459,6 +481,11 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             seed.ReqReader = new StreamReader(req, Encoding.UTF8);
             seed.ReqWriter = new StreamWriter(req, new UTF8Encoding(false)) { AutoFlush = true };
+
+            // 常驻回执读线程：从这一刻起 req 管道上的每一行都由它读走并唤醒等待方，
+            // 后续请求不再为「等一行回执」新建线程。
+            StartReplyPump(seed, "fdcl-rpl-" + seq);
+
             FdclSession.Log("[start] spec/evt/req 就绪，warm=" + warm + "，" + clock.ElapsedMilliseconds + "ms");
             // 管道流不支持 ReadTimeout（.NET 会抛 InvalidOperationException），
             // 所以「等宿主建窗」不靠读超时，改用一个看门狗线程兜底：到点没就绪就杀宿主，
@@ -756,7 +783,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                 // 窗体级：关闭/初始化
                 case "#onclose":
                 case "#onclosed":
-                case "#oncancelclose": eventName = "close"; break;
+                    eventName = "close"; break;
+                // OnCancelClose 是"用户试图关闭窗口"的通知事件，和 OnClose（已关闭）是两回事。
+                // 以前并进 "close"：注册给 close 的回调在每次点 X 时都会按"正要关闭"被调一次，
+                // 语义错位。现在独立成 cancelclose，用户可单独 (fdcl:ui-on f "*" "cancelclose" ...)。
+                case "#oncancelclose":
+                    eventName = "cancelclose"; break;
                 case "#oninitialize":
                 case "#oninit": eventName = "init"; break;
                 default: eventName = suffix.TrimStart('#'); break;
@@ -831,58 +863,131 @@ namespace FreePressIde.Fdcl.AutoCAD
                 line.Append('\t');
                 line.Append(B64(arg));
             }
-            try
-            {
-                form.ReqWriter.WriteLine(line.ToString());
-                int timeout = cmd == "loaded" ? 4500 : (cmd == "stats" ? 3000 : 1800);
-                string reply = ReadReply(form, form.ReqReader, timeout, cmd);
-                if (string.IsNullOrEmpty(reply)) return null;
-                string[] parts = reply.Split('\t');
-                if (parts[0] != "ok") return null;
-                return parts.Length > 1 ? UnB64(parts[1]) : string.Empty;
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("宿主请求失败 " + cmd + "：" + ex.Message);
-                return null;
-            }
-        }
-
-        /// <summary>
-        /// 读一行回执，带硬超时。NamedPipe 流不支持 ReadTimeout，所以放到后台线程读，
-        /// 到点还没结果就把管道拆掉（拆管道会让阻塞的读立即抛出并退出），CAD 立刻恢复响应。
-        /// </summary>
-        private static string ReadReply(FdclIpcForm form, StreamReader reader, int timeoutMs, string what)
-        {
-            if (reader == null) return null;
+            // input/message/file 是宿主进程里的模态窗，用户可能停留很久，不能用常规 1.8 秒超时；
+            // 给 10 分钟上限，宿主被杀时管道断开仍会立刻返回。
+            int timeout = cmd == "loaded" ? 4500
+                : (cmd == "stats" ? 3000
+                : ((cmd == "input" || cmd == "message" || cmd == "file") ? 600000 : 1800));
             string reply = null;
-            Exception error = null;
-            var done = new ManualResetEventSlim(false);
-            var worker = new Thread(delegate ()
+            bool timedOut = false;
+            lock (form.ReqIo)
             {
-                try { reply = reader.ReadLine(); }
-                catch (Exception ex) { error = ex; }
-                finally { try { done.Set(); } catch { } }
-            });
-            worker.IsBackground = true;
-            worker.Name = "fdcl-req-" + what;
-            worker.Start();
-
-            if (!done.Wait(timeoutMs))
-            {
-                FdclSession.Log("宿主 " + timeoutMs + "ms 没有回执（" + what + "），断开这个宿主");
-                // 拆管道：阻塞中的 ReadLine 会抛异常退出，工作线程不会一直挂着
-                try { if (form != null && form.Req != null) form.Req.Dispose(); } catch { }
-                if (form != null)
+                if (form.Closed || form.ReqWriter == null || form.ReplyDead) return null;
+                lock (form.ReqGate)
                 {
+                    if (form.ReplyDead) return null;
+                    form.ReplyLine = null;
+                    form.ReplyError = null;
+                    form.ReplyReady = false;
+                    form.ReplyClosed = false;
+                }
+                try
+                {
+                    form.ReqWriter.WriteLine(line.ToString());
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("宿主请求发送失败 " + cmd + "：" + ex.Message);
+                    return null;
+                }
+
+                var clock = Stopwatch.StartNew();
+                lock (form.ReqGate)
+                {
+                    form.ReadWanted = true;      // 写完了，放读线程去 ReadLine
+                    Monitor.PulseAll(form.ReqGate);
+                    while (!form.ReplyReady)
+                    {
+                        int remain = timeout - (int)clock.ElapsedMilliseconds;
+                        if (remain <= 0) { timedOut = true; break; }
+                        Monitor.Wait(form.ReqGate, remain);
+                    }
+                    if (!timedOut)
+                    {
+                        if (form.ReplyError != null)
+                            FdclSession.Log("宿主回执读取失败 " + cmd + "：" + form.ReplyError.Message);
+                        reply = form.ReplyLine;
+                    }
+                }
+
+                if (timedOut)
+                {
+                    FdclSession.Log("宿主 " + timeout + "ms 没有回执（" + cmd + "），断开这个宿主");
+                    // 拆管道：读线程里阻塞中的 ReadLine 会抛异常退出，不会一直挂着
+                    try { if (form.Req != null) form.Req.Dispose(); } catch { }
                     try { form.Closed = true; } catch { }
                     if (form.Warm) { try { ReleaseWarm(true); } catch { } }
                     else { try { if (form.Process != null && !form.Process.HasExited) form.Process.Kill(); } catch { } }
+                    return null;
                 }
-                return null;
             }
-            if (error != null) throw error;
-            return reply;
+            if (string.IsNullOrEmpty(reply)) return null;
+            string[] parts = reply.Split('\t');
+            if (parts[0] != "ok") return null;
+            return parts.Length > 1 ? UnB64(parts[1]) : string.Empty;
+        }
+
+        /// <summary>给一张表单起常驻回执读线程（StartOnce 与自检共用）。</summary>
+        internal static void StartReplyPump(FdclIpcForm form, string name)
+        {
+            var thread = new Thread(delegate () { ReadReplies(form); });
+            thread.IsBackground = true;
+            thread.Name = name;
+            form.ReplyThread = thread;
+            thread.Start();
+        }
+
+        /// <summary>
+        /// 每张表单一个常驻读线程，按需读：只有请求方写完整一行并置 ReadWanted 后才 ReadLine，
+        /// 把回执放进 ReplyLine 唤醒等待方；读到 null / 抛异常说明宿主没了，置 ReplyDead
+        /// 让之后所有请求立刻拿到 nil。
+        /// </summary>
+        private static void ReadReplies(FdclIpcForm form)
+        {
+            StreamReader reader = null;
+            try { reader = form.ReqReader; } catch { }
+            try
+            {
+                while (reader != null)
+                {
+                    lock (form.ReqGate)
+                    {
+                        while (!form.ReadWanted && !form.StopPump) Monitor.Wait(form.ReqGate);
+                        if (form.StopPump) break;
+                        form.ReadWanted = false;
+                    }
+                    string line = reader.ReadLine();
+                    lock (form.ReqGate)
+                    {
+                        form.ReplyLine = line;
+                        form.ReplyReady = true;
+                        if (line == null) form.ReplyClosed = true;
+                        Monitor.PulseAll(form.ReqGate);
+                    }
+                    if (line == null) break;
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (form.ReqGate)
+                {
+                    form.ReplyError = ex;
+                    form.ReplyLine = null;
+                    form.ReplyReady = true;
+                    form.ReplyClosed = true;
+                    Monitor.PulseAll(form.ReqGate);
+                }
+            }
+            finally
+            {
+                lock (form.ReqGate)
+                {
+                    form.ReplyDead = true;
+                    // 唤醒可能还在等回执的请求方（它接下来会看到 ReplyLine == null）
+                    form.ReplyReady = true;
+                    Monitor.PulseAll(form.ReqGate);
+                }
+            }
         }
 
         public static void Close(FdclIpcForm form, string reason)

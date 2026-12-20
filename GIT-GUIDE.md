@@ -10,7 +10,7 @@
 
 | 远端名 | 地址 | 用途 |
 |---|---|---|
-| `origin` | https://github.com/haotaer/FreePressIDE.git | GitHub，主仓库，Actions 跑在线编译 |
+| `github` | https://github.com/haotaer/FreePressIDE.git | GitHub，主仓库，Actions 跑在线编译 |
 | `gitee` | https://gitee.com/haotaer/FreePressIDE.git | Gitee 镜像，国内访问快 |
 
 首次克隆任选其一：
@@ -86,14 +86,14 @@ EOF
 ```
 git add -A
 git commit -F -            # 写提交信息
-git push origin main
+git push github main
 git push gitee  main
 ```
 
 一条命令推两边：
 
 ```
-git push origin main && git push gitee main
+git push github main && git push gitee main
 ```
 
 **只推 GitHub、Gitee 稍后补**也可以，但要记得补，别让两边差出几十个提交。
@@ -101,7 +101,7 @@ git push origin main && git push gitee main
 拉取：
 
 ```
-git pull --rebase origin main
+git pull --rebase github main
 ```
 
 ---

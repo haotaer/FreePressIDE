@@ -257,8 +257,10 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         /// <summary>
-        /// 为官方 530 个 dcl-* 名称生成 LISP 包装：未用 [LispFunction] 手写的那部分，
-        /// 统一转调 (fdcl:dcl "族-动作" ...)，.NET 侧由 DclCompatApi 按族分派。
+        /// 为官方 dcl-* 函数表（850 个运行时名，覆盖官方 877 个 dcl-*）生成 LISP 包装：
+        /// 未用 [LispFunction] 手写的那部分统一转调 (fdcl:dcl "族-动作" ...)，.NET 侧由 DclCompatApi 分派。
+        /// Control-Get/Set&lt;Prop&gt; 属性访问器再套一层 fdcl:_g，把 ResultBuffer 外层表拆成标量，
+        /// 保证 (strcat (dcl-Control-GetBackColor ...) …) / (= (dcl-Control-GetFontSize …) 12) 可用。
         /// 双注册：dcl-Family-Action 与 dcl_Family_Action。
         /// </summary>
         public static string BuildDclShims()
@@ -277,17 +279,26 @@ namespace FreePressIde.Fdcl.AutoCAD
             string arguments = string.Join(" ", BuildParameterNames(Arity));
             var builder = new StringBuilder();
             builder.AppendLine(";; ---- 官方 dcl-* 全量包装（自动生成，勿手改）----");
-            builder.AppendLine(";; 未单独实现的名称统一转调 (fdcl:dcl \"族-动作\" ...)，由 DclCompatApi 分派。");
+            builder.AppendLine(";; 未单独实现的名称统一转调 (fdcl:dcl \"族-动作\" ...)，由 DclCompatApi 分派；");
+            builder.AppendLine(";; Control-Get/Set<Prop> 属性访问器经 fdcl:_g 拆成标量返回值。");
             int shimmed = 0;
             foreach (string name in OdclFunctionTable.Names)
             {
                 if (implemented.Contains(name)) continue;
                 string dash = "dcl-" + name;
                 string underscore = "dcl_" + name.Replace('-', '_');
-                builder.Append("(defun ").Append(dash).Append(" (").Append(parameters).Append(") (fdcl:dcl \"")
-                       .Append(name).Append("\" ").Append(arguments).Append("))").AppendLine();
-                builder.Append("(defun ").Append(underscore).Append(" (").Append(parameters).Append(") (fdcl:dcl \"")
-                       .Append(name).Append("\" ").Append(arguments).Append("))").AppendLine();
+                string body;
+                bool scalar;
+                if (IsControlPropertyAccessor(name, out scalar) && scalar)
+                {
+                    body = "(fdcl:_g '(lambda () (fdcl:dcl \"" + name + "\" " + arguments + ")))";
+                }
+                else
+                {
+                    body = "(fdcl:dcl \"" + name + "\" " + arguments + ")";
+                }
+                builder.Append("(defun ").Append(dash).Append(" (").Append(parameters).Append(") ").Append(body).Append(")").AppendLine();
+                builder.Append("(defun ").Append(underscore).Append(" (").Append(parameters).Append(") ").Append(body).Append(")").AppendLine();
                 shimmed++;
             }
             builder.AppendLine(";; 共包装 " + shimmed + " 个名称（另有 " + implemented.Count + " 个由 .NET 直接实现）");
@@ -296,7 +307,40 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         /// <summary>
-        /// FDCL 全量别名层：官方 530 个 `dcl-Family-Action` 每个再生成一个 `fdcl-Family-Action`。
+        /// 是否官方 Control-Get&lt;Prop&gt; / Control-Set&lt;Prop&gt; 属性访问器（含通用 GetProperty/SetProperty）。
+        /// scalar=false 仅用于「Get 列表属性」：它本来就返回普通 LISP 表，
+        /// 套 fdcl:_g 会把单元素列表误拆成标量。
+        /// </summary>
+        private static bool IsControlPropertyAccessor(string name, out bool scalar)
+        {
+            scalar = true;
+            string prop;
+            bool isGet;
+            if (name.StartsWith("Control-Get", StringComparison.OrdinalIgnoreCase))
+            {
+                prop = name.Substring("Control-Get".Length);
+                isGet = true;
+            }
+            else if (name.StartsWith("Control-Set", StringComparison.OrdinalIgnoreCase))
+            {
+                prop = name.Substring("Control-Set".Length);
+                isGet = false;
+            }
+            else
+            {
+                return false;
+            }
+            if (!FdclControlProps.IsKnown(prop)) return false;
+            if (isGet && !string.Equals(prop, "Property", StringComparison.OrdinalIgnoreCase)
+                && FdclControlProps.IsListProperty(prop))
+            {
+                scalar = false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// FDCL 全量别名层：官方 850 个运行时 `dcl-Family-Action` 每个再生成一个 `fdcl-Family-Action`。
         ///
         /// 关键点：不能简单地 `(fdcl:dcl "Family-Action" a1 … a16)` —— 那样会绕过
         /// baseline 里 26 个手写包装（如 dcl-Control-GetText）和 29 个 .NET 手写函数
@@ -312,7 +356,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             var builder = new StringBuilder();
             builder.AppendLine(";; ---- FDCL 扩展别名：dcl-* 全覆盖的 fdcl-* 版本（自动生成，勿手改）----");
             builder.AppendLine(";; 转发到同名 dcl-*，尾部 nil 自动裁掉，参数个数与原版完全一致。");
-            // 官方 530 个名字 + 兼容层额外手写的 dcl-*（如 dcl-Control-SetText，官方表里没有）
+            // 官方 850 个运行时名字（含 320 个 Control 属性访问器）+ 兼容层额外手写的 dcl-*（如 dcl-Control-SetText）
             var all = new System.Collections.Generic.SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in OdclFunctionTable.Names) all.Add(name);
             foreach (string name in NativeDclNames()) all.Add(name);

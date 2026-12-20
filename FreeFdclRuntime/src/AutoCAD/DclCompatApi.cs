@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,8 +12,9 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 // 平台命名空间（Autodesk.AutoCAD / ZwSoft.ZwCAD / Gssoft.Gscad）由 PlatformUsings.cs 统一映射。
-// 说明：这份文件是「530 个官方 dcl-* 函数」的统一后端。
-//       LISP 侧 530 个名字由垫片自动生成（fdcl:BuildDclShims），全部转调 (fdcl:dcl "<族-动作>" ...)。
+// 说明：这份文件是「官方 dcl-* 函数」的统一后端（850 个运行时名字，覆盖官方 877 个 dcl-*）。
+//       LISP 侧名字由垫片自动生成（fdcl:BuildDclShims），全部转调 (fdcl:dcl "<族-动作>" ...)。
+//       Control-Get/Set<Prop> 320 个属性访问器由 DclCompatProps.cs 的 FdclControlProps 后端负责。
 
 namespace FreePressIde.Fdcl.AutoCAD
 {
@@ -20,7 +23,7 @@ namespace FreePressIde.Fdcl.AutoCAD
     /// 参数约定与官方一致：Form 族 (form ...)，控件族 (form control ...)，也接受 "Proj/Form/Key" 单参写法。
     /// 未实现的动作会写 dcl-unsupported.log 并返回 nil（不静默假装成功）。
     /// </summary>
-    internal static class DclCompatApi
+    internal static partial class DclCompatApi
     {
         // ---------------- 入口 ----------------
 
@@ -66,6 +69,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                     case "animation": case "animate": return AnimationApi(action, rest);
                     case "flushgraphicbuttons": return Lisp.ToT();
                     case "html": return HtmlApi(action, rest);
+                    case "hatch": return HatchApi(action, rest);
+                    case "block_view": case "blockview":
+                        return PreviewApi("BlockView", action, rest);
+                    case "dwg_preview": case "dwgpreview":
+                        return PreviewApi("DwgPreview", action, rest);
+                    case "slide_view": case "slideview":
+                        return PreviewApi("SlideView", action, rest);
+                    case "ax_control": case "axcontrol":
+                        return AxApi("AxControl", action, rest);
+                    case "ax_object": case "axobject":
+                        return AxApi("AxObject", action, rest);
                     case "file_dlg": case "filedlg": case "file_explorer": case "fileexplorer":
                         return FileApi(action, rest);
                     case "bin_file": case "binfile": case "readbin": case "writebin":
@@ -252,7 +266,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             return result;
         }
 
-        /// <summary>解析 (form control ...)：也支持 "Proj/Form/Key" 单参形式。</summary>
+        /// <summary>解析 (form control ...)：也支持 "Proj/Form/Key" 单参形式（其后可跟任意实参）。</summary>
         private static bool Resolve(IList<TypedValue> a, out FdclFormHost host, out string key)
         {
             host = null;
@@ -260,18 +274,71 @@ namespace FreePressIde.Fdcl.AutoCAD
             string first = Str(a, 0);
             if (string.IsNullOrEmpty(first)) return false;
 
+            // 1) 单串完整控件路径 "Proj/Form/Tile"：先按控件路径解析。
+            //    多参函数（SetCellText path r c text / SetProperty path prop val）常把完整路径放在第一参，
+            //    不能因为第二参不含斜杠就把它误当控件 key。
+            if (first.IndexOf('/') >= 0)
+            {
+                string tileKey;
+                FdclFormHost byTile = FdclSession.FindFormAndTile(first, out tileKey);
+                if (byTile != null && !string.IsNullOrEmpty(tileKey))
+                {
+                    host = byTile;
+                    key = tileKey;
+                    return true;
+                }
+            }
+
+            // 2) 两参写法 (formPath controlKey ...)
             string second = Str(a, 1);
             if (a.Count >= 2 && !string.IsNullOrEmpty(second) && second.IndexOf('/') < 0)
             {
-                host = FdclSession.FindForm(first);
-                key = second;
+                FdclFormHost form = FdclSession.FindForm(first);
+                if (form != null)
+                {
+                    host = form;
+                    key = second;
+                    return true;
+                }
             }
-            else
+
+            // 3) 裸控件 key（当前表单/已打开表单里找）
+            string onlyKey;
+            FdclFormHost byKey = FdclSession.FindFormAndTile(first, out onlyKey);
+            if (byKey != null && !string.IsNullOrEmpty(onlyKey))
             {
-                host = FdclSession.FindFormAndTile(first, out key);
-                if (host == null) host = FdclSession.FindForm(first);
+                host = byKey;
+                key = onlyKey;
+                return true;
             }
+
+            // 4) 只有表单路径（没有控件）
+            host = FdclSession.FindForm(first);
             return host != null;
+        }
+
+        /// <summary>
+        /// 控件引用占掉几个实参后，后续值的起始下标：
+        ///   (fn "Proj/Form/Tile" value...) → 1； (fn "Proj/Form" "Tile" value...) → 2。
+        /// </summary>
+        private static int ArgStart(IList<TypedValue> a)
+        {
+            string first = Str(a, 0);
+            if (!string.IsNullOrEmpty(first))
+            {
+                string tile;
+                if (FdclSession.FindFormAndTile(first, out tile) != null && !string.IsNullOrEmpty(tile))
+                {
+                    // 完整路径或裸控件 key：第一参就是控件引用
+                    if (first.IndexOf('/') >= 0 || string.Equals(tile, first, StringComparison.OrdinalIgnoreCase))
+                        return 1;
+                }
+            }
+            string second = Str(a, 1);
+            if (a.Count >= 2 && !string.IsNullOrEmpty(second)
+                && second.IndexOf('/') < 0 && second.IndexOf('\\') < 0)
+                return 2;
+            return 1;
         }
 
         private static FrameworkElement Element(FdclFormHost host, string key)
@@ -529,7 +596,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             FrameworkElement el = Element(host, key);
             if (el == null) return Lisp.ToNil();
 
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -596,8 +663,82 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "getproperties": return Lisp.ToStrList(new[] { "Text", "Value", "Enabled", "Visible" });
                 case "dump": return Lisp.ToStr(key + " = " + el.GetType().Name);
                 default:
+                {
+                    ResultBuffer propResult;
+                    if (TryControlProperty(host, key, el, action, a, arg, out propResult)) return propResult;
                     return Unsupported("Control-" + action);
+                }
             }
+        }
+
+        /// <summary>
+        /// 官方 320 个 Control-Get&lt;Prop&gt; / Control-Set&lt;Prop&gt; 属性访问器分派
+        /// （含 Control-GetProperty / Control-SetProperty 通用入口）。
+        /// 返回 false 表示不是属性动作，交回给 Unsupported 记账。
+        /// </summary>
+        private static bool TryControlProperty(FdclFormHost host, string key, FrameworkElement el,
+            string action, IList<TypedValue> a, int arg, out ResultBuffer result)
+        {
+            result = null;
+            bool isGet = action.StartsWith("Get", StringComparison.OrdinalIgnoreCase);
+            bool isSet = action.StartsWith("Set", StringComparison.OrdinalIgnoreCase);
+            if ((!isGet && !isSet) || action.Length <= 3) return false;
+
+            string prop = action.Substring(3);
+            if (string.Equals(prop, "Property", StringComparison.OrdinalIgnoreCase))
+            {
+                // (Control-GetProperty control PropertyApiName) / (Control-SetProperty control PropertyApiName NewValue)
+                string name = Str(a, arg);
+                if (string.IsNullOrEmpty(name) || !FdclControlProps.IsKnown(name))
+                {
+                    result = Lisp.ToNil();
+                    return true;
+                }
+                if (isGet)
+                {
+                    object value;
+                    if (!FdclControlProps.TryGet(host, key, el, name, out value)) { result = Lisp.ToNil(); return true; }
+                    result = FdclControlProps.ToResult(value);
+                    return true;
+                }
+                // 注意：垫片固定 12 参，尾部显式 nil 会被 Call 当占位裁掉；
+                // 因此"缺值"按 nil 处理（布尔关 / 字符串空 / 数值解析失败返回 nil）。
+                object propRaw = FdclControlProps.IsListProperty(name) ? (object)Strings(a, arg + 1) : PropertyRawArg(a, arg + 1);
+                result = FdclControlProps.TrySet(host, key, el, name, propRaw) ? Lisp.ToT() : Lisp.ToNil();
+                return true;
+            }
+
+            if (!FdclControlProps.IsKnown(prop)) return false;
+
+            if (isGet)
+            {
+                object value;
+                if (!FdclControlProps.TryGet(host, key, el, prop, out value)) { result = Lisp.ToNil(); return true; }
+                result = FdclControlProps.ToResult(value);
+                return true;
+            }
+
+            object raw = FdclControlProps.IsListProperty(prop) ? (object)Strings(a, arg) : PropertyRawArg(a, arg);
+            result = FdclControlProps.TrySet(host, key, el, prop, raw) ? Lisp.ToT() : Lisp.ToNil();
+            return true;
+        }
+
+        /// <summary>属性 Set 的值实参：T/nil 归一成 "1"/"0"，列表原样聚合，其余交给 Lisp.Text。</summary>
+        private static object PropertyRawArg(IList<TypedValue> a, int index)
+        {
+            if (index < 0 || index >= a.Count) return null;
+            TypedValue tv = a[index];
+            short code = tv.TypeCode;
+            if (code == (short)LispDataType.T_atom) return "1";
+            if (code == (short)LispDataType.Nil || code == (short)LispDataType.None) return "0";
+            if (code == (short)LispDataType.ListBegin)
+            {
+                // 单元素表多半是 LISP 侧返回值的包装，拆成标量；多元素按列表处理
+                var items = Strings(a, index);
+                return items.Count == 1 ? (object)items[0] : items;
+            }
+            string s = Lisp.Text(tv);
+            return s ?? string.Empty;
         }
 
         // ---------------- ComboBox / ListBox / OptionList / DwgList（共用） ----------------
@@ -609,7 +750,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var combo = Element(host, key) as ComboBox;
             if (combo == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -712,6 +853,8 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
+        private static readonly Dictionary<ListBox, string> ListBoxDirs = new Dictionary<ListBox, string>();
+
         private static ResultBuffer ListBoxApi(string action, IList<TypedValue> a)
         {
             FdclFormHost host;
@@ -719,7 +862,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var list = Element(host, key) as ListBox;
             if (list == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -750,9 +893,27 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "dir":
                 {
                     string dir = Str(a, arg);
-                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                        foreach (string d in Directory.GetDirectories(dir)) list.Items.Add(Path.GetFileName(d));
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        ListBoxDirs[list] = dir;
+                        if (Directory.Exists(dir))
+                            foreach (string d in Directory.GetDirectories(dir)) list.Items.Add(Path.GetFileName(d));
+                    }
                     return Lisp.ToInt(list.Items.Count);
+                }
+                case "getdir":
+                {
+                    string dir;
+                    return Lisp.ToStr(ListBoxDirs.TryGetValue(list, out dir) && dir != null ? dir : string.Empty);
+                }
+                case "gettype":
+                {
+                    int index = Int(a, arg, -1);
+                    if (index < 0 || index >= list.Items.Count) return Lisp.ToStr(string.Empty);
+                    string name = Convert.ToString(list.Items[index], CultureInfo.InvariantCulture) ?? string.Empty;
+                    string ext = Path.GetExtension(name);
+                    if (string.IsNullOrEmpty(ext)) return Lisp.ToStr(string.Empty);
+                    return Lisp.ToStr(ext.TrimStart('.').ToUpperInvariant());
                 }
                 case "findstring":
                 case "findstringexact":
@@ -887,7 +1048,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var box = Element(host, key) as TextBox;
             if (box == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -963,6 +1124,9 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static readonly Dictionary<DataGrid, Dictionary<string, string>> GridStyles =
             new Dictionary<DataGrid, Dictionary<string, string>>();
         private static readonly Dictionary<DataGrid, Point> GridCurCell = new Dictionary<DataGrid, Point>();
+        // 单元格下拉候选项：key = "row,col"，value = 候选项（换行分隔）
+        private static readonly Dictionary<DataGrid, Dictionary<string, string>> GridDropLists =
+            new Dictionary<DataGrid, Dictionary<string, string>>();
 
         private static DataTable GridTable(DataGrid grid)
         {
@@ -984,7 +1148,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var grid = Element(host, key) as DataGrid;
             if (grid == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
             DataTable table = GridTable(grid);
 
             switch (action.ToLowerInvariant())
@@ -1002,6 +1166,16 @@ namespace FreePressIde.Fdcl.AutoCAD
                     int index = Int(a, arg, table.Rows.Count);
                     var row = table.NewRow();
                     table.Rows.InsertAt(row, Math.Max(0, Math.Min(index, table.Rows.Count)));
+                    return Lisp.ToInt(index);
+                }
+                case "insertstring":
+                {
+                    int index = Int(a, arg, table.Rows.Count);
+                    string text = Str(a, arg + 1) ?? string.Empty;
+                    var row = table.NewRow();
+                    if (table.Columns.Count > 0) row[0] = text;
+                    index = Math.Max(0, Math.Min(index, table.Rows.Count));
+                    table.Rows.InsertAt(row, index);
                     return Lisp.ToInt(index);
                 }
                 case "deleterow":
@@ -1125,13 +1299,36 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
                 case "setcellstyle":
                 case "setitemstyle":
-                case "setcelldroplist":
                 case "setcellimages":
                     return Lisp.ToT();
+                case "setcelldroplist":
+                case "setitemdroplist":
+                {
+                    string dropKey = Int(a, arg, 0) + "," + Int(a, arg + 1, 0);
+                    Dictionary<string, string> drops;
+                    if (!GridDropLists.TryGetValue(grid, out drops)) { drops = new Dictionary<string, string>(); GridDropLists[grid] = drops; }
+                    drops[dropKey] = string.Join("\n", Strings(a, arg + 2).ToArray());
+                    return Lisp.ToT();
+                }
                 case "getcellstyle":
-                case "getcelldroplist":
                 case "getcellimages":
                     return Lisp.ToStr(string.Empty);
+                case "getcelldroplist":
+                case "getitemdroplist":
+                {
+                    string dropKey = Int(a, arg, 0) + "," + Int(a, arg + 1, 0);
+                    Dictionary<string, string> drops;
+                    string joined;
+                    if (GridDropLists.TryGetValue(grid, out drops) && drops.TryGetValue(dropKey, out joined))
+                        return Lisp.ToStrList(joined.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+                    return Lisp.ToStr(string.Empty);
+                }
+                case "getcursel":
+                {
+                    Point cur;
+                    if (GridCurCell.TryGetValue(grid, out cur)) return Lisp.ToInt((int)cur.X);
+                    return Lisp.ToInt(grid.SelectedIndex);
+                }
                 case "setcucell":
                 case "setcurcell":
                 case "selcucell":
@@ -1203,8 +1400,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "setcolumnimage":
                 case "setcolimage":
                     return Lisp.ToNil();
-                case "getitemdropList":
-                    return Lisp.ToNil();
                 case "setitemdata":
                 case "getitemdata":
                 case "setitemimage":
@@ -1272,7 +1467,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var view = Element(host, key) as TreeView;
             if (view == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
             TreeModel model = Tree(view);
 
             switch (action.ToLowerInvariant())
@@ -1473,7 +1668,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var view = Element(host, key) as ListView;
             if (view == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             if (!(view.View is GridView))
             {
@@ -1594,6 +1789,14 @@ namespace FreePressIde.Fdcl.AutoCAD
                     List<string> cells = CellsOf(lvi);
                     return sub >= 0 && cells != null && sub < cells.Count ? Lisp.ToStr(cells[sub]) : Lisp.ToStr(string.Empty);
                 }
+                case "getrowitems":
+                {
+                    int item = Int(a, arg, -1);
+                    if (item < 0 || item >= view.Items.Count) return Lisp.ToNil();
+                    var lvi = view.Items[item] as ListViewItem;
+                    List<string> rowCells = lvi != null ? CellsOf(lvi) : null;
+                    return Lisp.ToStrList(rowCells != null ? rowCells.ToArray() : new string[0]);
+                }
                 case "getcolumnitems":
                 {
                     int sub = Int(a, arg, 0);
@@ -1653,7 +1856,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var tab = Element(host, key) as TabControl;
             if (tab == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -1709,7 +1912,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var bar = Element(host, key) as ProgressBar;
             if (bar == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -1733,7 +1936,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var calendar = Element(host, key) as System.Windows.Controls.Calendar;
             if (calendar == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -1783,7 +1986,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             FrameworkElement el = Element(host, key);
             if (el == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -1926,7 +2129,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var image = Element(host, key) as Image;
             if (image == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 && Str(a, 1).IndexOf('\\') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -2016,7 +2219,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!Resolve(a, out host, out key)) return Lisp.ToNil();
             var browser = Element(host, key) as WebBrowser;
             if (browser == null) return Lisp.ToNil();
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             switch (action.ToLowerInvariant())
             {
@@ -2064,7 +2267,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             string key;
             Resolve(a, out host, out key);
             FrameworkElement el = host != null ? Element(host, key) : null;
-            int arg = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+            int arg = ArgStart(a);
 
             string path = null;
             var box = el as TextBox;
@@ -2099,6 +2302,469 @@ namespace FreePressIde.Fdcl.AutoCAD
                     return Lisp.ToInt(box != null && !string.IsNullOrEmpty(box.Text) ? 1 : 0);
                 default:
                     return Unsupported("File-" + action);
+            }
+        }
+
+        // ---------------- Hatch / BlockView / DwgPreview / SlideView / ActiveX ----------------
+
+        private static FdclControl FindModel(FdclFormHost host, string key)
+        {
+            if (host == null || host.Dialog == null || string.IsNullOrEmpty(key)) return null;
+            var stack = new Stack<FdclControl>();
+            stack.Push(host.Dialog);
+            while (stack.Count > 0)
+            {
+                FdclControl c = stack.Pop();
+                if (string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase)) return c;
+                for (int i = 0; i < c.Children.Count; i++) stack.Push(c.Children[i]);
+            }
+            return null;
+        }
+
+        private static readonly Dictionary<FrameworkElement, string> HatchPatterns =
+            new Dictionary<FrameworkElement, string>();
+
+        private static ResultBuffer HatchApi(string action, IList<TypedValue> a)
+        {
+            FdclFormHost host;
+            string key;
+            if (!Resolve(a, out host, out key)) return Lisp.ToNil();
+            FrameworkElement element = Element(host, key);
+            if (element == null) return Lisp.ToNil();
+            int arg = ArgStart(a);
+            switch (action.ToLowerInvariant())
+            {
+                case "setpattern":
+                {
+                    // 图案名 + 比例 + 角度：兼容层把 Hatch 渲染为占位图，保留完整图案状态并回写到模型，
+                    // 悬停提示同步显示当前填充参数，便于排查与后续扩展。
+                    string name = Str(a, arg) ?? string.Empty;
+                    double scale = Real(a, arg + 1, 1.0);
+                    double angle = Real(a, arg + 2, 0.0);
+                    string state = name + "|" + scale.ToString(CultureInfo.InvariantCulture) + "|"
+                                   + angle.ToString(CultureInfo.InvariantCulture);
+                    HatchPatterns[element] = state;
+                    FdclControl model = FindModel(host, key);
+                    if (model != null) model.Set("Pattern", state);
+                    try { ToolTipService.SetToolTip(element, state); } catch { }
+                    return Lisp.ToT();
+                }
+                case "clear":
+                {
+                    HatchPatterns.Remove(element);
+                    FdclControl model = FindModel(host, key);
+                    if (model != null) model.Set("Pattern", string.Empty);
+                    try
+                    {
+                        var image = element as Image;
+                        if (image != null) image.Source = null;
+                        ToolTipService.SetToolTip(element, null);
+                    }
+                    catch { }
+                    return Lisp.ToT();
+                }
+                default:
+                    return Unsupported("Hatch-" + action);
+            }
+        }
+
+        private sealed class PreviewState
+        {
+            public string Path = string.Empty;
+            public string Block = string.Empty;
+            public double Scale = 1.0;
+            public string[] Blocks = new string[0];
+            public double Width;
+            public double Height;
+            public string Highlight = string.Empty;
+            public int Zoom;
+            public bool PaperSpace;
+            public ImageSource Thumbnail;
+        }
+
+        private static readonly Dictionary<FrameworkElement, PreviewState> PreviewStates =
+            new Dictionary<FrameworkElement, PreviewState>();
+
+        private static PreviewState PreviewOf(FrameworkElement element)
+        {
+            PreviewState state;
+            if (!PreviewStates.TryGetValue(element, out state))
+            {
+                state = new PreviewState();
+                PreviewStates[element] = state;
+            }
+            return state;
+        }
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        /// <summary>把 System.Drawing.Bitmap（运行时反射得到，避免编译期依赖 System.Drawing）转成 WPF 位图。</summary>
+        private static BitmapSource BitmapObjectToSource(object bmp)
+        {
+            try
+            {
+                if (bmp == null) return null;
+                MethodInfo getHbitmap = bmp.GetType().GetMethod("GetHbitmap", Type.EmptyTypes);
+                if (getHbitmap == null) return null;
+                IntPtr hBitmap = (IntPtr)getHbitmap.Invoke(bmp, null);
+                if (hBitmap == IntPtr.Zero) return null;
+                try
+                {
+                    return System.Windows.Interop.Imaging.CreateBitmapSourceFromHBitmap(
+                        hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                }
+                finally { DeleteObject(hBitmap); }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>读取 DWG 的块表与内嵌缩略图（需在 CAD 宿主内执行；无宿主时返回 false）。</summary>
+        private static bool TryReadDwgPreview(string path, PreviewState state, Image image)
+        {
+            try
+            {
+                state.Blocks = new string[0];
+                using (var db = new Database(false, true))
+                {
+                    db.ReadDwgFile(path, FileOpenMode.OpenForReadAndAllShare, false, null);
+                    var names = new List<string>();
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        BlockTable table = tr.GetObject(db.BlockTableId, OpenMode.ForRead) as BlockTable;
+                        if (table != null)
+                        {
+                            foreach (ObjectId id in table)
+                            {
+                                BlockTableRecord rec = tr.GetObject(id, OpenMode.ForRead) as BlockTableRecord;
+                                if (rec != null && !rec.IsLayout) names.Add(rec.Name);
+                            }
+                        }
+                        tr.Commit();
+                    }
+                    state.Blocks = names.ToArray();
+
+                    object bmp = null;
+                    try
+                    {
+                        PropertyInfo thumb = typeof(Database).GetProperty("ThumbnailBitmap");
+                        if (thumb != null) bmp = thumb.GetValue(db, null);
+                    }
+                    catch { }
+                    if (bmp != null)
+                    {
+                        try
+                        {
+                            object w = bmp.GetType().GetProperty("Width")?.GetValue(bmp, null);
+                            object h = bmp.GetType().GetProperty("Height")?.GetValue(bmp, null);
+                            if (w != null) state.Width = Convert.ToDouble(w, CultureInfo.InvariantCulture);
+                            if (h != null) state.Height = Convert.ToDouble(h, CultureInfo.InvariantCulture);
+                        }
+                        catch { }
+                        BitmapSource src = BitmapObjectToSource(bmp);
+                        if (src != null)
+                        {
+                            state.Thumbnail = src;
+                            if (image != null) image.Source = src;
+                        }
+                    }
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("读取 DWG 预览失败 " + path + "：" + ex.Message);
+                return false;
+            }
+        }
+
+        private static ResultBuffer PreviewApi(string family, string action, IList<TypedValue> a)
+        {
+            FdclFormHost host;
+            string key;
+            if (!Resolve(a, out host, out key)) return Lisp.ToNil();
+            FrameworkElement element = Element(host, key);
+            if (element == null) return Lisp.ToNil();
+            var image = element as Image;
+            PreviewState state = PreviewOf(element);
+            int arg = ArgStart(a);
+            string act = action.ToLowerInvariant();
+
+            switch (act)
+            {
+                case "clear":
+                    PreviewStates.Remove(element);
+                    try { if (image != null) image.Source = null; ToolTipService.SetToolTip(element, null); } catch { }
+                    return Lisp.ToT();
+                case "sethighlight":
+                    state.Highlight = Str(a, arg) ?? "1";
+                    return Lisp.ToT();
+                case "removehighlight":
+                    state.Highlight = string.Empty;
+                    return Lisp.ToT();
+                case "getdwgname":
+                    return Lisp.ToStr(state.Path ?? string.Empty);
+                case "getblocklist":
+                    return Lisp.ToStrList(state.Blocks ?? new string[0]);
+                case "getdwgsize":
+                    return Lisp.ToStrList(new[]
+                    {
+                        state.Width.ToString("0.##", CultureInfo.InvariantCulture),
+                        state.Height.ToString("0.##", CultureInfo.InvariantCulture)
+                    });
+                case "zoom":
+                    state.Zoom = Int(a, arg, state.Zoom);
+                    return Lisp.ToT();
+                case "loaddwg":
+                case "loaddwgtoscale":
+                case "preloaddwg":
+                case "displaydwg":
+                case "displaydwgtoscale":
+                {
+                    string path = Str(a, arg);
+                    if (string.IsNullOrEmpty(path)) path = state.Path;
+                    if (string.IsNullOrEmpty(path) || !File.Exists(path)) return Lisp.ToNil();
+                    state.Path = path;
+                    if (act.EndsWith("toscale", StringComparison.Ordinal))
+                        state.Scale = Real(a, arg + 1, 1.0);
+                    bool show = act.StartsWith("display", StringComparison.Ordinal);
+                    TryReadDwgPreview(path, state, show ? image : null);
+                    try
+                    {
+                        if (ToolTipService.GetToolTip(element) == null)
+                            ToolTipService.SetToolTip(element, Path.GetFileName(path));
+                    }
+                    catch { }
+                    return Lisp.ToT();
+                }
+                case "displayblock":
+                case "displayblocktoscale":
+                case "refreshblock":
+                {
+                    string block = Str(a, arg);
+                    if (!string.IsNullOrEmpty(block) && act != "refreshblock") state.Block = block;
+                    if (act.EndsWith("toscale", StringComparison.Ordinal))
+                        state.Scale = Real(a, arg + 1, 1.0);
+                    if (string.IsNullOrEmpty(state.Block) && act != "refreshblock") return Lisp.ToNil();
+                    try
+                    {
+                        if (image != null && state.Thumbnail != null) image.Source = state.Thumbnail;
+                        ToolTipService.SetToolTip(element, string.IsNullOrEmpty(state.Block)
+                            ? Path.GetFileName(state.Path ?? string.Empty) : state.Block);
+                    }
+                    catch { }
+                    return Lisp.ToT();
+                }
+                case "displaypaperspace":
+                    state.PaperSpace = true;
+                    return Lisp.ToT();
+                case "load":
+                {
+                    string path = Str(a, arg);
+                    if (string.IsNullOrEmpty(path) || !File.Exists(path)) return Lisp.ToNil();
+                    state.Path = path;
+                    try { ToolTipService.SetToolTip(element, Path.GetFileName(path)); } catch { }
+                    return Lisp.ToT();
+                }
+                case "slideimage":
+                case "fillimage":
+                case "vectorimage":
+                case "endimage":
+                    return Lisp.ToT();
+                default:
+                    return Unsupported(family + "-" + action);
+            }
+        }
+
+        // ---- ActiveX（晚绑定 COM） ----
+
+        private static readonly Dictionary<string, object> AxCom = new Dictionary<string, object>();
+        private static readonly Dictionary<FrameworkElement, string> AxHandles = new Dictionary<FrameworkElement, string>();
+        private static int _axSeq;
+
+        private static string AxProgId(FdclFormHost host, string key, FrameworkElement element)
+        {
+            FdclControl model = FindModel(host, key);
+            if (model != null)
+            {
+                foreach (string p in new[] { "ProgID", "ProgId", "ProgramID", "Control", "Class", "Type" })
+                {
+                    string v = model.GetText(p);
+                    if (!string.IsNullOrEmpty(v) && v.IndexOf('.') > 0) return v;
+                }
+                foreach (FdclProperty prop in model.Properties)
+                {
+                    string v = prop.StringValue;
+                    if (string.IsNullOrEmpty(v) || v.IndexOf('.') <= 0) continue;
+                    try { if (Type.GetTypeFromProgID(v) != null) return v; } catch { }
+                }
+            }
+            return null;
+        }
+
+        private static object AxCreate(string progId, out string handle)
+        {
+            handle = null;
+            if (string.IsNullOrEmpty(progId)) return null;
+            try
+            {
+                Type type = Type.GetTypeFromProgID(progId);
+                if (type == null) return null;
+                object com = Activator.CreateInstance(type);
+                if (com == null) return null;
+                handle = "ax:" + (++_axSeq).ToString(CultureInfo.InvariantCulture);
+                AxCom[handle] = com;
+                return com;
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("ActiveX 创建失败 " + progId + "：" + ex.Message);
+                return null;
+            }
+        }
+
+        private static void AxRelease(string handle)
+        {
+            if (string.IsNullOrEmpty(handle)) return;
+            object com;
+            if (!AxCom.TryGetValue(handle, out com)) return;
+            AxCom.Remove(handle);
+            try { if (com != null && Marshal.IsComObject(com)) Marshal.FinalReleaseComObject(com); } catch { }
+        }
+
+        private static object AxArgValue(TypedValue v)
+        {
+            if (v.TypeCode == (short)LispDataType.T_atom) return true;
+            if (v.TypeCode == (short)LispDataType.Nil) return null;
+            string s = Lisp.Text(v);
+            if (s == null) return null;
+            int i;
+            if (int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out i)) return i;
+            double d;
+            if (double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return d;
+            return s;
+        }
+
+        private static ResultBuffer AxValueToLisp(object value)
+        {
+            if (value == null || value == DBNull.Value) return Lisp.ToNil();
+            if (value is bool b) return b ? Lisp.ToT() : Lisp.ToNil();
+            if (value is string s) return Lisp.ToStr(s);
+            if (value is int i) return Lisp.ToInt(i);
+            if (value is long l) return Lisp.ToInt((int)l);
+            if (value is short sh) return Lisp.ToInt(sh);
+            if (value is double d) return Lisp.ToReal(d);
+            if (value is float f) return Lisp.ToReal(f);
+            if (value is decimal m) return Lisp.ToReal((double)m);
+            if (Marshal.IsComObject(value))
+            {
+                string handle = "ax:" + (++_axSeq).ToString(CultureInfo.InvariantCulture);
+                AxCom[handle] = value;
+                return Lisp.ToStr(handle);
+            }
+            return Lisp.ToStr(Convert.ToString(value, CultureInfo.InvariantCulture));
+        }
+
+        private static ResultBuffer AxApi(string family, string action, IList<TypedValue> a)
+        {
+            string act = action.ToLowerInvariant();
+            object com = null;
+            string handle = null;
+            int idx = 0;
+            FrameworkElement element = null;
+
+            if (string.Equals(family, "AxObject", StringComparison.OrdinalIgnoreCase))
+            {
+                handle = Str(a, 0);
+                if (string.IsNullOrEmpty(handle) || !AxCom.TryGetValue(handle, out com)) return Lisp.ToNil();
+                idx = 1;
+            }
+            else
+            {
+                FdclFormHost host;
+                string key;
+                if (!Resolve(a, out host, out key)) return Lisp.ToNil();
+                idx = a.Count >= 2 && Str(a, 1) != null && Str(a, 1).IndexOf('/') < 0 ? 2 : 1;
+                element = Element(host, key);
+                if (element == null) return Lisp.ToNil();
+                if (!AxHandles.TryGetValue(element, out handle) || string.IsNullOrEmpty(handle)
+                    || !AxCom.TryGetValue(handle, out com))
+                {
+                    handle = null;
+                    com = null;
+                }
+                if (act == "getoleobject" || act == "getaxobject")
+                {
+                    if (com == null)
+                    {
+                        com = AxCreate(AxProgId(host, key, element), out handle);
+                        if (com == null) return Lisp.ToNil();
+                        AxHandles[element] = handle;
+                    }
+                    return Lisp.ToStr(handle);
+                }
+                if (com == null)
+                {
+                    com = AxCreate(AxProgId(host, key, element), out handle);
+                    if (com == null) return Lisp.ToNil();
+                    AxHandles[element] = handle;
+                }
+            }
+
+            try
+            {
+                switch (act)
+                {
+                    case "get":
+                    case "getproperty":
+                    {
+                        string name = Str(a, idx);
+                        if (string.IsNullOrEmpty(name)) return Lisp.ToNil();
+                        object val = com.GetType().InvokeMember(name, BindingFlags.GetProperty, null, com, null);
+                        return AxValueToLisp(val);
+                    }
+                    case "put":
+                    case "setproperty":
+                    {
+                        string name = Str(a, idx);
+                        if (string.IsNullOrEmpty(name)) return Lisp.ToNil();
+                        object val = idx + 1 < a.Count ? AxArgValue(a[idx + 1]) : null;
+                        com.GetType().InvokeMember(name, BindingFlags.SetProperty, null, com, new[] { val });
+                        return Lisp.ToT();
+                    }
+                    case "invoke":
+                    case "domethod":
+                    {
+                        string name = Str(a, idx);
+                        if (string.IsNullOrEmpty(name)) return Lisp.ToNil();
+                        var args = new object[Math.Max(0, a.Count - idx - 1)];
+                        for (int i = 0; i < args.Length; i++) args[i] = AxArgValue(a[idx + 1 + i]);
+                        object val = com.GetType().InvokeMember(name, BindingFlags.InvokeMethod, null, com, args);
+                        return AxValueToLisp(val);
+                    }
+                    case "close":
+                    case "release":
+                    {
+                        if (!string.IsNullOrEmpty(handle)) AxRelease(handle);
+                        if (element != null)
+                        {
+                            string oldHandle;
+                            if (AxHandles.TryGetValue(element, out oldHandle)) AxHandles.Remove(element);
+                        }
+                        return Lisp.ToT();
+                    }
+                    case "getoleobject":
+                    case "getaxobject":
+                        return string.IsNullOrEmpty(handle) ? Lisp.ToNil() : Lisp.ToStr(handle);
+                    default:
+                        return Unsupported(family + "-" + action);
+                }
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log(family + "-" + action + " 失败：" + ex.Message);
+                return Lisp.ToNil();
             }
         }
 

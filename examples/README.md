@@ -88,7 +88,21 @@ FDCLTOUR
 - `fdcl:ui-grid` 实时显示当前参数，`fdcl:ui-progress` 显示进度
 - Enter/Esc 快捷键
 
-### 3.3 `FDCLFILE`
+### 3.3 `FDCLSTATE`（状态层）
+
+```lisp
+(load "fdcl-ui-state-demo.lsp")
+FDCLSTATE
+```
+
+演示动态界面 v2 扩展：`fdcl:ui-spec` 声明式建整张界面、`fdcl:ui-snapshot` /
+`fdcl:ui-restore` 快照回填、`fdcl:ui-batch` 批量改值/改属性/置进度、
+`fdcl:ui-values-save` / `ui-values-load` 值持久化、`fdcl:ui-layout-save` /
+`ui-layout-restore` 窗口位置尺寸记忆、`fdcl:ui-file` 文件对话框、`fdcl:ui-clipboard` 剪贴板。
+持久化文件在 `%AppData%\FreePress\ui-state\状态层演示.values.ini` 与 `.layout.ini`；
+`FDCLSTATERESET` 清除这些记录。
+
+### 3.4 `FDCLFILE`
 
 文件工程示例，演示不把界面写死在 LISP 里：
 
@@ -106,6 +120,47 @@ FDCLFILE
 (defun c:FDCLFILE/FileDemo/btnCancel#OnClicked () ...)
 (defun c:FDCLFILE/FileDemo#OnClose () ...)
 ```
+
+### 3.5 `FDCAD`（CAD 互动扩展）
+
+```lisp
+(load "fdcl-cad-demo.lsp")
+FDCAD        ; 打印图档信息 / 图层表
+FDCADDEMO    ; 建图层 + 直线/圆/文字并读回属性（整组可 U 撤销）
+FDCADPICK    ; 点选实体并打印句柄、类型、图层、颜色、范围、文字/块名
+```
+
+演示 `fdcl:cad-*` 基础扩展：`fdcl:cad-info` / `cad-var` / `cad-layers`、
+`fdcl:cad-add-line` / `cad-add-circle` / `cad-add-text`、`fdcl:cad-entity` /
+`cad-entity-set`、`fdcl:cad-pick`、`fdcl:cad-undo`、`fdcl:cad-zoom`。
+### 3.6 `FDCADGEOM` / `FDCADXFORM` / `FDCADQUERY` / `FDCADX`（CAD 互动扩展 v2）
+
+```lisp
+(load "fdcl-cad-v2-demo.lsp")
+FDCADGEOM     ; 创建多段线/圆弧/椭圆/多行文字/点并读回属性
+FDCADXFORM    ; 复制、移动、旋转、缩放、镜像、分解演示（整组可 U 撤销）
+FDCADQUERY    ; 条件查询 cad-find + 框选 + 块/符号表/布局/视图信息打印
+FDCADX        ; 块定义、块属性读写与 XData 写入/读取/清除演示
+```
+
+覆盖 `fdcl:cad-find`、`cad-select-window`、`cad-add-mtext/polyline/arc/point/ellipse`、
+`cad-move/copy/rotate/scale/mirror/explode`、`cad-block-*/attrib-*`、`cad-xdata-*`、
+`cad-linetypes/textstyles/dimstyles`、`cad-layouts/layout/view/view-set/layer-rename`。
+完整 API 见 `docs/FDCL-CAD-API.md`。
+
+### 3.7 `FDCADV3` / `FDCADTEXT` / `FDCADXREF`（CAD 互动扩展 v3）
+
+```lisp
+(load "fdcl-cad-v3-demo.lsp")
+FDCADV3       ; 几何辅助（距离/方向角/极坐标/中点）+ 线性/对齐/半径标注
+FDCADTEXT     ; 批量替换文字、批量改图层、包围盒、块重命名、块内实体
+FDCADXREF     ; 外部参照列表；设置 FDCL_XREF_FILE 后演示附着/拆离
+```
+
+覆盖 `fdcl:cad-geom-dist/angle/polar/mid`、`cad-add-dimlinear/dimaligned/dimradial`、
+`cad-entity-bounds`、`cad-replace-text`、`cad-set-layer`、`cad-block-rename`、
+`cad-block-entities`、`cad-xrefs/xref-attach/xref-detach`（第三批 15 个原语，累计 81 个）。
+完整 API 见 `docs/FDCL-CAD-API.md`。
 
 ## 4. 全量控件示例
 

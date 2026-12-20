@@ -19,10 +19,10 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 
 | 前缀 | 数量 | 来源 | 用途 |
 | --- | --- | --- | --- |
-| `dcl-Family-Action` | 530 | OpenDCL 官方名 | 老代码原样保留 |
-| `dcl_Family_Action` | 530 | 同上（下划线别名） | 只会打下划线的代码 |
-| `fdcl-Family-Action` | 543 | **FDCL 新增** | 官方 530 + 额外 13 个手写名；转发到同名 `dcl-*`，尾部 nil 自动裁剪 |
-| `fdcl:family-action` | 22 个 `ui-*` + 若干工具函数 | **FDCL 新增** | 动态界面原语（`fdcl:ui-*`）与自检/诊断 |
+| `dcl-Family-Action` | 850 运行时名（覆盖官方 877 个 `dcl-*`） | OpenDCL 官方名 + `Control-Get/Set<Prop>` 320 个属性访问器 | 老代码原样保留 |
+| `dcl_Family_Action` | 850 | 同上（下划线别名） | 只会打下划线的代码 |
+| `fdcl-Family-Action` | 858 | **FDCL 新增** | 850 运行时名 + 额外手写名；转发到同名 `dcl-*`，尾部 nil 自动裁剪 |
+| `fdcl:family-action` | 34 个 `ui-*` + 81 个 `cad-*` + 若干工具函数 | **FDCL 新增** | 动态界面/状态原语（`fdcl:ui-*`）、CAD 互动原语（`fdcl:cad-*`，见 9.6）与自检/诊断；**不是 OpenDCL 官方名**，老脚本不会用到 |
 
 三层最终都落到同一套实现，行为一致。`fdcl-*` 的实现方式：
 
@@ -87,7 +87,7 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
    `HostApplicationServices.Current.UserRegistryProductRootKey`，换版本、换机器自动跟随。
 2. 把 DLL 所在目录（以及存在的 `Lisp` 子目录）加进"支持文件搜索路径"。
 3. 把同一目录加进 `TRUSTEDPATHS`（CAD 2021+ 必需，否则启动组加载会被信任策略拦掉）。
-4. 写 / 刷新 LISP 垫片 `%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（543 个 `fdcl-*` 别名）。
+4. 写 / 刷新 LISP 垫片 `%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（858 个 `fdcl-*` 别名）。
 
 命令行会多打两行：
 
@@ -118,8 +118,8 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 
 ## 3. fdcl-* 别名怎么用
 
-`fdcl-*` 与 `dcl-*` 一对一，覆盖官方全部 530 个名字。生成位置：
-`%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（NETLOAD 时自动写，勿手改）。
+`fdcl-*` 与 `dcl-*` 一对一，覆盖官方全部 877 个 `dcl-*` 名字（运行时表 850 项 + 拆分出的 `Control-Get/Set<Prop>`
+属性访问器）。生成位置：`%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（NETLOAD 时自动写，勿手改）。
 
 ```lisp
 (fdcl-Project-Load "D:\\x.odcl" T "P1")     ; = dcl-Project-Load
@@ -133,7 +133,9 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 - **不要混用**同一函数的 `dcl-` 与 `fdcl-` 两套定义去 `defun` 覆盖，会互相顶掉；
 - `fdcl-*` 未传的可选参数是 `nil`，后端按"未提供"处理，与 `dcl-*` 完全一致；
 - 想确认某个名字在不在：`(fdcl:compat-info)` 打印函数名表数量，或看
-  `tools\opendcl-functions.tsv`（530 行权威表）。
+  `tools\opendcl-functions.tsv`（850 行，覆盖官方 877 个 `dcl-*`）。
+- `Control-Get<Prop>` / `Control-Set<Prop>` 属性访问器已返回标量：`(dcl-Control-GetBackColor "P1/Main/txt1")`
+  直接得字符串，`(dcl-Control-SetVisible "P1/Main/txt1" nil)` 直接得 `nil`；无需再 `(car …)`。
 
 ---
 
@@ -334,8 +336,8 @@ KeyBindings.Count(来自表单属性) = 3
 )
 
 (defun c:QuickUI-OnOk ()
-  (princ (strcat "\n长度=" (fdcl:ui-value *dlg* "len")
-                 " 材料=" (fdcl:ui-value *dlg* "mat")))
+  (princ (strcat "\n长度=" (car (fdcl:ui-value *dlg* "len"))
+                 " 材料=" (car (fdcl:ui-value *dlg* "mat"))))
   (fdcl:ui-close *dlg* "ok")
 )
 ```
@@ -670,10 +672,40 @@ AutoCAD ──req 管道（一问一答）──▶ FreeFdclHost.exe（WPF 窗�
 | 宿主路径 | `<FDCL DLL 所在目录>\FreeFdclHost.exe`，随 `build-FreeFdclRuntime.ps1` 一起部署 |
 | 宿主起不来 | 自动退回进程内显示，并在 `%APPDATA%\FreePress\Fdcl.log` 记一行"独立界面启动失败" |
 | 宿主日志 | `%TEMP%\fdcl-host.log`（建窗失败、键位无效、事件管道断开都在这） |
-| 支持面 | `ui-show / ui-close / ui-get / ui-set / ui-value / ui-key / ui-on` 全通；`ui-items / ui-grid / ui-tree` 等数据填充目前仍按表单数据走，需要可视化更新时用 `"inline"` |
+| 支持面 | `ui-show / ui-close / ui-get / ui-set / ui-value / ui-key / ui-on / ui-toast / ui-message / ui-input / ui-wait / ui-wait-end / ui-theme / ui-progress / ui-items / ui-grid / ui-tree / ui-spec / ui-snapshot / ui-restore / ui-batch / ui-values-save / ui-values-load / ui-layout-save / ui-layout-restore / ui-file / ui-clipboard` 全通（`ui-set` 支持 `value/text` `enabled` `visible` `focus` `background` `foreground/color` `fontsize` `tooltip` `title`；`ui-theme` 同步已打开的宿主表单；快照/回填/批量/几何/文件对话框在独立宿主模式下都经 IPC 由宿主执行，CAD 侧模型同步） |
 
 事件名对应用 `fdcl:ui-on` 的短名（`click` / `change` / `select` / `dblclick` / `scroll`），
 宿主内部的 ODCL 事件名（`#OnClicked` 等）由 CAD 侧翻译回短名再调你的函数。
+
+---
+
+## 9.6 与 CAD 互动（`fdcl:cad-*`）
+
+除了界面，FDCL 还提供一组直接操作当前图档的基础原语（AutoCAD / 中望 / 浩辰同一套写法），
+不依赖 `vlax` / `vla-*`，共 81 个。完整参数表见 [`FDCL-CAD-API.md`](FDCL-CAD-API.md)，
+示例见 `examples/fdcl-cad-demo.lsp`（`FDCAD` / `FDCADDEMO` / `FDCADPICK`）、
+`examples/fdcl-cad-v2-demo.lsp`（`FDCADGEOM` / `FDCADXFORM` / `FDCADQUERY` / `FDCADX`）与
+`examples/fdcl-cad-v3-demo.lsp`（`FDCADV3` / `FDCADTEXT` / `FDCADXREF`）。
+
+| 类别 | 原语 |
+| --- | --- |
+| 图档 / 系统变量 | `cad-info` `cad-var` `cad-setvar` `cad-docs` `cad-switch` |
+| 命令 / 视图 | `cad-command` `cad-lisp` `cad-echo` `cad-regen` `cad-undo` `cad-zoom` `cad-save` |
+| 命令行提示 | `cad-getstring` `cad-getpoint` `cad-getreal` `cad-getint` `cad-pick` |
+| 选择与查询 | `cad-select` `cad-entities`、`cad-find`（key=value 条件查询）、`cad-select-window`、`cad-select-polygon` |
+| 实体 | `cad-entity` `cad-entity-set` `cad-entity-delete` `cad-add-line` `cad-add-circle` `cad-add-text` `cad-insert`、`cad-add-mtext` `cad-add-polyline` `cad-add-arc` `cad-add-point` `cad-add-ellipse` |
+| 几何变换 | `cad-move` `cad-copy` `cad-rotate` `cad-scale` `cad-mirror` `cad-explode` |
+| 图层 / 块 | `cad-layers` `cad-layer-info` `cad-layer-create` `cad-layer-current` `cad-layer-set` `cad-layer-delete` `cad-layer-rename` `cad-blocks`、`cad-block-info` `cad-block-create` `cad-block-delete` `cad-attribs` `cad-attrib-set` |
+| 资源与数据 | `cad-xdata-set` `cad-xdata-get` `cad-xdata-clear`、`cad-linetypes` `cad-linetype-load` `cad-textstyles` `cad-dimstyles`、`cad-layouts` `cad-layout` `cad-view` `cad-view-set` `cad-open` `cad-saveas` |
+| 几何 / 标注 / 批量 | `cad-geom-dist` `cad-geom-angle` `cad-geom-polar` `cad-geom-mid`、`cad-add-dimlinear` `cad-add-dimaligned` `cad-add-dimradial`、`cad-entity-bounds`、`cad-replace-text` `cad-set-layer`、`cad-block-rename` `cad-block-entities`、`cad-xrefs` `cad-xref-attach` `cad-xref-detach` |
+
+```lisp
+(setq info (fdcl:cad-info))
+(princ (cdr (assoc "name" info)))
+(setq h (car (fdcl:cad-add-line 0 0 100 0)))
+(fdcl:cad-entity-set h "layer" "0")
+(princ (cdr (assoc "length" (fdcl:cad-entity h))))
+```
 
 ---
 

@@ -18,7 +18,7 @@
 )
 
 (defun c:TestUI-OnOk ()
-  (princ (strcat "\n长度 = " (fdcl:ui-value *dlg* "len")))
+  (princ (strcat "\n长度 = " (car (fdcl:ui-value *dlg* "len"))))
   (fdcl:ui-close *dlg* "ok")
   (princ)
 )
@@ -52,7 +52,7 @@
 | `(fdcl:ui-show 表单)` | 非模态显示，返回 T |
 | `(fdcl:ui-close 表单 ["原因"])` | 关闭，原因会传给 `#close` 回调 |
 | `(fdcl:ui-hide 表单)` | 只隐藏窗口，控件、已填的值、键位全部保留；`ui-show` 可原样显示回来（"拾取对象"必须先腾开窗口时用） |
-| `(fdcl:ui-set 表单 "键" "属性" "值")` | 运行期改属性：`value` `text` `enabled` `visible` `focus` `background` |
+| `(fdcl:ui-set 表单 "键" "属性" "值")` | 运行期改属性：`value` `text` `enabled` `visible` `focus` `background` `foreground`/`color` `fontsize`/`font_size` `tooltip` `title`；进程内与独立宿主模式均生效，控件不存在或属性不支持时返回 nil |
 | `(fdcl:ui-get 表单 "键" ["属性"])` | 取值，默认取 `value`；也支持 `enabled` `visible` |
 | `(fdcl:ui-value 表单 "键")` | 取控件当前值（字符串），等价 `ui-get` 的 `value` |
 | `(fdcl:ui-on 表单 "键" "事件" "c:回调")` | 绑定 LISP 回调，键用 `*` 表示表单级事件 |
@@ -63,11 +63,23 @@
 | `(fdcl:prewarm)` | 预热独立界面宿主。命令一开始就调用，等 `ui-show` 时窗口 200~300ms 就出来 |
 | `(fdcl:ui-grid 表单 "键" '("列A" "列B") '(("a" "b") ("c" "d")))` | 一次性灌表头 + 行 |
 | `(fdcl:ui-tree 表单 "键" '("根" ("子1" ("孙1")) "子2"))` | 递归灌树 |
-| `(fdcl:ui-progress 表单 "键" 62.5)` | 设进度 0–100 |
-| `(fdcl:ui-toast "已保存")` | 右下角自动消失提示（1.8s） |
-| `(fdcl:ui-input "提示" ["默认值"])` | 单行输入框，返回值；取消返回 nil |
-| `(fdcl:ui-wait "处理中…")` / `(fdcl:ui-wait-end)` | 无按钮等待窗 |
+| `(fdcl:ui-progress 表单 "键" 62.5)` | 设进度 0–100（自动夹紧；进程内与独立宿主模式均可用） |
+| `(fdcl:ui-toast "已保存")` | 右下角自动消失提示（1.8s）；独立宿主模式下在宿主进程显示，不抢 CAD 焦点 |
+| `(fdcl:ui-input "提示" ["默认值"])` | 单行输入框，返回字符串；取消返回 nil；独立宿主模式由宿主显示模态窗，CAD 侧等待回执 |
+| `(fdcl:ui-wait "处理中…")` / `(fdcl:ui-wait-end)` | 无按钮等待窗；独立宿主模式在宿主进程显示，`ui-wait-end` 经 IPC 关闭 |
+| `(fdcl:ui-message "内容" ["标题"])` | 提示框；独立宿主模式在宿主进程居中于当前表单显示 |
+| `(fdcl:ui-theme "dark")` | 切换主题并同步已打开的宿主表单与进程内表单 |
 | `(fdcl:ui-key 表单 "enter" "ok" "escape" "cancel")` | 键位映射到按钮 |
+| `(fdcl:ui-spec 表单 '((类型 键 x y w h [文本] ["k=v" ...]) ...))` | 声明式一次建多个控件，等价批量 `ui-add`；返回新增个数 |
+| `(fdcl:ui-snapshot 表单 ["键" ...])` | 读整张表单（或指定控件）的当前值，返回关联表 `(("键" "值") ...)`；只含带值控件 |
+| `(fdcl:ui-restore 表单 '(("键" "值") ...))` | 一次性回填多个控件的值，返回生效个数 |
+| `(fdcl:ui-batch 表单 '(("set" "键" "属性" "值") ("value" "键" "值") ("progress" "键" 40)))` | 一次调用批量操作；独立宿主模式下合并成一趟 IPC，返回生效条数 |
+| `(fdcl:ui-values-save 表单 [名称或路径])` | 把当前所有值保存到 `%AppData%\FreePress\ui-state\<名称>.values.ini`（缺省用窗口标题），返回文件路径 |
+| `(fdcl:ui-values-load 表单 [名称或路径])` | 读回上次保存的值并回填，返回生效个数；文件不存在返回 nil |
+| `(fdcl:ui-layout-save 表单 [名称或路径])` | 记住窗口位置/尺寸（含最大化状态），需在 `ui-show` 后调用，成功返回 T |
+| `(fdcl:ui-layout-restore 表单 [名称或路径])` | 把上次记住的位置/尺寸套回窗口（自动夹到当前屏幕可见范围） |
+| `(fdcl:ui-file 表单 "open"\|"save"\|"folder" ["标题"] ["过滤器"] ["初始路径"])` | 弹系统文件/目录对话框；独立宿主在线时由宿主进程显示（CAD 主线程不被模态阻塞），返回路径或 nil；过滤器形如 `"LISP 文件\|*.lsp\|所有文件\|*.*"` |
+| `(fdcl:ui-clipboard ["文本"])` | 无参读剪贴板文本（空返回 `""`）；带参写入剪贴板并返回 T |
 | `(fdcl:ui-defaults)` | 列出专有参数默认值（兼容目标没有的那些） |
 
 事件名：`click` `change` `select` `dblclick`；表单级：`init` `close`。
@@ -166,6 +178,47 @@ FDCL 专有参数集中登记在 `FdclDefaults`（运行时与设计器共用同
   用户选图/填参数那几秒足够宿主起完，真正 `ui-show` 时走的都是热路径。
 - `fdcl:ui-add` 之后、`fdcl:ui-show` 之前的所有属性都只是模型改动，不产生进程通信；
   `ui-show` 一次性把整张表单交给宿主。
+
+## 状态、布局与文件对话框（v2 扩展）
+
+```lisp
+(defun c:TestState (/ dlg)
+  (setq dlg (fdcl:ui-new "参数设置" 420 260 "theme=light"))
+  (fdcl:ui-spec dlg
+    '(("label"  "lb1" 18 18 200 22 "长度 (mm):")
+      ("textbox" "len" 18 44 200 30 "100")
+      ("checkbox" "lock" 18 84 120 24 "锁定")
+      ("progress" "bar" 18 120 200 10)
+      ("button"  "ok"  220 200 92 34 "确定" "accent=#2563EB")))
+  (fdcl:ui-show dlg)
+  (fdcl:ui-layout-restore dlg)        ; 有记录就套回上次位置/尺寸
+  (fdcl:ui-values-load dlg)           ; 有记录就回填上次的值
+  ;; 批量：一次 IPC 改属性 + 进度 + 值
+  (fdcl:ui-batch dlg '(("value" "len" "120")
+                       ("set" "lb1" "enabled" "0")
+                       ("progress" "bar" 40)))
+  ;; 快照 / 回填
+  (setq snap (fdcl:ui-snapshot dlg))  ; (("len" "120") ("lock" "0") ("bar" "40"))
+  (fdcl:ui-restore dlg snap)
+  ;; 持久化
+  (fdcl:ui-values-save dlg)           ; → ...\FreePress\ui-state\参数设置.values.ini
+  (fdcl:ui-layout-save dlg)           ; → ...\FreePress\ui-state\参数设置.layout.ini
+  ;; 文件选择 / 剪贴板
+  (setq f (fdcl:ui-file dlg "open" "选择 LISP" "LISP 文件|*.lsp|所有文件|*.*" "D:\\"))
+  (fdcl:ui-clipboard "已复制")
+  (princ (fdcl:ui-clipboard))
+  (princ)
+)
+```
+
+- 持久化文件默认落在 `%AppData%\FreePress\ui-state\`：`<名称>.values.ini`（键=值，换行/反斜杠转义）
+  与 `<名称>.layout.ini`（`左,上,宽,高,窗口状态`）；「名称」省略时用窗口标题，也可传
+  `名称` 或显式文件路径（含 `\` 或 `.ini` 尾巴）。
+- 快照只含「带值控件」：`textbox` `numeric` `password` `richtext` `combobox` `listbox`
+  `checkedlist` `checkbox` `radio` `togglebutton` `autocomplete` `slider` `progress`
+  `date` `time`；按钮、标签、图片不参与。
+- 独立宿主模式下 `ui-snapshot / ui-restore / ui-batch / ui-layout-*` 都走 IPC：
+  宿主返回后 CAD 侧模型也会同步更新，表单关闭后重新保存值仍然正确。
 
 ## 设计器联动
 

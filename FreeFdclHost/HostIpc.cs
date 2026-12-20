@@ -1,12 +1,14 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
+using System.IO;
 using System.IO.Pipes;
 using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using FreePressIde.Fdcl;
 using FreePressIde.Fdcl.AutoCAD;
@@ -91,6 +93,226 @@ namespace FreeFdclHost
 
         public static FreePressIde.Fdcl.AutoCAD.FdclFormHost Form;
 
+        /// <summary>宿主进程内的提示/输入模态协议：input 取消时回传该标记，CAD 侧转成 nil。</summary>
+        internal const string CancelMarker = "\u0001cancel";
+
+        private static Window _waitWindow;
+        private static readonly List<Window> TransientWindows = new List<Window>();
+
+        /// <summary>关掉宿主里的一次性小窗（toast / 等待窗）。换表单或关表单时调用。</summary>
+        private static void CloseTransientWindows()
+        {
+            var list = new List<Window>(TransientWindows);
+            TransientWindows.Clear();
+            _waitWindow = null;
+            foreach (Window w in list)
+            {
+                try { w.Close(); } catch { }
+            }
+        }
+
+        private static void CloseWaitWindow()
+        {
+            Window w = _waitWindow;
+            _waitWindow = null;
+            if (w == null) return;
+            TransientWindows.Remove(w);
+            try { w.Close(); } catch { }
+        }
+
+        private static Window ActiveOwner(FdclFormHost form)
+        {
+            Window w = form != null ? form.Window : null;
+            return w != null && w.IsVisible ? w : null;
+        }
+
+        private static FdclTheme HostTheme(FdclFormHost form)
+        {
+            FdclTheme theme = form != null ? form.Theme : null;
+            return theme ?? FdclTheme.Current;
+        }
+
+        private static void TrackTransient(Window window, bool autoRemove = true)
+        {
+            TransientWindows.Add(window);
+            if (autoRemove)
+            {
+                window.Closed += delegate
+                {
+                    try { TransientWindows.Remove(window); } catch { }
+                    if (ReferenceEquals(_waitWindow, window)) _waitWindow = null;
+                };
+            }
+        }
+
+        /// <summary>右下角提示（宿主进程内显示，不抢焦点，1.8 秒自动消失）。</summary>
+        private static void ShowToast(FdclFormHost form, string text, string title)
+        {
+            FdclTheme theme = HostTheme(form);
+            var label = new TextBlock
+            {
+                Text = text ?? string.Empty,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = new SolidColorBrush(theme.Foreground),
+                FontSize = theme.FontSize + 1
+            };
+            var border = new Border
+            {
+                Background = new SolidColorBrush(theme.Surface),
+                BorderBrush = new SolidColorBrush(theme.Accent),
+                BorderThickness = new Thickness(0, 0, 3, 0),
+                Padding = new Thickness(14, 10, 14, 10),
+                CornerRadius = new CornerRadius(Math.Max(4, theme.Radius)),
+                Child = label,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 12,
+                    ShadowDepth = 2,
+                    Opacity = 0.18
+                }
+            };
+            var window = new Window
+            {
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Focusable = false,
+                Topmost = true,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                MaxWidth = 420,
+                Title = string.IsNullOrEmpty(title) ? "Fdcl" : title,
+                Content = border,
+                WindowStartupLocation = WindowStartupLocation.Manual
+            };
+            var area = SystemParameters.WorkArea;
+            window.Left = area.Right - 380;
+            window.Top = area.Bottom - 90;
+            Window owner = ActiveOwner(form);
+            if (owner != null)
+            {
+                try { window.Owner = owner; } catch { }
+            }
+            window.Show();
+            TrackTransient(window);
+
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+            timer.Tick += delegate
+            {
+                timer.Stop();
+                try { window.Close(); } catch { }
+            };
+            timer.Start();
+        }
+
+        /// <summary>现代风格提示框（宿主进程内，居中于当前表单）。</summary>
+        private static void ShowMessage(FdclFormHost form, string text, string title)
+        {
+            string caption = string.IsNullOrEmpty(title) ? "Fdcl" : title;
+            Window owner = ActiveOwner(form);
+            if (owner != null)
+                MessageBox.Show(owner, text ?? string.Empty, caption, MessageBoxButton.OK, MessageBoxImage.Information);
+            else
+                MessageBox.Show(text ?? string.Empty, caption, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        /// <summary>单行输入框（宿主进程内模态）。返回用户输入；取消返回 null。</summary>
+        private static string ShowInput(FdclFormHost form, string prompt, string initial)
+        {
+            FdclTheme theme = HostTheme(form);
+            var box = new TextBox { Text = initial ?? string.Empty, MinWidth = 300, Margin = new Thickness(0, 8, 0, 0) };
+            theme.Apply(box);
+
+            var ok = new Button { Content = "确定", IsDefault = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+            var cancel = new Button { Content = "取消", IsCancel = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0), Tag = "secondary" };
+            theme.Apply(ok);
+            theme.Apply(cancel);
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(ok);
+
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(new TextBlock { Text = prompt ?? string.Empty, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(theme.Foreground) });
+            panel.Children.Add(box);
+            panel.Children.Add(buttons);
+
+            var window = new Window
+            {
+                Title = "Fdcl 输入",
+                Content = panel,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                WindowStartupLocation = ActiveOwner(form) != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen
+            };
+            theme.Apply(window);
+            Window owner = ActiveOwner(form);
+            if (owner != null)
+            {
+                try { window.Owner = owner; } catch { }
+            }
+            window.Loaded += delegate { try { box.Focus(); box.SelectAll(); } catch { } };
+            bool? result = window.ShowDialog();
+            return result == true ? box.Text : null;
+        }
+
+        /// <summary>无按钮等待窗（宿主进程内，非激活显示）。</summary>
+        private static void ShowWait(FdclFormHost form, string text)
+        {
+            CloseWaitWindow();
+            FdclTheme theme = HostTheme(form);
+            var panel = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = string.IsNullOrEmpty(text) ? "处理中…" : text,
+                Foreground = new SolidColorBrush(theme.Foreground),
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            panel.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Width = 260 });
+            var border = new Border
+            {
+                Background = new SolidColorBrush(theme.Surface),
+                BorderBrush = new SolidColorBrush(theme.Accent),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(Math.Max(4, theme.Radius)),
+                Child = panel,
+                Effect = new System.Windows.Media.Effects.DropShadowEffect
+                {
+                    BlurRadius = 12,
+                    ShadowDepth = 2,
+                    Opacity = 0.18
+                }
+            };
+            var window = new Window
+            {
+                Title = "Fdcl",
+                Content = border,
+                SizeToContent = SizeToContent.WidthAndHeight,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = true,
+                Background = Brushes.Transparent,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                Topmost = true,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen
+            };
+            Window owner = ActiveOwner(form);
+            if (owner != null)
+            {
+                try
+                {
+                    window.Owner = owner;
+                    window.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                }
+                catch { }
+            }
+            window.Show();
+            _waitWindow = window;
+            TrackTransient(window);
+        }
+
         public static void Attach(Dispatcher dispatcher) { _dispatcher = dispatcher; }
 
         /// <summary>
@@ -99,6 +321,7 @@ namespace FreeFdclHost
         /// </summary>
         public static void ResetForNextForm()
         {
+            CloseTransientWindows();
             Form = null;
             NamedPipeClientStream evt;
             lock (OutGate)
@@ -412,22 +635,28 @@ namespace FreeFdclHost
                     string key = UnB64(parts[1]);
                     string prop = UnB64(parts[2]);
                     string value = UnB64(parts[3]);
-                    switch (prop)
-                    {
-                        case "value":
-                        case "text":
-                            form.WriteValue(key, value); return "ok\t1";
-                        case "enabled":
-                            form.SetEnabled(key, IsOn(value)); return "ok\t1";
-                        case "visible":
-                            form.SetVisible(key, IsOn(value)); return "ok\t1";
-                        case "focus":
-                            form.SetFocus(key); return "ok\t1";
-                        case "background":
-                            form.SetBackColor(key, value); return "ok\t1";
-                        default:
-                            return "err\tprop";
-                    }
+                    // 统一走 FdclFormHost.SetProperty（与进程内模式同一套属性口径：
+                    // value/text、enabled、visible、focus、background、foreground/color、
+                    // fontsize、tooltip、title；做不到的返回 err prop，CAD 侧回 nil）。
+                    return form.SetProperty(key, prop, value) ? "ok\t1" : "err\tprop";
+                }
+
+                case "progress":
+                {
+                    // fdcl:ui-progress：独立宿主模式下进度条只活在宿主里，CAD 侧没有 ProgressBar 可写，
+                    // 必须把值发过来。值域 0-100，宿主按范围夹紧。
+                    if (parts.Length < 3) return "err\targs";
+                    string key = UnB64(parts[1]);
+                    double value;
+                    if (!double.TryParse(UnB64(parts[2]), NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                        return "err\tvalue";
+                    var bar = form.Tile(key) as System.Windows.Controls.ProgressBar;
+                    if (bar == null) return "err\tno-progress-tile";
+                    if (value < 0) value = 0;
+                    if (value > 100) value = 100;
+                    if (bar.Maximum < 100) bar.Maximum = 100;
+                    bar.Value = value;
+                    return "ok\t1";
                 }
 
                 case "items":
@@ -496,6 +725,174 @@ namespace FreeFdclHost
                     return "ok\t1";
                 }
 
+                case "snapshot":
+                {
+                    // snapshot \t 过滤键（\u001f 分隔，空=全部带值控件）
+                    // 返回：每项 B64(key)\u001fB64(value)，记录间 \u001e
+                    string filterText = parts.Length > 1 ? UnB64(parts[1]) : string.Empty;
+                    string[] filter = string.IsNullOrEmpty(filterText)
+                        ? new string[0]
+                        : filterText.Split('\u001f');
+                    var pairs = new List<KeyValuePair<string, string>>();
+                    if (filter.Length > 0)
+                    {
+                        foreach (string key in filter)
+                        {
+                            if (string.IsNullOrEmpty(key) || !form.Tiles.ContainsKey(key)) continue;
+                            form.SyncValue(key);
+                            object raw = form.ReadValue(key);
+                            if (raw == null) continue;
+                            pairs.Add(new KeyValuePair<string, string>(key,
+                                Convert.ToString(raw, CultureInfo.InvariantCulture) ?? string.Empty));
+                        }
+                    }
+                    else
+                    {
+                        var keys = new List<string>();
+                        CollectValueKeys(form.Dialog, keys);
+                        foreach (string key in keys)
+                        {
+                            if (!form.Tiles.ContainsKey(key)) continue;
+                            form.SyncValue(key);
+                            object raw = form.ReadValue(key);
+                            if (raw == null) continue;
+                            pairs.Add(new KeyValuePair<string, string>(key,
+                                Convert.ToString(raw, CultureInfo.InvariantCulture) ?? string.Empty));
+                        }
+                    }
+                    var payload = new StringBuilder();
+                    foreach (KeyValuePair<string, string> p in pairs)
+                    {
+                        if (payload.Length > 0) payload.Append('\u001e');
+                        payload.Append(B64(p.Key)).Append('\u001f').Append(B64(p.Value));
+                    }
+                    return "ok\t" + B64(payload.ToString());
+                }
+
+                case "restore":
+                {
+                    // 每个参数一条 key\u001fvalue
+                    int applied = 0;
+                    for (int i = 1; i < parts.Length; i++)
+                    {
+                        string rec = UnB64(parts[i]);
+                        int sep = rec.IndexOf('\u001f');
+                        if (sep <= 0) continue;
+                        string key = rec.Substring(0, sep);
+                        string value = rec.Substring(sep + 1);
+                        if (!form.Tiles.ContainsKey(key)) continue;
+                        form.WriteValue(key, value);
+                        applied++;
+                    }
+                    return "ok\t" + B64(applied.ToString(CultureInfo.InvariantCulture));
+                }
+
+                case "batch":
+                {
+                    // 每个参数一条 op\u001fkey\u001fprop\u001fvalue
+                    int applied = 0;
+                    for (int i = 1; i < parts.Length; i++)
+                    {
+                        string[] f = UnB64(parts[i]).Split('\u001f');
+                        if (f.Length < 2) continue;
+                        string op = f[0], key = f[1];
+                        string prop = f.Length > 2 ? f[2] : string.Empty;
+                        string value = f.Length > 3 ? f[3] : string.Empty;
+                        if (string.IsNullOrEmpty(key) || !form.Tiles.ContainsKey(key)) continue;
+                        switch (op)
+                        {
+                            case "set":
+                                if (prop.Length > 0 && form.SetProperty(key, prop, value)) applied++;
+                                break;
+                            case "value":
+                                form.WriteValue(key, value);
+                                applied++;
+                                break;
+                            case "progress":
+                            {
+                                double v;
+                                if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) break;
+                                var bar = form.Tile(key) as System.Windows.Controls.ProgressBar;
+                                if (bar == null) break;
+                                if (v < 0) v = 0;
+                                if (v > 100) v = 100;
+                                if (bar.Maximum < 100) bar.Maximum = 100;
+                                bar.Value = v;
+                                applied++;
+                                break;
+                            }
+                        }
+                    }
+                    return "ok\t" + B64(applied.ToString(CultureInfo.InvariantCulture));
+                }
+
+                case "bounds":
+                {
+                    // 窗口几何读写：bounds \t get / bounds \t set \t L \t T \t W \t H \t state
+                    if (form.Window == null) return "err\tno-window";
+                    if (parts.Length < 2) return "err\targs";
+                    string action = UnB64(parts[1]);
+                    Window w = form.Window;
+                    if (action == "get")
+                    {
+                        int state = (int)w.WindowState;
+                        Rect b = w.WindowState == WindowState.Normal
+                            ? new Rect(w.Left, w.Top, w.Width, w.Height)
+                            : w.RestoreBounds;
+                        if (b.IsEmpty || double.IsNaN(b.Width) || double.IsNaN(b.Height) || b.Width <= 0 || b.Height <= 0)
+                            return "err\tno-bounds";
+                        string text = string.Format(CultureInfo.InvariantCulture, "{0:0.##},{1:0.##},{2:0.##},{3:0.##},{4}",
+                            b.Left, b.Top, b.Width, b.Height, state);
+                        return "ok\t" + B64(text);
+                    }
+                    if (action == "set")
+                    {
+                        if (parts.Length < 7) return "err\targs";
+                        double left, top, width, height;
+                        int state = 0;
+                        if (!double.TryParse(UnB64(parts[2]), NumberStyles.Float, CultureInfo.InvariantCulture, out left)
+                            || !double.TryParse(UnB64(parts[3]), NumberStyles.Float, CultureInfo.InvariantCulture, out top)
+                            || !double.TryParse(UnB64(parts[4]), NumberStyles.Float, CultureInfo.InvariantCulture, out width)
+                            || !double.TryParse(UnB64(parts[5]), NumberStyles.Float, CultureInfo.InvariantCulture, out height))
+                            return "err\tvalue";
+                        int.TryParse(UnB64(parts[6]), NumberStyles.Integer, CultureInfo.InvariantCulture, out state);
+                        if (width <= 0 || height <= 0 || double.IsNaN(width) || double.IsNaN(height)) return "err\tvalue";
+                        double vl = SystemParameters.VirtualScreenLeft, vt = SystemParameters.VirtualScreenTop;
+                        double vw = SystemParameters.VirtualScreenWidth, vh = SystemParameters.VirtualScreenHeight;
+                        if (vw > 0 && vh > 0)
+                        {
+                            if (width > vw) width = vw;
+                            if (height > vh) height = vh;
+                            if (width < 120) width = 120;
+                            if (height < 60) height = 60;
+                            if (left + width < vl + 80) left = vl + 80;
+                            if (left > vl + vw - 80) left = vl + vw - 80;
+                            if (top < vt) top = vt;
+                            if (top > vt + vh - 60) top = vt + vh - 60;
+                        }
+                        if (w.SizeToContent != SizeToContent.Manual) w.SizeToContent = SizeToContent.Manual;
+                        w.WindowStartupLocation = WindowStartupLocation.Manual;
+                        if (w.WindowState != WindowState.Normal) w.WindowState = WindowState.Normal;
+                        w.Left = left;
+                        w.Top = top;
+                        w.Width = width;
+                        w.Height = height;
+                        if (state == (int)WindowState.Maximized) w.WindowState = WindowState.Maximized;
+                        return "ok\t1";
+                    }
+                    return "err\targs";
+                }
+
+                case "file":
+                {
+                    string mode = parts.Length > 1 ? UnB64(parts[1]) : "open";
+                    string title = parts.Length > 2 ? UnB64(parts[2]) : string.Empty;
+                    string filter = parts.Length > 3 ? UnB64(parts[3]) : string.Empty;
+                    string initial = parts.Length > 4 ? UnB64(parts[4]) : string.Empty;
+                    string picked = PickFile(form, mode, title, filter, initial);
+                    return "ok\t" + B64(picked ?? string.Empty);
+                }
+
                 case "theme":
                 {
                     if (parts.Length < 2) return "err\targs";
@@ -515,6 +912,44 @@ namespace FreeFdclHost
                     }
                     catch (Exception ex) { return "err\t" + B64(ex.Message); }
                 }
+
+                case "toast":
+                {
+                    if (parts.Length < 2) return "err\targs";
+                    string text = UnB64(parts[1]);
+                    string title = parts.Length > 2 ? UnB64(parts[2]) : "";
+                    ShowToast(form, text, title);
+                    return "ok\t1";
+                }
+
+                case "message":
+                {
+                    if (parts.Length < 2) return "err\targs";
+                    string text = UnB64(parts[1]);
+                    string title = parts.Length > 2 ? UnB64(parts[2]) : "";
+                    ShowMessage(form, text, title);
+                    return "ok\t1";
+                }
+
+                case "input":
+                {
+                    if (parts.Length < 2) return "err\targs";
+                    string prompt = UnB64(parts[1]);
+                    string initial = parts.Length > 2 ? UnB64(parts[2]) : "";
+                    string value = ShowInput(form, prompt, initial);
+                    return value == null ? "ok\t" + B64(CancelMarker) : "ok\t" + B64(value);
+                }
+
+                case "wait":
+                {
+                    string text = parts.Length > 1 ? UnB64(parts[1]) : "";
+                    ShowWait(form, text);
+                    return "ok\t1";
+                }
+
+                case "waitend":
+                    CloseWaitWindow();
+                    return "ok\t1";
 
                 case "key":
                 {
@@ -540,6 +975,7 @@ namespace FreeFdclHost
                 {
                     string reason = parts.Length > 1 ? UnB64(parts[1]) : "close";
                     form.Close(string.IsNullOrEmpty(reason) ? "close" : reason);
+                    CloseTransientWindows();
                     return "ok\t1";
                 }
 
@@ -572,6 +1008,91 @@ namespace FreeFdclHost
                     return "ok\t" + B64(form.Tiles.Count.ToString(CultureInfo.InvariantCulture));
             }
             return "err\tunknown-command";
+        }
+
+        /// <summary>按模型布局顺序收集带值控件的键（快照口径与 CAD 侧一致）。</summary>
+        private static void CollectValueKeys(FdclControl root, List<string> keys)
+        {
+            if (root == null) return;
+            if (!string.IsNullOrEmpty(root.Key) && root.Type != FdclControlType.Dialog
+                && FdclFormHost.IsValueControlType(root.Type))
+                keys.Add(root.Key);
+            foreach (FdclControl c in root.Children) CollectValueKeys(c, keys);
+        }
+
+        private sealed class Win32Owner : System.Windows.Forms.IWin32Window
+        {
+            public IntPtr Handle { get; private set; }
+
+            public Win32Owner(Window owner)
+            {
+                if (owner == null) return;
+                try { Handle = new System.Windows.Interop.WindowInteropHelper(owner).Handle; }
+                catch { }
+            }
+        }
+
+        /// <summary>宿主进程内弹系统文件/目录对话框（模态到当前表单；用户不选返回空串）。</summary>
+        private static string PickFile(FdclFormHost form, string mode, string title, string filter, string initial)
+        {
+            string dir = string.Empty, file = string.Empty;
+            if (!string.IsNullOrEmpty(initial))
+            {
+                try
+                {
+                    string s = initial.Trim();
+                    if (Directory.Exists(s)) dir = s;
+                    else if (File.Exists(s)) { dir = Path.GetDirectoryName(s) ?? string.Empty; file = Path.GetFileName(s); }
+                    else { file = Path.GetFileName(s); dir = Path.GetDirectoryName(s) ?? string.Empty; }
+                }
+                catch { }
+            }
+            Window owner = ActiveOwner(form);
+            try
+            {
+                if (mode == "folder")
+                {
+                    using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
+                    {
+                        dlg.Description = string.IsNullOrEmpty(title) ? "选择文件夹" : title;
+                        dlg.ShowNewFolderButton = true;
+                        if (!string.IsNullOrEmpty(dir)) dlg.SelectedPath = dir;
+                        bool picked = owner != null
+                            ? dlg.ShowDialog(new Win32Owner(owner)) == System.Windows.Forms.DialogResult.OK
+                            : dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK;
+                        return picked ? dlg.SelectedPath : string.Empty;
+                    }
+                }
+                if (mode == "save")
+                {
+                    var dlg = new Microsoft.Win32.SaveFileDialog
+                    {
+                        Title = string.IsNullOrEmpty(title) ? "保存" : title,
+                        Filter = string.IsNullOrEmpty(filter) ? "所有文件|*.*" : filter,
+                        InitialDirectory = dir,
+                        FileName = file,
+                        OverwritePrompt = true
+                    };
+                    bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+                    return ok == true ? dlg.FileName : string.Empty;
+                }
+                var open = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = string.IsNullOrEmpty(title) ? "打开" : title,
+                    Filter = string.IsNullOrEmpty(filter) ? "所有文件|*.*" : filter,
+                    InitialDirectory = dir,
+                    FileName = file,
+                    CheckFileExists = true,
+                    Multiselect = false
+                };
+                bool? openOk = owner != null ? open.ShowDialog(owner) : open.ShowDialog();
+                return openOk == true ? open.FileName : string.Empty;
+            }
+            catch (Exception ex)
+            {
+                FreePressIde.Fdcl.AutoCAD.FdclSession.Log("file 对话框失败：" + ex.Message);
+                return string.Empty;
+            }
         }
 
         private static bool IsOn(string value)

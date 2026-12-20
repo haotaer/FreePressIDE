@@ -27,6 +27,20 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public static string Run()
         {
+            return RunCore(true);
+        }
+
+        /// <summary>
+        /// 无 CAD 宿主（如命令行 UiPreview.exe selftest）时使用：跳过依赖 ResultBuffer/Lisp 运行时的第 5 步，
+        /// 该步骤在 AutoCAD 进程外创建 ResultBuffer 会在释放时触发访问冲突。
+        /// </summary>
+        public static string RunHeadless()
+        {
+            return RunCore(false);
+        }
+
+        private static string RunCore(bool includeLispArgs)
+        {
             var report = new StringBuilder();
             report.AppendLine("=== Fdcl compatibility self test ===");
 
@@ -136,6 +150,12 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             // 5) ODCL 参数/报错语义（抑制弹窗，只验行为）
             report.AppendLine("5) ODCL argument semantics:");
+            if (!includeLispArgs)
+            {
+                report.AppendLine("   skipped (headless: 需在 AutoCAD 进程内执行 FDCLTEST 验证)");
+            }
+            else
+            {
             bool previousSuppress = OdclError.MessagesSuppressed;
             OdclError.MessagesSuppressed = true;
             try
@@ -158,6 +178,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             finally
             {
                 OdclError.MessagesSuppressed = previousSuppress;
+            }
             }
 
             // 6) 主题 / 绝对定位 / 动态界面
@@ -337,11 +358,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                 report.AppendLine("6) FAILED " + ex.Message);
             }
 
-            // 7) 530 个官方 dcl-* 的覆盖度
+            // 7) 运行时 dcl-* 函数表覆盖度（850 个运行时名覆盖官方 877 个 dcl-*：
+            //    含 320 个 Control-Get/Set<Prop> 属性访问器）
             report.AppendLine("7) dcl coverage:");
             try
             {
-                const int Expected = 530;
+                const int Expected = 850;
                 int total = OdclFunctionTable.Count;
                 string shims = FdclExtension.BuildDclShims();
                 var covered = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -518,7 +540,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                     ? (System.IO.Directory.GetFiles(dir10, "*.odcl").Length > 0
                         ? System.IO.Directory.GetFiles(dir10, "*.odcl")[0] : null)
                     : null;
-                if (sample == null)
+                if (sample10 == null)
                 {
                     report.AppendLine("   skip: 没有样本 .odcl");
                 }
@@ -738,6 +760,522 @@ namespace FreePressIde.Fdcl.AutoCAD
             catch (Exception ex)
             {
                 report.AppendLine("16) license FAILED " + ex.Message);
+            }
+
+            // 17) 独立界面宿主（FreeFdclHost）的属性设置：ui-set 走宿主 IPC 后的同一实现
+            try
+            {
+                var pdlg = new FdclControl(FdclControlType.Dialog) { Name = "PropTest", Key = "PropTest" };
+                pdlg.Set("Width", 260.0);
+                pdlg.Set("Height", 160.0);
+                var txt = new FdclControl(FdclControlType.TextBox) { Name = "txt", Key = "txt" };
+                txt.Set("Left", 10.0); txt.Set("Top", 10.0); txt.Set("Width", 160.0); txt.Set("Height", 24.0);
+                pdlg.AddChild(txt);
+                var pd = new FdclDocument();
+                pd.Dialogs.Add(pdlg);
+                var ph = new FdclFormHost { ProjectKey = "PropTest", FormName = "PropTest", Dialog = pdlg };
+                FdclUiBuilder.Build(pdlg, ph);
+
+                System.Windows.FrameworkElement txtEl = ph.Tile("txt");
+                var txtCtrl = txtEl as System.Windows.Controls.Control;
+                bool valueOk = ph.SetProperty("txt", "value", "abc") && txtEl is System.Windows.Controls.TextBox
+                               && ((System.Windows.Controls.TextBox)txtEl).Text == "abc";
+                bool enabledOk = ph.SetProperty("txt", "enabled", "0") && !ph.IsTileEnabled("txt")
+                                 && ph.SetProperty("txt", "enabled", "1") && ph.IsTileEnabled("txt");
+                bool visibleOk = ph.SetProperty("txt", "visible", "0") && !ph.IsTileVisible("txt")
+                                 && ph.SetProperty("txt", "visible", "1") && ph.IsTileVisible("txt");
+                bool fgOk = ph.SetProperty("txt", "foreground", "#FF0000") && txtCtrl != null
+                            && txtCtrl.Foreground is System.Windows.Media.SolidColorBrush
+                            && ((System.Windows.Media.SolidColorBrush)txtCtrl.Foreground).Color == System.Windows.Media.Colors.Red;
+                bool fontOk = ph.SetProperty("txt", "fontsize", "14") && txtCtrl != null
+                              && Math.Abs(txtCtrl.FontSize - 14) < 0.01;
+                bool tipOk = ph.SetProperty("txt", "tooltip", "提示")
+                             && string.Equals(System.Windows.Controls.ToolTipService.GetToolTip(txtEl) as string, "提示");
+                bool unknownRejected = !ph.SetProperty("txt", "no_such_prop", "1");
+                bool missingRejected = !ph.SetProperty("nope", "enabled", "1");
+                bool allOk = txtEl != null && valueOk && enabledOk && visibleOk && fgOk && fontOk && tipOk
+                             && unknownRejected && missingRejected;
+                report.AppendLine("17) host ui-set: " + (allOk ? "OK" : "FAILED")
+                                  + " (value=" + valueOk + " enabled=" + enabledOk + " visible=" + visibleOk
+                                  + " fg=" + fgOk + " font=" + fontOk + " tooltip=" + tipOk
+                                  + " unknown-rejected=" + unknownRejected + " missing-rejected=" + missingRejected + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("17) host ui-set FAILED " + ex.Message);
+            }
+
+            // 18) 动态界面状态层：快照/回填、值文件往返、窗口几何解析
+            try
+            {
+                var dlg18 = new FdclControl(FdclControlType.Dialog) { Name = "StateTest", Key = "StateTest" };
+                dlg18.Set("Width", 300.0);
+                dlg18.Set("Height", 180.0);
+                var t18 = new FdclControl(FdclControlType.TextBox) { Name = "txt", Key = "txt" };
+                t18.Set("Left", 10.0); t18.Set("Top", 10.0); t18.Set("Width", 160.0); t18.Set("Height", 24.0);
+                t18.Set("Value", "初始");
+                dlg18.AddChild(t18);
+                var c18 = new FdclControl(FdclControlType.CheckBox) { Name = "chk", Key = "chk" };
+                c18.Set("Left", 10.0); c18.Set("Top", 44.0); c18.Set("Width", 120.0); c18.Set("Height", 24.0);
+                dlg18.AddChild(c18);
+                var r18 = new FdclControl(FdclControlType.RichTextBox) { Name = "rch", Key = "rch" };
+                r18.Set("Left", 10.0); r18.Set("Top", 74.0); r18.Set("Width", 160.0); r18.Set("Height", 60.0);
+                dlg18.AddChild(r18);
+                var l18 = new FdclControl(FdclControlType.Label) { Name = "lbl", Key = "lbl" };
+                l18.Set("Label", "标签");
+                dlg18.AddChild(l18);
+
+                var h18 = new FdclFormHost { ProjectKey = "StateTest", FormName = "StateTest", Dialog = dlg18 };
+                FdclUiBuilder.Build(dlg18, h18);
+
+                h18.SetProperty("txt", "value", "第一行\n第二行\\尾");
+                h18.SetProperty("chk", "value", "1");
+                h18.SetProperty("rch", "value", "富文本");
+
+                List<KeyValuePair<string, string>> snap = FdclUiApi.SnapshotHost(h18);
+                Func<string, string> pick = delegate(string k)
+                {
+                    foreach (KeyValuePair<string, string> p in snap)
+                        if (string.Equals(p.Key, k, StringComparison.OrdinalIgnoreCase)) return p.Value;
+                    return null;
+                };
+                bool snapOk = pick("txt") == "第一行\n第二行\\尾" && pick("chk") == "1"
+                              && pick("rch") == "富文本" && pick("lbl") == null;
+
+                int restored = FdclUiApi.RestoreHost(h18, new[]
+                {
+                    new KeyValuePair<string, string>("txt", "回填值"),
+                    new KeyValuePair<string, string>("chk", "0"),
+                    new KeyValuePair<string, string>("nope", "x")
+                });
+                bool restoreOk = restored == 2
+                                 && Convert.ToString(h18.ReadValue("txt")) == "回填值"
+                                 && Convert.ToString(h18.ReadValue("chk")) == "0";
+
+                string tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+                    "fdcl-selftest-" + Guid.NewGuid().ToString("N") + ".ini");
+                string err18;
+                bool saved = FdclUiApi.SavePairsFile(tmp, snap, out err18);
+                List<KeyValuePair<string, string>> loaded = null;
+                bool loadedOk = saved && FdclUiApi.LoadPairsFile(tmp, out loaded, out err18);
+                bool roundtrip = loadedOk && loaded.Count == snap.Count;
+                if (roundtrip)
+                {
+                    for (int i = 0; i < snap.Count; i++)
+                    {
+                        if (loaded[i].Key != snap[i].Key || loaded[i].Value != snap[i].Value)
+                        {
+                            roundtrip = false;
+                            break;
+                        }
+                    }
+                }
+                try { System.IO.File.Delete(tmp); } catch { }
+
+                double gl, gt, gw, gh;
+                int gs;
+                bool boundsOk = FdclUiApi.TryParseBounds("100,80,420.5,300,2", out gl, out gt, out gw, out gh, out gs)
+                                && Math.Abs(gl - 100) < 0.001 && Math.Abs(gw - 420.5) < 0.001 && gs == 2
+                                && !FdclUiApi.TryParseBounds("oops", out gl, out gt, out gw, out gh, out gs)
+                                && !FdclUiApi.TryParseBounds("10,10,0,50", out gl, out gt, out gw, out gh, out gs);
+
+                bool all18 = snapOk && restoreOk && roundtrip && boundsOk;
+                report.AppendLine("18) ui state layer: " + (all18 ? "OK" : "FAILED")
+                                  + " (snapshot=" + snapOk + " restore=" + restoreOk
+                                  + " values-file=" + roundtrip + " bounds=" + boundsOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("18) ui state layer FAILED " + ex.Message);
+            }
+
+            // 19) CAD 互动扩展：纯参数解析与无文档安全退化
+            try
+            {
+                double px, py, pz;
+                bool pointOk = FdclCadApi.ParsePoint("12.5,-3.25", out px, out py, out pz)
+                               && Math.Abs(px - 12.5) < 1e-9 && Math.Abs(py + 3.25) < 1e-9 && Math.Abs(pz) < 1e-9
+                               && FdclCadApi.ParsePoint("1, 2, 3", out px, out py, out pz)
+                               && Math.Abs(pz - 3) < 1e-9
+                               && !FdclCadApi.ParsePoint("oops", out px, out py, out pz)
+                               && !FdclCadApi.ParsePoint("1", out px, out py, out pz);
+
+                short ci;
+                bool colorOk = FdclCadApi.TryParseColor("5", out ci) && ci == 5
+                               && FdclCadApi.TryParseColor("ByLayer", out ci) && ci == 256
+                               && FdclCadApi.TryParseColor("ByBlock", out ci) && ci == 0
+                               && !FdclCadApi.TryParseColor("999", out ci)
+                               && !FdclCadApi.TryParseColor("abc", out ci);
+
+                bool typeOk = FdclCadApi.WildcardMatch("Line", "L*")
+                              && FdclCadApi.WildcardMatch("DBText", "*text")
+                              && !FdclCadApi.WildcardMatch("Line", "CIRCLE")
+                              && FdclCadApi.MatchesType("Line", "LINE")
+                              && FdclCadApi.MatchesType("DBText", "TEXT")
+                              && FdclCadApi.MatchesType("BlockReference", "INSERT,MTEXT")
+                              && !FdclCadApi.MatchesType("Circle", "L*")
+                              && !FdclCadApi.MatchesType("Circle", "*text");
+
+                // 没有 CAD 文档时原语应安全返回 nil，不抛异常
+                bool safeOk = FdclCadApi.CadInfo(null) == null
+                              && FdclCadApi.CadEntity(null) == null
+                              && FdclCadApi.CadLayers(null) == null;
+
+                bool all19 = pointOk && colorOk && typeOk && safeOk;
+                report.AppendLine("19) cad interaction: " + (all19 ? "OK" : "FAILED")
+                                  + " (point=" + pointOk + " color=" + colorOk
+                                  + " type=" + typeOk + " safe=" + safeOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("19) cad interaction FAILED " + ex.Message);
+            }
+
+            // 20) CAD 互动扩展 v2：过滤条件解析 / 角度规范化 / 新原语无文档安全退化
+            try
+            {
+                string k, v;
+                bool kvOk = FdclCadApi.TryParseKeyValue("type=LINE,*TEXT", out k, out v)
+                            && k == "type" && v == "LINE,*TEXT"
+                            && FdclCadApi.TryParseKeyValue(" space = all ", out k, out v)
+                            && k == "space" && v == "all"
+                            && !FdclCadApi.TryParseKeyValue("plain", out k, out v)
+                            && !FdclCadApi.TryParseKeyValue("=x", out k, out v)
+                            && !FdclCadApi.TryParseKeyValue("type=", out k, out v);
+
+                bool listOk = FdclCadApi.MatchesList("WALLS-1", "0,L*,WALLS*")
+                              && FdclCadApi.MatchesList("Layer1", "0,Layer?")
+                              && !FdclCadApi.MatchesList("Layer10", "0,Layer?")
+                              && !FdclCadApi.MatchesList("WALLS", "0,DOOR")
+                              && FdclCadApi.MatchesList("anything", null);
+
+                bool protOk = FdclCadApi.IsProtectedBlockName("*Model_Space")
+                              && FdclCadApi.IsProtectedBlockName("*Paper_Space0")
+                              && FdclCadApi.IsProtectedBlockName("")
+                              && !FdclCadApi.IsProtectedBlockName("MyBlock");
+
+                double sr, er, sr2, er2;
+                bool angOk = FdclCadApi.TryNormalizeArcAngles(0, 90, out sr, out er)
+                             && Math.Abs(sr) < 1e-9 && Math.Abs(er - Math.PI / 2) < 1e-9
+                             && FdclCadApi.TryNormalizeArcAngles(350, 10, out sr2, out er2)
+                             && Math.Abs(sr2 - 350.0 * Math.PI / 180.0) < 1e-9
+                             && Math.Abs(er2 - 370.0 * Math.PI / 180.0) < 1e-9
+                             && !FdclCadApi.TryNormalizeArcAngles(double.NaN, 10, out sr, out er);
+
+                bool safeOk = FdclCadApi.CadFind(null) == null
+                              && FdclCadApi.CadSelectWindow(null) == null
+                              && FdclCadApi.CadSelectPolygon(null) == null
+                              && FdclCadApi.CadAddMText(null) == null
+                              && FdclCadApi.CadAddPolyline(null) == null
+                              && FdclCadApi.CadAddArc(null) == null
+                              && FdclCadApi.CadAddPoint(null) == null
+                              && FdclCadApi.CadAddEllipse(null) == null
+                              && FdclCadApi.CadMove(null) == null
+                              && FdclCadApi.CadCopy(null) == null
+                              && FdclCadApi.CadRotate(null) == null
+                              && FdclCadApi.CadScale(null) == null
+                              && FdclCadApi.CadMirror(null) == null
+                              && FdclCadApi.CadExplode(null) == null
+                              && FdclCadApi.CadBlockInfo(null) == null
+                              && FdclCadApi.CadBlockCreate(null) == null
+                              && FdclCadApi.CadBlockDelete(null) == null
+                              && FdclCadApi.CadAttribs(null) == null
+                              && FdclCadApi.CadAttribSet(null) == null
+                              && FdclCadApi.CadXDataSet(null) == null
+                              && FdclCadApi.CadXDataGet(null) == null
+                              && FdclCadApi.CadXDataClear(null) == null
+                              && FdclCadApi.CadLinetypes(null) == null
+                              && FdclCadApi.CadLinetypeLoad(null) == null
+                              && FdclCadApi.CadTextStyles(null) == null
+                              && FdclCadApi.CadDimStyles(null) == null
+                              && FdclCadApi.CadLayerRename(null) == null
+                              && FdclCadApi.CadLayouts(null) == null
+                              && FdclCadApi.CadLayout(null) == null
+                              && FdclCadApi.CadView(null) == null
+                              && FdclCadApi.CadViewSet(null) == null
+                              && FdclCadApi.CadOpen(null) == null
+                              && FdclCadApi.CadSaveAs(null) == null;
+
+                bool all20 = kvOk && listOk && protOk && angOk && safeOk;
+                report.AppendLine("20) cad interaction v2: " + (all20 ? "OK" : "FAILED")
+                                  + " (kv=" + kvOk + " list=" + listOk + " protected=" + protOk
+                                  + " angles=" + angOk + " safe=" + safeOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("20) cad interaction v2 FAILED " + ex.Message);
+            }
+
+            // 21) 性能与 CAD 互动扩展 v3：通配线性匹配语义 / 几何辅助 / 新原语无文档安全退化
+            try
+            {
+                bool wildOk = FdclCadApi.WildcardMatch("Line", "L*")
+                              && FdclCadApi.WildcardMatch("Line", "*e")
+                              && FdclCadApi.WildcardMatch("Line", "*i*")
+                              && FdclCadApi.WildcardMatch("abc", "a*b*c")
+                              && FdclCadApi.WildcardMatch("aaa", "a*a*a")
+                              && FdclCadApi.WildcardMatch("ABC", "abc")
+                              && FdclCadApi.WildcardMatch("a.b", "a?b")
+                              && FdclCadApi.WildcardMatch("Layer(1)", "Layer(?)")
+                              && !FdclCadApi.WildcardMatch("ab", "a*b*c")
+                              && !FdclCadApi.WildcardMatch("axb", "a.b")
+                              && !FdclCadApi.WildcardMatch("Line", "")
+                              && !FdclCadApi.WildcardMatch("", "*")
+                              && !FdclCadApi.WildcardMatch("a\nb", "a*")
+                              && !FdclCadApi.WildcardMatch("a\nb", "a?b")
+                              && FdclCadApi.MatchesList("WALLS-1", "0,L*,WALLS*")
+                              && !FdclCadApi.MatchesList("X", ",,")
+                              && FdclCadApi.MatchesType("Line", "line")
+                              && !FdclCadApi.MatchesType("Circle", "L*");
+
+                double deg;
+                double px, py, mx, my;
+                bool geomOk = Math.Abs(FdclCadApi.GeomDist(0, 0, 3, 4) - 5.0) < 1e-9
+                              && FdclCadApi.TryGeomAngle(0, 0, 1, 0, out deg) && Math.Abs(deg) < 1e-9
+                              && FdclCadApi.TryGeomAngle(0, 0, 0, 1, out deg) && Math.Abs(deg - 90) < 1e-9
+                              && FdclCadApi.TryGeomAngle(0, 0, -1, 0, out deg) && Math.Abs(deg - 180) < 1e-9
+                              && FdclCadApi.TryGeomAngle(0, 0, 0, -1, out deg) && Math.Abs(deg - 270) < 1e-9
+                              && FdclCadApi.TryGeomAngle(0, 0, 1, 1, out deg) && Math.Abs(deg - 45) < 1e-9
+                              && !FdclCadApi.TryGeomAngle(1, 1, 1, 1, out deg);
+                FdclCadApi.GeomPolar(0, 0, 90, 10, out px, out py);
+                geomOk = geomOk && Math.Abs(px) < 1e-9 && Math.Abs(py - 10) < 1e-9;
+                FdclCadApi.GeomPolar(5, 5, 180, 5, out px, out py);
+                geomOk = geomOk && Math.Abs(px) < 1e-9 && Math.Abs(py - 5) < 1e-9;
+                FdclCadApi.GeomMid(0, 0, 4, 6, out mx, out my);
+                geomOk = geomOk && Math.Abs(mx - 2) < 1e-9 && Math.Abs(my - 3) < 1e-9;
+
+                bool safeOk = FdclCadApi.CadGeomDist(null) == null
+                              && FdclCadApi.CadGeomAngle(null) == null
+                              && FdclCadApi.CadGeomPolar(null) == null
+                              && FdclCadApi.CadGeomMid(null) == null
+                              && FdclCadApi.CadAddDimLinear(null) == null
+                              && FdclCadApi.CadAddDimAligned(null) == null
+                              && FdclCadApi.CadAddDimRadial(null) == null
+                              && FdclCadApi.CadEntityBounds(null) == null
+                              && FdclCadApi.CadReplaceText(null) == null
+                              && FdclCadApi.CadSetLayer(null) == null
+                              && FdclCadApi.CadBlockRename(null) == null
+                              && FdclCadApi.CadBlockEntities(null) == null
+                              && FdclCadApi.CadXrefs(null) == null
+                              && FdclCadApi.CadXrefAttach(null) == null
+                              && FdclCadApi.CadXrefDetach(null) == null
+                              && FdclIpc.Request(null, "ping") == null;
+
+                bool all21 = wildOk && geomOk && safeOk;
+                report.AppendLine("21) cad interaction v3 + perf: " + (all21 ? "OK" : "FAILED")
+                                  + " (wildcard=" + wildOk + " geom=" + geomOk + " safe=" + safeOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("21) cad interaction v3 + perf FAILED " + ex.Message);
+            }
+
+            // 22) IPC 常驻回执读线程：连续请求复用同一读线程、错误回执、并发串行、断管即返
+            try
+            {
+                string pipe = "fdcl-selftest-" + Guid.NewGuid().ToString("N");
+                var server = new System.IO.Pipes.NamedPipeServerStream(pipe, System.IO.Pipes.PipeDirection.InOut, 1);
+                var client = new System.IO.Pipes.NamedPipeClientStream(".", pipe, System.IO.Pipes.PipeDirection.InOut);
+                var serverThread = new System.Threading.Thread(delegate ()
+                {
+                    try
+                    {
+                        server.WaitForConnection();
+                        using (var r = new System.IO.StreamReader(server, Encoding.UTF8))
+                        using (var w = new System.IO.StreamWriter(server, new UTF8Encoding(false)))
+                        {
+                            w.AutoFlush = true;
+                            string line;
+                            while ((line = r.ReadLine()) != null)
+                            {
+                                string[] parts = line.Split('\t');
+                                if (parts[0] == "echo" && parts.Length > 1)
+                                    w.WriteLine("ok\t" + FdclIpc.B64(FdclIpc.UnB64(parts[1])));
+                                else if (parts[0] == "no") w.WriteLine("err\tnope");
+                                else if (parts[0] == "bye") { w.WriteLine("ok\t" + FdclIpc.B64("bye")); break; }
+                                else w.WriteLine("ok");
+                            }
+                        }
+                    }
+                    catch { }
+                });
+                serverThread.IsBackground = true;
+                serverThread.Start();
+                client.Connect(3000);
+
+                var fake = new FdclIpcForm();
+                fake.Req = client;
+                fake.ReqReader = new System.IO.StreamReader(client, Encoding.UTF8);
+                fake.ReqWriter = new System.IO.StreamWriter(client, new UTF8Encoding(false)) { AutoFlush = true };
+                FdclIpc.StartReplyPump(fake, "fdcl-rpl-selftest");
+
+                bool echoOk = true;
+                for (int i = 0; i < 50; i++)
+                {
+                    string want = "v" + i;
+                    if (FdclIpc.Request(fake, "echo", want) != want) { echoOk = false; break; }
+                }
+                bool errOk = FdclIpc.Request(fake, "no") == null && FdclIpc.Request(fake, "other") == "";
+
+                int bad = 0;
+                System.Threading.ThreadStart worker = delegate ()
+                {
+                    string prefix = System.Threading.Thread.CurrentThread.Name;
+                    for (int i = 0; i < 30; i++)
+                    {
+                        string want = prefix + i;
+                        if (FdclIpc.Request(fake, "echo", want) != want)
+                            System.Threading.Interlocked.Increment(ref bad);
+                    }
+                };
+                var t1 = new System.Threading.Thread(worker) { Name = "a" };
+                var t2 = new System.Threading.Thread(worker) { Name = "b" };
+                t1.Start();
+                t2.Start();
+                t1.Join(8000);
+                t2.Join(8000);
+                bool parallelOk = bad == 0;
+
+                bool byeOk = FdclIpc.Request(fake, "bye") == "bye";
+                // 服务端关管后请求应立即返回 nil（写失败不再白等 1.8s 超时）
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                bool afterClose = FdclIpc.Request(fake, "echo", "late") == null;
+                long elapsed = watch.ElapsedMilliseconds;
+                bool deadOk = byeOk && afterClose && elapsed < 800;
+                // 释放表单后常驻读线程应能立刻退出，不留悬挂线程
+                try { fake.Dispose(); } catch { }
+                bool pumpStopped = fake.ReplyThread != null && fake.ReplyThread.Join(1500);
+                try { serverThread.Join(1000); } catch { }
+                try { server.Close(); } catch { }
+
+                bool all22 = echoOk && errOk && parallelOk && deadOk && pumpStopped;
+                report.AppendLine("22) ipc reply pump: " + (all22 ? "OK" : "FAILED")
+                                  + " (echo=" + echoOk + " err=" + errOk + " parallel=" + parallelOk
+                                  + " closed=" + deadOk + " afterCloseMs=" + elapsed
+                                  + " stopped=" + pumpStopped + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("22) ipc reply pump FAILED " + ex.Message);
+            }
+
+            // 23) Control 属性访问器（官方 320 个 Control-Get<Prop>/Control-Set<Prop>）
+            try
+            {
+                var d23 = new FdclControl(FdclControlType.Dialog) { Name = "PropApiTest", Key = "PropApiTest" };
+                d23.Set("Width", 320.0);
+                d23.Set("Height", 220.0);
+                var t23 = new FdclControl(FdclControlType.TextBox) { Name = "txt", Key = "txt" };
+                t23.Set("Left", 10.0); t23.Set("Top", 10.0); t23.Set("Width", 160.0); t23.Set("Height", 24.0);
+                d23.AddChild(t23);
+                var c23 = new FdclControl(FdclControlType.CheckBox) { Name = "chk", Key = "chk" };
+                c23.Set("Left", 10.0); c23.Set("Top", 40.0); c23.Set("Width", 120.0); c23.Set("Height", 24.0);
+                d23.AddChild(c23);
+                var cb23 = new FdclControl(FdclControlType.ComboBox) { Name = "cbo", Key = "cbo" };
+                cb23.Set("Left", 10.0); cb23.Set("Top", 70.0); cb23.Set("Width", 160.0); cb23.Set("Height", 24.0);
+                d23.AddChild(cb23);
+                var b23 = new FdclControl(FdclControlType.Button) { Name = "btn", Key = "btn" };
+                b23.Set("Left", 10.0); b23.Set("Top", 100.0); b23.Set("Width", 100.0); b23.Set("Height", 26.0);
+                b23.Set("Label", "确定");
+                d23.AddChild(b23);
+
+                var h23 = new FdclFormHost { ProjectKey = "PropApiTest", FormName = "PropApiTest", Dialog = d23 };
+                FdclUiBuilder.Build(d23, h23);
+                FrameworkElement txt23 = h23.Tile("txt");
+                FrameworkElement chk23 = h23.Tile("chk");
+                FrameworkElement cbo23 = h23.Tile("cbo");
+                FrameworkElement btn23 = h23.Tile("btn");
+
+                object v;
+                bool knownOk = FdclControlProps.IsKnown("BackColor") && FdclControlProps.IsKnown("ToolTip")
+                               && FdclControlProps.IsKnown("Property") && !FdclControlProps.IsKnown("NoSuchProp")
+                               && FdclControlProps.KnownCount == 161;
+
+                bool textOk = FdclControlProps.TrySet(h23, "txt", txt23, "Text", "hello")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "Text", out v)
+                              && Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) == "hello";
+
+                bool enabledOk = FdclControlProps.TrySet(h23, "txt", txt23, "Enabled", "0")
+                                 && FdclControlProps.TryGet(h23, "txt", txt23, "Enabled", out v) && !Convert.ToBoolean(v)
+                                 && !h23.IsTileEnabled("txt")
+                                 && FdclControlProps.TrySet(h23, "txt", txt23, "Enabled", "1")
+                                 && FdclControlProps.TryGet(h23, "txt", txt23, "Enabled", out v) && Convert.ToBoolean(v);
+
+                bool visibleOk = FdclControlProps.TrySet(h23, "txt", txt23, "Visible", "0")
+                                 && FdclControlProps.TryGet(h23, "txt", txt23, "Visible", out v) && !Convert.ToBoolean(v)
+                                 && !h23.IsTileVisible("txt")
+                                 && FdclControlProps.TrySet(h23, "txt", txt23, "Visible", "1")
+                                 && FdclControlProps.TryGet(h23, "txt", txt23, "Visible", out v) && Convert.ToBoolean(v);
+
+                bool colorOk = FdclControlProps.TrySet(h23, "txt", txt23, "BackColor", "#FF0000")
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "BackColor", out v)
+                               && (Convert.ToString(v) ?? string.Empty).IndexOf("FF0000", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                bool fontOk = FdclControlProps.TrySet(h23, "txt", txt23, "FontSize", "16")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "FontSize", out v) && Convert.ToInt32(v) == 16
+                              && FdclControlProps.TrySet(h23, "txt", txt23, "FontBold", "1")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "FontBold", out v) && Convert.ToBoolean(v)
+                              && !FdclControlProps.TrySet(h23, "txt", txt23, "FontSize", "abc");
+
+                bool miscOk = FdclControlProps.TrySet(h23, "txt", txt23, "ReadOnly", "1")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "ReadOnly", out v) && Convert.ToBoolean(v)
+                              && FdclControlProps.TrySet(h23, "txt", txt23, "TextLimit", "32")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "TextLimit", out v) && Convert.ToInt32(v) == 32
+                              && FdclControlProps.TrySet(h23, "txt", txt23, "Left", "25")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "Left", out v) && Convert.ToInt32(v) == 25
+                              && FdclControlProps.TrySet(h23, "txt", txt23, "ToolTip", "提示")
+                              && FdclControlProps.TryGet(h23, "txt", txt23, "ToolTip", out v)
+                              && string.Equals(Convert.ToString(v), "提示");
+
+                bool checkOk = FdclControlProps.TrySet(h23, "chk", chk23, "Value", "1")
+                               && FdclControlProps.TryGet(h23, "chk", chk23, "Value", out v) && Convert.ToInt32(v) == 1;
+
+                bool listOk = FdclControlProps.TrySet(h23, "cbo", cbo23, "List", new List<string> { "a", "b" })
+                              && FdclControlProps.TryGet(h23, "cbo", cbo23, "List", out v)
+                              && v is IList<string> && ((IList<string>)v).Count == 2 && ((IList<string>)v)[1] == "b";
+
+                bool buttonOk = FdclControlProps.TrySet(h23, "btn", btn23, "Caption", "确定X")
+                                && FdclControlProps.TryGet(h23, "btn", btn23, "Caption", out v)
+                                && string.Equals(Convert.ToString(v), "确定X");
+
+                bool stateOk = FdclControlProps.TrySet(h23, "txt", txt23, "TabStyle", "3")
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "TabStyle", out v) && Convert.ToInt32(v) == 3
+                               && FdclControlProps.TrySet(h23, "txt", txt23, "MultiRow", "1")
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "MultiRow", out v) && Convert.ToBoolean(v)
+                               && FdclControlProps.TrySet(h23, "txt", txt23, "HatchScale", "1.5")
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "HatchScale", out v) && Math.Abs(Convert.ToDouble(v) - 1.5) < 0.001
+                               && FdclControlProps.TrySet(h23, "txt", txt23, "ColumnCaptionList", new List<string> { "X", "Y" })
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "ColumnCaptionList", out v)
+                               && v is IList<string> && ((IList<string>)v).Count == 2
+                               && FdclControlProps.TrySet(h23, "txt", txt23, "Picture", "7")
+                               && FdclControlProps.TryGet(h23, "txt", txt23, "Picture", out v) && Convert.ToInt32(v) == 7
+                               && !FdclControlProps.TrySet(h23, "txt", txt23, "NoSuchProp", "1");
+
+                string shims = FdclExtension.BuildDclShims();
+                string listShim = null;
+                foreach (string line in shims.Split('\n'))
+                    if (line.StartsWith("(defun dcl-Control-GetTabCaptionList (", StringComparison.Ordinal)) listShim = line;
+                bool shimOk = shims.Contains("(defun dcl-Control-GetBackColor (")
+                              && shims.Contains("(fdcl:_g '(lambda () (fdcl:dcl \"Control-GetBackColor\"")
+                              && shims.Contains("(defun dcl-Control-SetFontBold (")
+                              && shims.Contains("(defun dcl-Control-GetProperty (")
+                              && shims.Contains("(defun dcl-Control-SetProperty (")
+                              && listShim != null && !listShim.Contains("fdcl:_g")
+                              && !shims.Contains("(defun dcl-Control-GetText (")
+                              && !shims.Contains("(defun dcl-Control-SetText (");
+
+                bool all23 = txt23 != null && chk23 != null && cbo23 != null && btn23 != null
+                             && knownOk && textOk && enabledOk && visibleOk && colorOk && fontOk
+                             && miscOk && checkOk && listOk && buttonOk && stateOk && shimOk;
+                report.AppendLine("23) control props: " + (all23 ? "OK" : "FAILED")
+                                  + " (known=" + knownOk + " text=" + textOk + " enabled=" + enabledOk
+                                  + " visible=" + visibleOk + " color=" + colorOk + " font=" + fontOk
+                                  + " misc=" + miscOk + " check=" + checkOk + " list=" + listOk
+                                  + " button=" + buttonOk + " state=" + stateOk + " shim=" + shimOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("23) control props FAILED " + ex.Message);
             }
 
             report.AppendLine("=== done ===");

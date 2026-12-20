@@ -30,7 +30,7 @@ namespace FreePressIde.Fdcl.AutoCAD
     /// 坐标是 DIP（1/96 英寸），和 ODCL 一致；主题、圆角、强调色、内边距是
     /// Fdcl 专有扩展，DCL/ODCL 里没有这些概念。
     /// </summary>
-    public static class FdclUiApi
+    public static partial class FdclUiApi
     {
         private sealed class UiForm
         {
@@ -54,6 +54,34 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static readonly Dictionary<string, UiForm> Forms =
             new Dictionary<string, UiForm>(StringComparer.OrdinalIgnoreCase);
         private static int _seq;
+
+        /// <summary>宿主 input 取消标记（与 FreeFdclHost.HostIpc.CancelMarker 同一值）。</summary>
+        private const string HostCancelMarker = "\u0001cancel";
+
+        /// <summary>当前等待窗所在的宿主连接（ui-wait 记录，ui-wait-end 关闭）。</summary>
+        private static FdclIpcForm _waitIpc;
+
+        /// <summary>上次命中的存活宿主连接（提示/输入/等待高频调用时免去遍历哈希表与进程探测）。</summary>
+        private static FdclIpcForm _liveIpcCache;
+
+        /// <summary>找一个还活着的独立宿主连接（提示/输入/等待等全局小窗走它）。</summary>
+        private static FdclIpcForm FindLiveIpc()
+        {
+            FdclIpcForm cached = _liveIpcCache;
+            if (cached != null && !cached.Closed && cached.ReqWriter != null
+                && (cached.Process == null || !cached.Process.HasExited))
+                return cached;
+            _liveIpcCache = null;
+            foreach (UiForm f in Forms.Values)
+            {
+                if (f.Ipc != null && f.Ipc.IsAlive && !f.Ipc.Closed)
+                {
+                    _liveIpcCache = f.Ipc;
+                    return f.Ipc;
+                }
+            }
+            return null;
+        }
 
         /// <summary>
         /// (fdcl:ui-isolation) / (fdcl:ui-isolation "inline"|"process")
@@ -384,19 +412,21 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             if (form.Ipc != null && form.Ipc.IsAlive)
             {
-                string prop = name.ToLowerInvariant();
-                if (prop == "value" || prop == "text" || prop == "enabled"
-                    || prop == "visible" || prop == "focus" || prop == "background")
+                // 属性统一转给宿主走 FdclFormHost.SetProperty（与进程内口径一致），
+                // 不再只放行 5 个属性、其余一律"暂不支持"。
+                string prop = name.Trim().ToLowerInvariant();
+                bool ok = FdclIpc.Request(form.Ipc, "set", key, prop, value) != null;
+                if (ok && (prop == "value" || prop == "text"))
+                    form.Ipc.FinalValues[key] = value;
+                FdclControl target = FindControl(form.Dialog, key);
+                if (ok && target != null) target.Set(name, value);
+                if (!ok)
                 {
-                    bool ok = FdclIpc.Request(form.Ipc, "set", key, prop, value) != null;
-                    if (ok && (prop == "value" || prop == "text"))
-                        form.Ipc.FinalValues[key] = value;
-                    FdclControl target = FindControl(form.Dialog, key);
-                    if (target != null) target.Set(name, value);
-                    return ok ? Lisp.ToT() : Lisp.ToNil();
+                    // 宿主不支持该属性 / 控件不在宿主里：明确回 nil，不静默假装成功
+                    Lisp.Write("; fdcl:ui-set: 宿主不支持属性或控件不存在：" + name + " / " + key);
+                    return Lisp.ToNil();
                 }
-                Lisp.Write("; fdcl:ui-set: 独立界面模式下暂不支持属性 " + name);
-                return Lisp.ToNil();
+                return Lisp.ToT();
             }
 
             if (form.Host == null || !form.Host.IsAlive)
@@ -779,12 +809,24 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (!a.TakeText(out formKey)) return Lisp.ToNil();
             if (!a.TakeText(out key)) return Lisp.ToNil();
             UiForm form;
-            if (!Forms.TryGetValue(formKey, out form) || form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
-            var bar = form.Host.Tile(key) as ProgressBar;
-            if (bar == null) return Lisp.ToNil();
+            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
             double value = Lisp.Real(args, a.Cursor, 0);
             if (value < 0) value = 0;
             if (value > 100) value = 100;
+
+            // 独立界面模式：进度条控件在宿主进程里，必须把值发过去（以前这里只认 form.Host，
+            // 宿主模式下直接返回 nil —— 默认隔离模式下 fdcl:ui-progress 等于没实现）。
+            if (form.Ipc != null && form.Ipc.IsAlive)
+            {
+                bool ok = FdclIpc.Request(form.Ipc, "progress", key,
+                                          value.ToString(CultureInfo.InvariantCulture)) != null;
+                return ok ? Lisp.ToT() : Lisp.ToNil();
+            }
+
+            if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
+            var bar = form.Host.Tile(key) as ProgressBar;
+            if (bar == null) return Lisp.ToNil();
             bar.Value = value;
             return Lisp.ToT();
         }
@@ -802,6 +844,12 @@ namespace FreePressIde.Fdcl.AutoCAD
             string text, title;
             if (!a.TakeText(out text)) return Lisp.ToNil();
             a.TakeText(out title, true);
+            // 独立界面模式：提示窗起在宿主进程里，和表单同主题、不抢 CAD 焦点，也不怕 WPF 异常拖垮 CAD。
+            FdclIpcForm host = FindLiveIpc();
+            if (host != null && text != null)
+            {
+                if (FdclIpc.Request(host, "toast", text, title ?? string.Empty) != null) return Lisp.ToT();
+            }
             try
             {
                 FdclTheme theme = FdclTheme.Current;
@@ -875,6 +923,15 @@ namespace FreePressIde.Fdcl.AutoCAD
             string prompt, initial;
             if (!a.TakeText(out prompt)) return Lisp.ToNil();
             a.TakeText(out initial, true);
+            // 独立界面模式：输入框由宿主进程显示（模态，CAD 侧等待回执；取消返回 nil）。
+            FdclIpcForm host = FindLiveIpc();
+            if (host != null)
+            {
+                string entered = FdclIpc.Request(host, "input", prompt ?? string.Empty, initial ?? string.Empty);
+                if (entered != null)
+                    return entered == HostCancelMarker ? Lisp.ToNil() : Lisp.ToStr(entered);
+                // 宿主断开/超时：退回进程内输入框，至少功能不丢
+            }
             try
             {
                 FdclTheme theme = FdclTheme.Current;
@@ -929,6 +986,16 @@ namespace FreePressIde.Fdcl.AutoCAD
             var a = new ArgReader("fdcl:ui-wait", args);
             string text;
             a.TakeText(out text, true);
+            // 独立界面模式：等待窗起在宿主进程里，ui-wait-end 发 waitend 关掉。
+            FdclIpcForm host = FindLiveIpc();
+            if (host != null)
+            {
+                if (FdclIpc.Request(host, "wait", text ?? string.Empty) != null)
+                {
+                    _waitIpc = host;
+                    return Lisp.ToT();
+                }
+            }
             try
             {
                 if (_waitWindow != null) return Lisp.ToT();
@@ -969,6 +1036,12 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-wait-end")]
         public static ResultBuffer UiWaitEnd(ResultBuffer args)
         {
+            FdclIpcForm host = _waitIpc;
+            _waitIpc = null;
+            if (host != null && host.IsAlive && !host.Closed)
+            {
+                try { FdclIpc.Request(host, "waitend"); } catch { }
+            }
             try
             {
                 if (_waitWindow != null)
@@ -1105,6 +1178,29 @@ namespace FreePressIde.Fdcl.AutoCAD
             string name;
             a.TakeText(out name, true);
             if (!string.IsNullOrEmpty(name)) FdclTheme.Current = FdclTheme.Parse(name);
+            // 已打开的界面同步换肤：宿主表单发 theme，进程内表单直接 Apply。
+            foreach (UiForm form in Forms.Values)
+            {
+                try
+                {
+                    if (form.Ipc != null && form.Ipc.IsAlive && !form.Ipc.Closed)
+                    {
+                        FdclIpc.Request(form.Ipc, "theme", FdclTheme.Current.Name);
+                    }
+                    else if (form.Host != null)
+                    {
+                        form.Host.Theme = FdclTheme.Current;
+                        if (form.Host.Window != null && form.Host.Window.IsVisible)
+                        {
+                            FdclTheme.Current.Apply(form.Host.Window);
+                            var sb = FdclTheme.Current.StyleFor("ScrollBar");
+                            if (sb != null)
+                                form.Host.Window.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = sb;
+                        }
+                    }
+                }
+                catch { }
+            }
             return Lisp.ToStr(FdclTheme.Current.Name);
         }
 
@@ -1116,6 +1212,12 @@ namespace FreePressIde.Fdcl.AutoCAD
             string text, title;
             if (!a.TakeText(out text)) return Lisp.ToNil();
             a.TakeText(out title, true);
+            // 独立界面模式：提示框在宿主进程显示，不因 WPF 异常拖垮 CAD。
+            FdclIpcForm host = FindLiveIpc();
+            if (host != null && text != null)
+            {
+                if (FdclIpc.Request(host, "message", text, title ?? string.Empty) != null) return Lisp.ToT();
+            }
             try
             {
                 MessageBox.Show(text ?? string.Empty,
