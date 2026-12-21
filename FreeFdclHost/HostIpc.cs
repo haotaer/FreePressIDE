@@ -61,6 +61,7 @@ namespace FreeFdclHost
                     }
                 }
                 _pending = 0;
+                Monitor.PulseAll(OutGate);
             }
             if (lines == null || lines.Count == 0) return;
 
@@ -71,11 +72,12 @@ namespace FreeFdclHost
             {
                 try
                 {
-                    foreach (string line in lines)
-                    {
-                        byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
-                        evt.Write(bytes, 0, bytes.Length);
-                    }
+                    // 合成一次写入：最终值和关闭信号必须按顺序落在管道里，
+                    // 分批 Write/Flush 既慢，又可能在 CAD 侧拆成多次唤醒。
+                    var payload = new StringBuilder();
+                    foreach (string line in lines) payload.Append(line).Append('\n');
+                    byte[] bytes = Encoding.UTF8.GetBytes(payload.ToString());
+                    evt.Write(bytes, 0, bytes.Length);
                     evt.Flush();
                 }
                 catch (Exception ex)
@@ -330,6 +332,7 @@ namespace FreeFdclHost
                 _gen++;
                 Outbox.Clear();
                 _pending = 0;
+                Monitor.PulseAll(OutGate);
             }
             lock (EvtGate)
             {
@@ -355,7 +358,9 @@ namespace FreeFdclHost
         {
             var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.None);
             client.Connect(timeoutMs);
+            // 设置连接后唤醒等待中的事件写线程，不再靠 Sleep 轮询（最多省掉 100ms 延迟）
             lock (EvtGate) { _evt = client; }
+            lock (OutGate) { Monitor.PulseAll(OutGate); }
         }
 
         /// <summary>
@@ -472,54 +477,80 @@ namespace FreeFdclHost
         {
             while (true)
             {
-                KeyValuePair<int, string> item;
+                string payload;
+                int gen;
+                int dequeued = 0;
                 lock (OutGate)
                 {
                     while (Outbox.Count == 0) Monitor.Wait(OutGate);
-                    item = Outbox.Dequeue();
+
+                    // 丢掉上一张表单残留的事件（代次已变），只打包当前表单的一批。
+                    // 一次突发的 V+E（值快照 + 事件）往往同一时刻入队，合并成一次写/一次 Flush，
+                    // 避免每个事件各做一次系统调用 —— 输入密集时宿主界面更跟手。
+                    while (Outbox.Count > 0 && Outbox.Peek().Key != _gen)
+                    {
+                        Outbox.Dequeue();
+                        dequeued++;
+                    }
+                    if (Outbox.Count == 0)
+                    {
+                        if (dequeued > 0) { _pending -= dequeued; if (_pending < 0) _pending = 0; }
+                        continue;
+                    }
+
+                    gen = _gen;
+                    var sb = new StringBuilder();
+                    while (Outbox.Count > 0 && dequeued < 512)
+                    {
+                        KeyValuePair<int, string> queued = Outbox.Dequeue();
+                        dequeued++;
+                        if (queued.Key != gen) continue;
+                        sb.Append(queued.Value).Append('\n');
+                    }
+                    if (sb.Length == 0)
+                    {
+                        if (dequeued > 0) { _pending -= dequeued; if (_pending < 0) _pending = 0; }
+                        continue;
+                    }
+                    payload = sb.ToString();
+                    _pending -= dequeued;
+                    if (_pending < 0) _pending = 0;
                 }
 
                 // 事件管道可能还没连上（CAD 侧刚建窗）：等最多 5s；
-                // 期间要是换了表单（代次变了），这条事件直接作废，不能串到下一张表单里
+                // 期间 ConnectEvents / ResetForNextForm 会唤醒，不再死睡 100ms。
+                bool aborted = false;
                 for (int i = 0; i < 50; i++)
                 {
-                    int gen;
-                    lock (OutGate) { gen = _gen; }
-                    if (gen != item.Key || _evt != null) break;
-                    Thread.Sleep(100);
+                    int currentGen;
+                    NamedPipeClientStream connected;
+                    lock (OutGate) { currentGen = _gen; }
+                    lock (EvtGate) { connected = _evt; }
+                    if (currentGen != gen) { aborted = true; break; }
+                    if (connected != null) break;
+                    lock (OutGate) { Monitor.Wait(OutGate, 100); }
                 }
+                if (aborted) continue;
 
-                int currentGen;
-                lock (OutGate) { currentGen = _gen; }
-                if (currentGen != item.Key)
-                {
-                    lock (OutGate) { _pending--; }
-                    continue;
-                }
+                int writeGen;
+                lock (OutGate) { writeGen = _gen; }
+                if (writeGen != gen) continue;   // 表单已经换了：这批旧事件作废，不能串表
 
                 // 注意：写管道时【不能】持有 EvtGate。
                 // CAD 那边没在收的时候写会阻塞，持有锁就把 ResetForNextForm 一起锁死，
                 // 表现就是关窗后界面关了、CAD 却收不到回执。
                 NamedPipeClientStream evt;
                 lock (EvtGate) { evt = _evt; }
-                if (evt == null)
-                {
-                    lock (OutGate) { _pending--; }
-                    continue;
-                }
+                if (evt == null) continue;
                 try
                 {
-                    byte[] bytes = Encoding.UTF8.GetBytes(item.Value + "\n");
+                    byte[] bytes = Encoding.UTF8.GetBytes(payload);
                     evt.Write(bytes, 0, bytes.Length);
                     evt.Flush();
                 }
                 catch (Exception ex)
                 {
                     FreePressIde.Fdcl.AutoCAD.FdclSession.Log("事件推送失败：" + ex.Message);
-                }
-                finally
-                {
-                    lock (OutGate) { _pending--; }
                 }
             }
         }

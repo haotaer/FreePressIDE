@@ -116,59 +116,74 @@ namespace FreePressIde.Fdcl.AutoCAD
         [CommandMethod("FDCLINIT", CommandFlags.Modal)]
         public static void InitCommand()
         {
-            string bootstrap = WriteBootstrapFile();
-            QueueLoad(bootstrap);
-            Lisp.Write("[Fdcl] 垫片已重新释放并排队加载：" + bootstrap);
+            FdclGuard.Run("FDCLINIT", delegate
+            {
+                string bootstrap = WriteBootstrapFile();
+                QueueLoad(bootstrap);
+                Lisp.Write("[Fdcl] 垫片已重新释放并排队加载：" + bootstrap);
+            });
         }
 
         [CommandMethod("FDCLINFO", CommandFlags.Modal)]
         public static void InfoCommand()
         {
-            var doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (doc != null) doc.Editor.WriteMessage("\n" + BuildInfoText());
+            FdclGuard.Run("FDCLINFO", delegate
+            {
+                var doc = AcApp.DocumentManager.MdiActiveDocument;
+                if (doc != null) doc.Editor.WriteMessage("\n" + BuildInfoText());
+            });
         }
 
         [CommandMethod("FDCLCOM", CommandFlags.Modal)]
         public static void ComInfoCommand()
         {
-            var auto = new FdclAutomation();
-            var sb = new StringBuilder();
-            sb.AppendLine("\n[Fdcl] COM 自动化（VBA/Python/C++ 等调用入口）：");
-            sb.AppendLine("  ROT 注册：" + (FdclComRot.IsRegistered ? "是" : "否"));
-            sb.AppendLine("  ROT 名称：" + (FdclComRot.DisplayName ?? "(空)"));
-            sb.AppendLine("  获取方式：GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")");
-            sb.AppendLine("  当前平台：" + auto.Platform);
-            sb.AppendLine("  可用 fdcl:/dcl: 函数数：" + auto.FunctionCount);
-            var doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (doc != null) doc.Editor.WriteMessage(sb.ToString());
+            FdclGuard.Run("FDCLCOM", delegate
+            {
+                var auto = new FdclAutomation();
+                var sb = new StringBuilder();
+                sb.AppendLine("\n[Fdcl] COM 自动化（VBA/Python/C++ 等调用入口）：");
+                sb.AppendLine("  ROT 注册：" + (FdclComRot.IsRegistered ? "是" : "否"));
+                sb.AppendLine("  ROT 名称：" + (FdclComRot.DisplayName ?? "(空)"));
+                sb.AppendLine("  获取方式：GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")");
+                sb.AppendLine("  当前平台：" + auto.Platform);
+                sb.AppendLine("  可用 fdcl:/dcl: 函数数：" + auto.FunctionCount);
+                var doc = AcApp.DocumentManager.MdiActiveDocument;
+                if (doc != null) doc.Editor.WriteMessage(sb.ToString());
+            });
         }
 
         [CommandMethod("FDCLCOMREG", CommandFlags.Modal)]
         public static void ComRegCommand()
         {
-            bool ok = FdclAutomation.Start();
-            Lisp.Write("[Fdcl] COM 自动化(重)注册 ROT：" + (ok ? "ok" : "失败")
-                + "（VBA: GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")）");
+            FdclGuard.Run("FDCLCOMREG", delegate
+            {
+                bool ok = FdclAutomation.Start();
+                Lisp.Write("[Fdcl] COM 自动化(重)注册 ROT：" + (ok ? "ok" : "失败")
+                    + "（VBA: GetObject(, \"" + (FdclComRot.DisplayName ?? "FreePressIde.Fdcl") + "\")）");
+            });
         }
 
         [CommandMethod("FDCLTEST", CommandFlags.Modal)]
         public static void TestCommand()
         {
-            var doc = AcApp.DocumentManager.MdiActiveDocument;
-            string report = FdclSelfTest.Run();
-            if (doc != null) doc.Editor.WriteMessage("\n" + report);
-            try
+            FdclGuard.Run("FDCLTEST", delegate
             {
-                // 无头回归：accoreconsole 抓不到命令行时，把报告落到文件
-                string file = Environment.GetEnvironmentVariable("FREEPRESS_FDCL_SELFTEST_FILE");
-                if (!string.IsNullOrEmpty(file))
+                var doc = AcApp.DocumentManager.MdiActiveDocument;
+                string report = FdclSelfTest.Run();
+                if (doc != null) doc.Editor.WriteMessage("\n" + report);
+                try
                 {
-                    System.IO.File.WriteAllText(file, report, new UTF8Encoding(false));
+                    // 无头回归：accoreconsole 抓不到命令行时，把报告落到文件
+                    string file = Environment.GetEnvironmentVariable("FREEPRESS_FDCL_SELFTEST_FILE");
+                    if (!string.IsNullOrEmpty(file))
+                    {
+                        System.IO.File.WriteAllText(file, report, new UTF8Encoding(false));
+                    }
                 }
-            }
-            catch
-            {
-            }
+                catch
+                {
+                }
+            });
         }
 
         /// <summary>
@@ -177,20 +192,23 @@ namespace FreePressIde.Fdcl.AutoCAD
         [CommandMethod("FDCLINSTALL", CommandFlags.Modal)]
         public static void InstallCommand()
         {
-            string result;
-            try { result = FdclInstaller.Install(); }
-            catch (Exception ex) { result = "安装失败：" + ex.Message; }
-
-            var doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (doc != null)
+            FdclGuard.Run("FDCLINSTALL", delegate
             {
-                var sb = new System.Text.StringBuilder();
-                sb.AppendLine("\n[Fdcl] 自启动注册完成：");
-                sb.AppendLine(result);
-                sb.Append("[Fdcl] 下次启动 CAD 会自动加载本 DLL；卸载：FDCLUNINSTALL");
-                doc.Editor.WriteMessage(sb.ToString());
-            }
-            FdclSession.Log("[Fdcl] FDCLINSTALL -> " + result.Replace("\n", " | "));
+                string result;
+                try { result = FdclInstaller.Install(); }
+                catch (Exception ex) { result = "安装失败：" + ex.Message; }
+
+                var doc = AcApp.DocumentManager.MdiActiveDocument;
+                if (doc != null)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("\n[Fdcl] 自启动注册完成：");
+                    sb.AppendLine(result);
+                    sb.Append("[Fdcl] 下次启动 CAD 会自动加载本 DLL；卸载：FDCLUNINSTALL");
+                    doc.Editor.WriteMessage(sb.ToString());
+                }
+                FdclSession.Log("[Fdcl] FDCLINSTALL -> " + result.Replace("\n", " | "));
+            });
         }
 
         /// <summary>
@@ -202,20 +220,23 @@ namespace FreePressIde.Fdcl.AutoCAD
         [CommandMethod("FREEPRESSFDCLUNINSTALL", CommandFlags.Modal)]
         public static void UninstallCommand()
         {
-            string result;
-            try { result = FdclInstaller.Uninstall(); }
-            catch (Exception ex) { result = "卸载失败：" + ex.Message; }
-
-            var doc = AcApp.DocumentManager.MdiActiveDocument;
-            if (doc != null)
+            FdclGuard.Run("FDCLUNINSTALL", delegate
             {
-                var sb = new System.Text.StringBuilder();
-                sb.AppendLine("\n[Fdcl] 自启动卸载：");
-                sb.AppendLine(result);
-                sb.Append("[Fdcl] 重启 AutoCAD 后本插件不再自动加载。");
-                doc.Editor.WriteMessage(sb.ToString());
-            }
-            FdclSession.Log("[Fdcl] FDCLUNINSTALL -> " + result.Replace("\n", " | "));
+                string result;
+                try { result = FdclInstaller.Uninstall(); }
+                catch (Exception ex) { result = "卸载失败：" + ex.Message; }
+
+                var doc = AcApp.DocumentManager.MdiActiveDocument;
+                if (doc != null)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("\n[Fdcl] 自启动卸载：");
+                    sb.AppendLine(result);
+                    sb.Append("[Fdcl] 重启 AutoCAD 后本插件不再自动加载。");
+                    doc.Editor.WriteMessage(sb.ToString());
+                }
+                FdclSession.Log("[Fdcl] FDCLUNINSTALL -> " + result.Replace("\n", " | "));
+            });
         }
 
         // ---------------- 垫片 ----------------

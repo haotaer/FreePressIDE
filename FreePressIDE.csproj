@@ -10,6 +10,8 @@
     <PlatformTarget>x64</PlatformTarget>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Nullable>disable</Nullable>
+    <!-- 设计器预览与 CAD 运行时共用同一份显示层源码（FreeFdclRuntime），按无 CAD 宿主口径编译 -->
+    <DefineConstants>$(DefineConstants);FDCL_HOST</DefineConstants>
     <!-- 应用图标 -->
     <ApplicationIcon>assets\FreePress.ico</ApplicationIcon>
   </PropertyGroup>
@@ -122,5 +124,27 @@
     <EmbeddedResource Remove="FreeFdclRuntime\**" />
     <None Remove="FreeDebugger\**" />
     <None Remove="FreeFdclRuntime\**" />
+  </ItemGroup>
+
+  <!--
+    统一显示层：IDE 的设计器预览、预览运行直接编译运行时的同一份源码
+    （FdclUiBuilder + FdclFormHost + FdclRenderer + 模型/主题），
+    不再维护 src\Fdcl 下第二套渲染实现。与 FreeFdclHost 的做法一致。
+  -->
+  <ItemGroup>
+    <Compile Include="FreeFdclRuntime\src\Dcl\DclModel.cs" Link="Dcl\DclModel.cs" />
+    <Compile Include="FreeFdclRuntime\src\Dcl\DclTileTypes.cs" Link="Dcl\DclTileTypes.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclModel.cs" Link="Fdcl\FdclModel.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclDefaults.cs" Link="Fdcl\FdclDefaults.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclTheme.cs" Link="Fdcl\FdclTheme.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclSharedTheme.cs" Link="Fdcl\FdclSharedTheme.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\OdclConverter.cs" Link="Fdcl\OdclConverter.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclRenderer.cs" Link="Fdcl\FdclRenderer.cs" />
+    <Compile Include="FreeFdclRuntime\src\Fdcl\FdclRuntime.cs" Link="Fdcl\FdclRuntime.cs" />
+    <Compile Include="FreeFdclRuntime\src\AutoCAD\FdclFormHost.cs" Link="Fdcl\Runtime\FdclFormHost.cs" />
+    <Compile Include="FreeFdclRuntime\src\AutoCAD\FdclUiBuilder.cs" Link="Fdcl\Runtime\FdclUiBuilder.cs" />
+    <Compile Include="FreeFdclRuntime\src\AutoCAD\FdclKeyBinding.cs" Link="Fdcl\Runtime\FdclKeyBinding.cs" />
+    <Compile Include="FreeFdclRuntime\src\AutoCAD\FdclTitleBar.cs" Link="Fdcl\Runtime\FdclTitleBar.cs" />
+    <Compile Include="FreeFdclRuntime\src\AutoCAD\OdclPictures.cs" Link="Fdcl\Runtime\OdclPictures.cs" />
   </ItemGroup>
 </Project>

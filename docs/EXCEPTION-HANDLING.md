@@ -109,3 +109,32 @@ LISP 处理函数 `c:Proj/Form/Tile#OnClicked`。原来的实现只 `princ` 一�
 | `(fdcl:clear-errors)` | 回调恢复可用 |
 | 按钮回调失败 | 表单保持打开，提示 "handler did not complete; form stays open." |
 | 退出码 | 全过程 0（无崩溃） |
+
+## 7. 2026-12-21 加固：所有入口与后台线程都不许漏异常
+
+目标：FDCL 自身的任何异常（参数错误、界面事件异常、后台线程异常、宿主通信异常）都只能在 FDCL 日志里出现，不能抛回 CAD 主线程/消息循环/其他线程。
+
+1. **`[LispFunction]` 全量入口外壳**：CAD 侧 237 个注册名（205 个方法）全部有最外层 `try/catch`：
+   `FdclLispApi` 55 个沿用 `Guard()`；`FdclCadApi` 81、`FdclDclApi` 33（双注册 65 名）、`FdclUiApi` 25、`FdclUiState` 10、`DclCompatApi.Call` 1
+   统一捕获并调用新增的 `FdclGuard.LispError(name, ex)`：返回 nil、计数、写 `; error: name: message`、记 FDCL 主日志；
+   只有异常栈/类型属于自家程序集时才写崩溃文件，普通 LISP 调用参数错误不刷盘。
+2. **调度器兜底增强（`FdclGuard`）**：
+   - `IsOurCode` 现在识别：自家程序集异常类型、异常栈帧、内层异常链（`TargetInvocationException` / `TypeInitializationException`）以及 `AggregateException`；
+   - 程序集判定收紧为 `FreePress*` / `FreeFdcl*` / `FreeDebugger*` / `FreePressIde.Fdcl`，不再把任意 `Fdcl*` 程序集当成自己人；
+   - 新增 `GuardDispatcher(dispatcher)`（幂等）：`Initialize` 挂 CAD 主调度器，`FdclFormHost.BuildCore` 挂窗口实际所在线程的调度器（宿主/预览线程也不是漏洞）。
+3. **后台线程（.NET Framework 下线程上未处理异常会直接终止进程）**：
+   - `FdclIpcForm.RaiseValue/RaiseClosed` 用 `GetInvocationList()` 逐个订阅者 try/catch，一个坏订阅者不再阻断后面的订阅者，也不外溢；
+   - `FdclIpc.ReadEvents` 整个循环 + `finally` 里的关闭/回收全部包住；`ReadReplies`/`Watchdog`/`Prewarm` 线程主体均已有兜底；
+   - `FdclIpc.Drain()` 被 Idle 与文档 `CommandEnded/Cancelled/Failed` 调用时走 `SafeDrain/OnCommandBoundary` 捕获并 2s 限频记日志；`DispatchEvents` 外再包一层；
+   - `FdclIpc.Request` 整方法捕获异常返回 nil；`Close/CloseAll/Start` 对线程启动与半开进程做清理与保护；
+   - `FdclSession.LogLoop` 循环体整体 try/catch（异常后 250ms 继续），`Log()` 自身也不外抛；`UnloadProject` 逐个关窗 try/catch；`DispatchEvent/DispatchEvents` 兜底。
+4. **窗口与界面事件**：`FdclFormHost.RaiseEvent/DispatchEventNow`、`window.Closed`、`TimerTick` 的 `RaiseEvent` 捕获并记日志；
+   `BuildCore/ShowCore` 包住建窗全过程，`Content` 装载、`HookFormEvents`、`ApplyInitialValues` 单步失败只记日志不让异常外抛；
+   `FdclKeyBinding` 三个按键/鼠标/滚轮处理器调用激活函数时捕获（并保护日志委托）。
+5. **CAD 命令入口**：`FDCLINIT/FDCLINFO/FDCLCOM/FDCLCOMREG/FDCLTEST/FDCLINSTALL/FDCLUNINSTALL` 全部改为 `FdclGuard.Run(name, ...)`。
+
+**验证**：上述改造后 `FreeFdclRuntime`（net48 + net8）、`FreeFdclHost`、`FreePressIDE` 均 0 错误；
+专项隔离验证（net8，反射构造内部 `FdclIpcForm`）8/8 PASS：
+`RaiseClosed/RaiseValue` 订阅者抛异常不外溢且后续订阅者仍执行、`IsOurCode` 识别自家帧与内层包装且不误伤外部/测试程序集、
+界面回调抛自家异常时 `DispatcherUnhandledException` 被拦下（`intercept 0→1`）且调度器继续执行下一个回调；
+`UiPreview selftest` 7) `table=850/850 covered=850/850 aliases=858`、17–23 全 OK；IDE `--fdclaudit` 23/23、`--fdcltest` PASS、`--wiringaudit` `OK 25 / FAIL 0`；net8 冒烟 `SMOKE PASS`。

@@ -65,16 +65,46 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>宿主窗口关闭（或进程退出）。</summary>
         public event Action<string> ClosedEvent;
 
+        /// <summary>
+        /// 宿主是否还活着。高频路径（ui-set / ui-get / ui-progress / ui-value）每次都会查，
+        /// 所以进程退出探测缓存 250ms：Closed/ReplyDead 已经是即时信号，真正需要
+        /// Process.HasExited 系统调用的场景只用来兜底"宿主没发关闭事件就没了"。
+        /// </summary>
         public bool IsAlive
         {
-            get { return !Closed && Process != null && !Process.HasExited; }
+            get
+            {
+                if (Closed || ReplyDead) return false;
+                Process p = Process;
+                if (p == null) return false;
+                int now = Environment.TickCount;
+                int last = _exitProbeTick;
+                if (last != 0 && unchecked(now - last) >= 0 && unchecked(now - last) < 250)
+                    return _exitProbeAlive;
+                bool alive;
+                try { alive = !p.HasExited; }
+                catch { alive = false; }
+                _exitProbeAlive = alive;
+                _exitProbeTick = now;
+                return alive;
+            }
         }
+
+        private int _exitProbeTick;
+        private bool _exitProbeAlive;
 
         public void RaiseValue(string key, string value)
         {
-            FinalValues[key] = value;
+            try { FinalValues[key] = value; } catch { }
             Action<string, string> handler = ValueReceived;
-            if (handler != null) handler(key, value);
+            if (handler == null) return;
+            // 订阅方在后台读线程上执行：任何异常都不能逃出线程（托管未处理异常会直接终止 CAD 进程）。
+            Delegate[] list = handler.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try { ((Action<string, string>)list[i])(key, value); }
+                catch (Exception ex) { FdclSession.Log("ValueReceived 处理异常（已拦下）：" + ex.Message); }
+            }
         }
 
         public void RaiseClosed(string reason)
@@ -83,7 +113,13 @@ namespace FreePressIde.Fdcl.AutoCAD
             Closed = true;
             CloseReason = reason;
             Action<string> handler = ClosedEvent;
-            if (handler != null) handler(reason);
+            if (handler == null) return;
+            Delegate[] list = handler.GetInvocationList();
+            for (int i = 0; i < list.Length; i++)
+            {
+                try { ((Action<string>)list[i])(reason); }
+                catch (Exception ex) { FdclSession.Log("ClosedEvent 处理异常（已拦下）：" + ex.Message); }
+            }
         }
 
         public void Dispose()
@@ -101,13 +137,17 @@ namespace FreePressIde.Fdcl.AutoCAD
             Req = null;
             EvtServer = null;
 
-            ThreadPool.QueueUserWorkItem(delegate
+            try
             {
-                try { if (w != null) w.Dispose(); } catch { }
-                try { if (r != null) r.Dispose(); } catch { }
-                try { if (req != null) req.Dispose(); } catch { }
-                try { if (evt != null) evt.Dispose(); } catch { }
-            });
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { if (w != null) w.Dispose(); } catch { }
+                    try { if (r != null) r.Dispose(); } catch { }
+                    try { if (req != null) req.Dispose(); } catch { }
+                    try { if (evt != null) evt.Dispose(); } catch { }
+                });
+            }
+            catch { }
         }
 
         private int _disposed;
@@ -169,8 +209,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 try
                 {
-                    string exe = HostExePath;
-                    if (!File.Exists(exe))
+                    string exe = HostExePath;                    if (!File.Exists(exe))
                     {
                         FdclSession.Log("预热门：找不到宿主 " + exe);
                         return;
@@ -223,7 +262,12 @@ namespace FreePressIde.Fdcl.AutoCAD
             });
             thread.IsBackground = true;
             thread.Name = "fdcl-prewarm";
-            thread.Start();
+            try { thread.Start(); }
+            catch (Exception ex)
+            {
+                _warmStarting = false;
+                FdclSession.Log("预热线程启动失败：" + ex.Message);
+            }
         }
 
         /// <summary>
@@ -298,13 +342,17 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
             if (!locked) FdclSession.Log("热宿主释放时锁忙，已先摘掉引用，清理转后台");
 
-            ThreadPool.QueueUserWorkItem(delegate
+            try
             {
-                try { if (writer != null) writer.Dispose(); } catch { }
-                try { if (reader != null) reader.Dispose(); } catch { }
-                try { if (warm != null) warm.Dispose(); } catch { }
-                try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
-            });
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { if (writer != null) writer.Dispose(); } catch { }
+                    try { if (reader != null) reader.Dispose(); } catch { }
+                    try { if (warm != null) warm.Dispose(); } catch { }
+                    try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { }
+                });
+            }
+            catch { }
         }
 
         public static string HostExePath
@@ -363,12 +411,23 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             FdclIpcForm form = null;
             try { form = StartOnce(seed, dialog, keys, handlers, true, out error); }
-            catch (Exception ex) { error = ex.Message; FdclSession.Log("独立界面启动异常：" + ex); }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                FdclSession.Log("独立界面启动异常：" + ex);
+                // 启动中途失败时把残留资源收干净，但绝不能让异常或半开进程拖累 CAD。
+                try { seed.Dispose(); } catch { }
+                if (!seed.Warm)
+                {
+                    try { if (seed.Process != null && !seed.Process.HasExited) seed.Process.Kill(); } catch { }
+                }
+                try { ReleaseWarm(true); } catch { }
+            }
             if (form != null) return form;
             if (!seed.Warm) return null;      // 没走热路径、冷启动也失败了：不再重试
 
             FdclSession.Log("热宿主这条路失败（" + error + "），丢掉它改走冷启动");
-            DropWarm();
+            try { DropWarm(); } catch { }
             var again = new FdclIpcForm
             {
                 FormKey = seed.FormKey,
@@ -589,8 +648,12 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 FdclSession.Log("事件通道断开：" + ex.Message);
             }
-            if (!form.Closed) form.RaiseClosed("host-gone");
-            Reap(form);
+            finally
+            {
+                // 后台线程的最后一段也不能抛：这里任何未捕获异常都会直接带走 CAD 进程。
+                try { if (!form.Closed) form.RaiseClosed("host-gone"); } catch { }
+                try { Reap(form); } catch { }
+            }
         }
 
         private static readonly Queue<string[]> Pending = new Queue<string[]>();
@@ -611,7 +674,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (_pumpHooked) return;
             try
             {
-                AcApp.Idle += delegate { Drain(); };
+                AcApp.Idle += delegate { SafeDrain(); };
                 // 兜底：命令一结束就立刻把攒下的事件放出去，别等下一次 Idle。
                 try
                 {
@@ -628,15 +691,51 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
+        /// <summary>空闲泵/命令事件里的保留壳：任何异常只记日志，绝不逃回 CAD 消息循环。</summary>
+        private static void SafeDrain()
+        {
+            try { Drain(); }
+            catch (Exception ex)
+            {
+                // 日志本身也是异步队列，不会阻塞空闲泵；同一条错误不重复刷。
+                if (Environment.TickCount - _lastDrainErrorLog > 2000)
+                {
+                    _lastDrainErrorLog = Environment.TickCount;
+                    FdclSession.Log("空闲泵异常（已拦下）：" + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
+        }
+
+        private static int _lastDrainErrorLog;
+
+        /// <summary>命令结束/取消/失败：清掉 CMDACTIVE 节流缓存后立刻排水，让点击响应零等待。</summary>
+        private static void OnCommandBoundary()
+        {
+            try
+            {
+                _flagCheckedTick = 0;
+                _lastFlagValue = 0;
+                Drain();
+            }
+            catch (Exception ex)
+            {
+                if (Environment.TickCount - _lastDrainErrorLog > 2000)
+                {
+                    _lastDrainErrorLog = Environment.TickCount;
+                    FdclSession.Log("命令结束排水异常（已拦下）：" + ex.Message);
+                }
+            }
+        }
+
         /// <summary>每个图形都挂上“命令结束”钩子，命令一停就把攒的事件派发出去。</summary>
         private static void HookDocEvents(Document doc)
         {
             if (doc == null) return;
             try
             {
-                doc.CommandEnded += delegate { Drain(); };
-                doc.CommandCancelled += delegate { Drain(); };
-                doc.CommandFailed += delegate { Drain(); };
+                doc.CommandEnded += delegate { OnCommandBoundary(); };
+                doc.CommandCancelled += delegate { OnCommandBoundary(); };
+                doc.CommandFailed += delegate { OnCommandBoundary(); };
             }
             catch (Exception ex) { FdclSession.Log("图形命令泵挂载失败：" + ex.Message); }
         }
@@ -649,10 +748,18 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>把宿主推来的事件转成 LISP 回调；只在 CAD 主线程跑。</summary>
         public static int Drain()
         {
+            // 99% 的 Idle 回调发生时队列是空的：先看一眼队列就走，不去查 CMDACTIVE。
+            // 以前每次 Idle 都 GetSystemVariable("CMDACTIVE")，空闲时也在反复跨 CAD 接口，
+            // 反而让 CAD 的界面循环显得黏。
+            lock (PendingGate)
+            {
+                if (Pending.Count == 0) return 0;
+            }
+
             // 命令正在跑（例如正卡在 entsel 提示里）时不能往命令行塞 LISP，
             // 否则 CAD 会报「无法重复进入 LISP」，那一次点击还会丢掉。
             // 这里先原地等着，等命令结束后的空闲再把事件发出去。
-            int flags = CommandFlags();
+            int flags = CurrentCommandFlags();
             if (flags != 0)
             {
                 lock (PendingGate)
@@ -697,9 +804,43 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
             // 合并成一条 CAD 命令：一次输入几十个 change 事件时，避免把命令队列塞满。
             // 正常派发不再逐条写日志，日志本身也不能成为卡顿源。
-            if (handlers.Count > 0) FdclSession.DispatchEvents(handlers);
+            if (handlers.Count > 0)
+            {
+                try { FdclSession.DispatchEvents(handlers); }
+                catch (Exception ex) { FdclSession.Log("派发事件异常（已拦下）：" + ex.Message); }
+            }
             return batch.Count;
         }
+
+        /// <summary>
+        /// CMDACTIVE 缓存：命令忙时（Pending 非空且 CMDACTIVE!=0）Idle 会很密，
+        /// 没必要每个 Idle 都去问一次 CAD；25ms 内复用上一次的"忙"结论。
+        /// 空闲/命令结束会立刻失效重查，不影响派发及时性。
+        /// </summary>
+        private static int CurrentCommandFlags()
+        {
+            int now = Environment.TickCount;
+            if (_flagCheckedTick != 0)
+            {
+                int age = unchecked(now - _flagCheckedTick);
+                if (age >= 0 && age < 25) return _lastFlagValue;
+            }
+            int flags = CommandFlags();
+            if (flags != 0)
+            {
+                _lastFlagValue = flags;
+                _flagCheckedTick = now;
+            }
+            else
+            {
+                _lastFlagValue = 0;
+                _flagCheckedTick = 0;
+            }
+            return flags;
+        }
+
+        private static int _flagCheckedTick;
+        private static int _lastFlagValue;
 
         private static int _lastDeferLog;
         private static readonly HashSet<string> _ignoredEvents =
@@ -857,6 +998,8 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static string Request(FdclIpcForm form, string cmd, params string[] args)
         {
             if (form == null || form.Closed || form.ReqWriter == null) return null;
+            try
+            {
             var line = new StringBuilder(cmd);
             foreach (string arg in args)
             {
@@ -891,14 +1034,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                     return null;
                 }
 
-                var clock = Stopwatch.StartNew();
+                // 用时间戳算剩余超时，免去每次请求都 Stopwatch.StartNew() 的小对象分配
+                long startTs = Stopwatch.GetTimestamp();
+                long freq = Stopwatch.Frequency;
                 lock (form.ReqGate)
                 {
                     form.ReadWanted = true;      // 写完了，放读线程去 ReadLine
                     Monitor.PulseAll(form.ReqGate);
                     while (!form.ReplyReady)
                     {
-                        int remain = timeout - (int)clock.ElapsedMilliseconds;
+                        long elapsedMs = (Stopwatch.GetTimestamp() - startTs) * 1000L / freq;
+                        int remain = timeout - (int)elapsedMs;
                         if (remain <= 0) { timedOut = true; break; }
                         Monitor.Wait(form.ReqGate, remain);
                     }
@@ -925,6 +1071,13 @@ namespace FreePressIde.Fdcl.AutoCAD
             string[] parts = reply.Split('\t');
             if (parts[0] != "ok") return null;
             return parts.Length > 1 ? UnB64(parts[1]) : string.Empty;
+            }
+            catch (Exception ex)
+            {
+                // 宿主通信任何一步异常都不能外抛到 CAD 调用栈。
+                FdclSession.Log("宿主请求异常 " + cmd + "（已拦下）：" + ex.Message);
+                return null;
+            }
         }
 
         /// <summary>给一张表单起常驻回执读线程（StartOnce 与自检共用）。</summary>
@@ -993,39 +1146,46 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static void Close(FdclIpcForm form, string reason)
         {
             if (form == null || form.Closed) return;
-            Request(form, "close", string.IsNullOrEmpty(reason) ? "close" : reason);
-
-            // 热宿主的进程要留着，只等它把窗关掉
-            if (form.Warm)
+            try
             {
-                var release = new Thread(delegate ()
+                try { Request(form, "close", string.IsNullOrEmpty(reason) ? "close" : reason); }
+                catch (Exception ex) { FdclSession.Log("请求关闭宿主异常（已拦下）：" + ex.Message); }
+
+                // 热宿主的进程要留着，只等它把窗关掉
+                if (form.Warm)
                 {
-                    try
+                    var release = new Thread(delegate ()
                     {
-                        int waited = 0;
-                        while (!form.Closed && waited < 3000) { Thread.Sleep(50); waited += 50; }
-                        if (!form.Closed) ReleaseWarm(true);
-                    }
-                    catch { }
-                });
-                release.IsBackground = true;
-                release.Name = "fdcl-warm-release";
-                release.Start();
-                return;
-            }
-
-            // 宿主自己会退出；兜底等一会儿还没走就强制结束
-            var timer = new Thread(delegate ()
-            {
-                try
-                {
-                    if (form.Process != null && !form.Process.WaitForExit(3000)) form.Process.Kill();
+                        try
+                        {
+                            int waited = 0;
+                            while (!form.Closed && waited < 3000) { Thread.Sleep(50); waited += 50; }
+                            if (!form.Closed) ReleaseWarm(true);
+                        }
+                        catch { }
+                    });
+                    release.IsBackground = true;
+                    release.Name = "fdcl-warm-release";
+                    try { release.Start(); }
+                    catch (Exception ex) { FdclSession.Log("热宿主释放线程启动失败：" + ex.Message); }
+                    return;
                 }
-                catch { }
-                Reap(form);
-            });
-            timer.IsBackground = true;
-            timer.Start();
+
+                // 宿主自己会退出；兜底等一会儿还没走就强制结束
+                var timer = new Thread(delegate ()
+                {
+                    try { if (form.Process != null && !form.Process.WaitForExit(3000)) form.Process.Kill(); }
+                    catch { }
+                    try { Reap(form); } catch { }
+                });
+                timer.IsBackground = true;
+                try { timer.Start(); }
+                catch (Exception ex) { FdclSession.Log("宿主回收线程启动失败：" + ex.Message); }
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("关闭宿主异常（已拦下）：" + ex.Message);
+            }
         }
 
         public static FdclIpcForm Find(string formPath)
@@ -1044,28 +1204,36 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         public static void CloseAll()
-        {            List<FdclIpcForm> copy;
-            lock (Gate) { copy = new List<FdclIpcForm>(Live); Live.Clear(); }
-            foreach (FdclIpcForm form in copy)
-            {
-                try { Close(form, "shutdown"); } catch { }
-            }
-
-            // CAD 卸载/退出：顺手把常驻的热宿主也收掉，不留后台进程。
-            // 同样不能死等锁：拿不到就直接摘引用，进程交给后台清理（宿主还有 owner 看门狗兜底）。
-            bool locked = Monitor.TryEnter(WarmIo, 300);
+        {
             try
             {
-                if (locked)
+                List<FdclIpcForm> copy;
+                lock (Gate) { copy = new List<FdclIpcForm>(Live); Live.Clear(); }
+                foreach (FdclIpcForm form in copy)
                 {
-                    try { if (_warmWriter != null) _warmWriter.WriteLine("quit"); } catch { }
+                    try { Close(form, "shutdown"); } catch { }
                 }
+
+                // CAD 卸载/退出：顺手把常驻的热宿主也收掉，不留后台进程。
+                // 同样不能死等锁：拿不到就直接摘引用，进程交给后台清理（宿主还有 owner 看门狗兜底）。
+                bool locked = Monitor.TryEnter(WarmIo, 300);
+                try
+                {
+                    if (locked)
+                    {
+                        try { if (_warmWriter != null) _warmWriter.WriteLine("quit"); } catch { }
+                    }
+                }
+                finally
+                {
+                    if (locked) Monitor.Exit(WarmIo);
+                }
+                DropWarm();
             }
-            finally
+            catch (Exception ex)
             {
-                if (locked) Monitor.Exit(WarmIo);
+                FdclSession.Log("关闭全部宿主异常（已拦下）：" + ex.Message);
             }
-            DropWarm();
         }
 
         private static void Reap(FdclIpcForm form)

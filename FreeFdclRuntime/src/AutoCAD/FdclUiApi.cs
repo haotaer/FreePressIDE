@@ -49,6 +49,9 @@ namespace FreePressIde.Fdcl.AutoCAD
             /// <summary>窗口还没显示时登记的键位（键名, 目标控件），ui-show 后统一挂上去。</summary>
             public readonly List<KeyValuePair<string, string>> PendingKeys =
                 new List<KeyValuePair<string, string>>();
+
+            /// <summary>key → 控件索引（惰性构建；增删控件时置空，ui-set/ui-get 高频路径免去每次深搜）。</summary>
+            public Dictionary<string, FdclControl> ControlIndex;
         }
 
         private static readonly Dictionary<string, UiForm> Forms =
@@ -68,8 +71,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static FdclIpcForm FindLiveIpc()
         {
             FdclIpcForm cached = _liveIpcCache;
-            if (cached != null && !cached.Closed && cached.ReqWriter != null
-                && (cached.Process == null || !cached.Process.HasExited))
+            if (cached != null && !cached.Closed && cached.IsAlive)
                 return cached;
             _liveIpcCache = null;
             foreach (UiForm f in Forms.Values)
@@ -90,22 +92,40 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-isolation")]
         public static ResultBuffer UiIsolation(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-isolation", args);
-            string mode;
-            if (a.TakeText(out mode, true) && !string.IsNullOrEmpty(mode))
-            {
-                string m = mode.Trim().ToLowerInvariant();
-                FdclIpc.Enabled = !(m == "inline" || m == "inproc" || m == "0" || m == "off" || m == "cad");
-            }
-            return Lisp.ToStr(FdclIpc.Enabled ? "process" : "inline");
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-isolation", args);
+                string mode;
+                if (a.TakeText(out mode, true) && !string.IsNullOrEmpty(mode))
+                {
+                    string m = mode.Trim().ToLowerInvariant();
+                    FdclIpc.Enabled = !(m == "inline" || m == "inproc" || m == "0" || m == "off" || m == "cad");
+                }
+                return Lisp.ToStr(FdclIpc.Enabled ? "process" : "inline");
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-isolation", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-pump) —— 手动把独立宿主推来的事件转成 LISP 回调（平时空闲泵自动做）。</summary>
         [LispFunction("fdcl:ui-pump")]
         public static ResultBuffer UiPump(ResultBuffer args)
         {
-            return Lisp.ToInt(FdclIpc.Drain());
+        try
+        {
+
+                return Lisp.ToInt(FdclIpc.Drain());
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-pump", ex);
+        }
+    }
 
         // ---------------- 建窗口 ----------------
 
@@ -116,209 +136,247 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:prewarm")]
         public static ResultBuffer UiPrewarm(ResultBuffer args)
         {
-            try
-            {
-                FdclIpc.Prewarm();
-                return Lisp.ToT();
-            }
-            catch (Exception ex)
-            {
-                Lisp.Write("; fdcl:prewarm: " + ex.Message);
-                return Lisp.ToNil();
-            }
+        try
+        {
+
+                try
+                {
+                    FdclIpc.Prewarm();
+                    return Lisp.ToT();
+                }
+                catch (Exception ex)
+                {
+                    Lisp.Write("; fdcl:prewarm: " + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:prewarm", ex);
+        }
+    }
 
         [LispFunction("fdcl:ui-new")]
         public static ResultBuffer UiNew(ResultBuffer args)
         {
-            // 顺手把热宿主拉起来：LISP 通常是「先建界面 → 再等用户操作 → 再 ui-show」，
-            // 这段时间足够宿主完成冷启动，ui-show 就走热路径（100~200ms）。
-            try { FdclIpc.Prewarm(); } catch { }
+        try
+        {
 
-            var a = new ArgReader("fdcl:ui-new", args);
-            string title;
-            if (!a.TakeText(out title)) title = "Fdcl";
-            int width = 360, height = 240;
-            a.TakeInt(out width, true);
-            a.TakeInt(out height, true);
+                // 顺手把热宿主拉起来：LISP 通常是「先建界面 → 再等用户操作 → 再 ui-show」，
+                // 这段时间足够宿主完成冷启动，ui-show 就走热路径（100~200ms）。
+                try { FdclIpc.Prewarm(); } catch { }
 
-            var dialog = new FdclControl(FdclControlType.Dialog)
-            {
-                Name = "UiForm" + (_seq + 1).ToString(CultureInfo.InvariantCulture)
-            };
-            dialog.Set("Title", title);
-            if (width > 0) dialog.Set("Width", (double)width);
-            if (height > 0) dialog.Set("Height", (double)height);
+                var a = new ArgReader("fdcl:ui-new", args);
+                string title;
+                if (!a.TakeText(out title)) title = "Fdcl";
+                int width = 360, height = 240;
+                a.TakeInt(out width, true);
+                a.TakeInt(out height, true);
 
-            ApplyKeyValueArgs(dialog, args, 2);
+                var dialog = new FdclControl(FdclControlType.Dialog)
+                {
+                    Name = "UiForm" + (_seq + 1).ToString(CultureInfo.InvariantCulture)
+                };
+                dialog.Set("Title", title);
+                if (width > 0) dialog.Set("Width", (double)width);
+                if (height > 0) dialog.Set("Height", (double)height);
 
-            var form = new UiForm
-            {
-                Key = "ui:" + (++_seq).ToString(CultureInfo.InvariantCulture),
-                Title = title,
-                Dialog = dialog
-            };
-            var doc = new FdclDocument();
-            doc.Dialogs.Add(dialog);
-            form.Project = new FdclProjectInfo
-            {
-                Key = form.Key,
-                LoadedPath = "(lisp)",
-                RequestedPath = "(lisp)",
-                Format = "fdcl",
-                Doc = doc
-            };
-            Forms[form.Key] = form;
-            return Lisp.ToStr(form.Key);
+                ApplyKeyValueArgs(dialog, args, 2);
+
+                var form = new UiForm
+                {
+                    Key = "ui:" + (++_seq).ToString(CultureInfo.InvariantCulture),
+                    Title = title,
+                    Dialog = dialog
+                };
+                var doc = new FdclDocument();
+                doc.Dialogs.Add(dialog);
+                form.Project = new FdclProjectInfo
+                {
+                    Key = form.Key,
+                    LoadedPath = "(lisp)",
+                    RequestedPath = "(lisp)",
+                    Format = "fdcl",
+                    Doc = doc
+                };
+                Forms[form.Key] = form;
+                return Lisp.ToStr(form.Key);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-new", ex);
+        }
+    }
 
         // ---------------- 加控件 ----------------
 
         [LispFunction("fdcl:ui-add")]
         public static ResultBuffer UiAdd(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-add", args);
-            string formKey, typeName, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out typeName)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            int x, y, w, h;
-            if (!a.TakeInt(out x)) return Lisp.ToNil();
-            if (!a.TakeInt(out y)) return Lisp.ToNil();
-            if (!a.TakeInt(out w)) return Lisp.ToNil();
-            if (!a.TakeInt(out h)) return Lisp.ToNil();
-            string label;
-            a.TakeText(out label, true);
+        try
+        {
 
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form))
-            {
-                OdclError.ReportArgument("fdcl:ui-add", 0, ArgFault.NoObject);
-                return Lisp.ToNil();
-            }
-            if (form.Shown)
-            {
-                Lisp.Write("; fdcl:ui-add: 窗口已显示，先 (fdcl:ui-close) 再重建控件");
-                return Lisp.ToNil();
-            }
+                var a = new ArgReader("fdcl:ui-add", args);
+                string formKey, typeName, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out typeName)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                int x, y, w, h;
+                if (!a.TakeInt(out x)) return Lisp.ToNil();
+                if (!a.TakeInt(out y)) return Lisp.ToNil();
+                if (!a.TakeInt(out w)) return Lisp.ToNil();
+                if (!a.TakeInt(out h)) return Lisp.ToNil();
+                string label;
+                a.TakeText(out label, true);
 
-            FdclControlType type = ParseType(typeName);
-            var control = new FdclControl(type) { Key = key, Name = key };
-            control.Set("Left", (double)x);
-            control.Set("Top", (double)y);
-            control.Set("Width", (double)w);
-            control.Set("Height", (double)h);
-            if (!string.IsNullOrEmpty(label)) control.Set("Label", label);
-            ApplyKeyValueArgs(control, args, a.Cursor);
-            form.Dialog.AddChild(control);
-            return Lisp.ToT();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form))
+                {
+                    OdclError.ReportArgument("fdcl:ui-add", 0, ArgFault.NoObject);
+                    return Lisp.ToNil();
+                }
+                if (form.Shown)
+                {
+                    Lisp.Write("; fdcl:ui-add: 窗口已显示，先 (fdcl:ui-close) 再重建控件");
+                    return Lisp.ToNil();
+                }
+
+                FdclControlType type = ParseType(typeName);
+                var control = new FdclControl(type) { Key = key, Name = key };
+                control.Set("Left", (double)x);
+                control.Set("Top", (double)y);
+                control.Set("Width", (double)w);
+                control.Set("Height", (double)h);
+                if (!string.IsNullOrEmpty(label)) control.Set("Label", label);
+                ApplyKeyValueArgs(control, args, a.Cursor);
+                form.Dialog.AddChild(control);
+                form.ControlIndex = null;
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-add", ex);
+        }
+    }
 
         // ---------------- 显示 / 关闭 ----------------
 
         [LispFunction("fdcl:ui-show")]
         public static ResultBuffer UiShow(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-show", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
-            FdclSession.Log("ui-show 进入 " + formKey + "，isolation=" + FdclIpc.Enabled
-                            + "，host=" + FdclIpc.HostExePath);
-            if (form.Shown && form.Host != null && form.Host.IsAlive) return Lisp.ToT();
-            if (form.Shown && form.Ipc != null && form.Ipc.IsAlive)
-            {
-                FdclIpc.Request(form.Ipc, "activate");
-                return Lisp.ToT();
-            }
+        try
+        {
 
-            form.Shown = true;
+                var a = new ArgReader("fdcl:ui-show", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+                FdclSession.Log("ui-show 进入 " + formKey + "，isolation=" + FdclIpc.Enabled
+                                + "，host=" + FdclIpc.HostExePath);
+                if (form.Shown && form.Host != null && form.Host.IsAlive) return Lisp.ToT();
+                if (form.Shown && form.Ipc != null && form.Ipc.IsAlive)
+                {
+                    FdclIpc.Request(form.Ipc, "activate");
+                    return Lisp.ToT();
+                }
 
-            // ① 首选独立进程宿主：CAD 只保住数据与回调，界面崩了也不连带 CAD
-            if (FdclIpc.Enabled)
-            {
-                string ipcError;
-                FdclIpcForm ipc = null;
+                form.Shown = true;
+
+                // ① 首选独立进程宿主：CAD 只保住数据与回调，界面崩了也不连带 CAD
+                if (FdclIpc.Enabled)
+                {
+                    string ipcError;
+                    FdclIpcForm ipc = null;
+                    try
+                    {
+                        ipc = FdclIpc.Start(new FdclIpcForm
+                        {
+                            FormKey = form.Key,
+                            FormPath = (form.Project != null ? form.Project.Key : "") + "/" + form.Dialog.Name,
+                            ProjectKey = form.Project != null ? form.Project.Key : "",
+                            FormName = form.Dialog.Name
+                        }, form.Dialog, BuildKeySpec(form, form.Dialog), null, out ipcError);
+                    }
+                    catch (Exception ex)
+                    {
+                        ipcError = ex.ToString();
+                        FdclSession.Log("独立界面启动异常：" + ex);
+                    }
+
+                    if (ipc != null)
+                    {
+                        form.Ipc = ipc;
+                        // 独立界面：ui-on 通常发生在 ui-show 之前，那时 form.Ipc 还是 null，
+                        // 回调只记在 form.Handlers 里。这里必须补登记到 FdclIpc 的登记表，
+                        // 否则宿主推回的事件在 CAD 侧查不到用户函数，表现就是"点控件没反应"。
+                        RegisterIpcHandlers(form);
+                        ipc.ClosedEvent += delegate { form.Shown = false; };
+                        ipc.ValueReceived += delegate (string k, string v)
+                        {
+                            FdclControl c = FindControl(form, k);
+                            if (c != null && !string.IsNullOrEmpty(v)) c.Set("Value", v);
+                        };
+                        Dispatch(form, "*", "init");
+                        return Lisp.ToT();
+                    }
+                    FdclSession.Log("独立界面启动失败：" + ipcError);
+
+                    // 隔离模式开着的时候，绝不退回「在 CAD 进程里造 WPF 窗口」：
+                    // 那条路会把 AutoCAD 主线程顶住（界面出不来、CAD 一直忙），
+                    // 正是要避免的连带故障。这里宁可报个清楚的失败，让用户重试。
+                    try { form.Shown = false; } catch { }
+                    Lisp.Write("[Fdcl] 界面宿主没有就绪（" + (ipcError ?? "未知原因")
+                               + "）。已放弃打开，AutoCAD 未受影响，可直接重试命令。");
+                    return Lisp.ToNil();
+                }
+
+                // ② 兜底：老路径，在 CAD 进程里建窗口
+                // 这条路径在命令执行期间直接造 WPF 窗口，历史上偶发 eInvalidInput；包一层，
+                // 失败就老老实实报 nil，绝不把异常抛回 CAD（抛回去 AutoCAD 会直接断命令甚至崩）。
+                string error;
+                FdclFormHost host = null;
                 try
                 {
-                    ipc = FdclIpc.Start(new FdclIpcForm
-                    {
-                        FormKey = form.Key,
-                        FormPath = (form.Project != null ? form.Project.Key : "") + "/" + form.Dialog.Name,
-                        ProjectKey = form.Project != null ? form.Project.Key : "",
-                        FormName = form.Dialog.Name
-                    }, form.Dialog, BuildKeySpec(form, form.Dialog), null, out ipcError);
+                    host = FdclFormHost.Show(form.Project, form.Dialog, out error);
                 }
                 catch (Exception ex)
                 {
-                    ipcError = ex.ToString();
-                    FdclSession.Log("独立界面启动异常：" + ex);
+                    error = ex.GetType().Name + ": " + ex.Message;
+                    FdclSession.Log("进程内建窗异常（已拦下）：" + ex);
                 }
-
-                if (ipc != null)
+                if (host == null)
                 {
-                    form.Ipc = ipc;
-                    // 独立界面：ui-on 通常发生在 ui-show 之前，那时 form.Ipc 还是 null，
-                    // 回调只记在 form.Handlers 里。这里必须补登记到 FdclIpc 的登记表，
-                    // 否则宿主推回的事件在 CAD 侧查不到用户函数，表现就是"点控件没反应"。
-                    RegisterIpcHandlers(form);
-                    ipc.ClosedEvent += delegate { form.Shown = false; };
-                    ipc.ValueReceived += delegate (string k, string v)
-                    {
-                        FdclControl c = FindControl(form.Dialog, k);
-                        if (c != null && !string.IsNullOrEmpty(v)) c.Set("Value", v);
-                    };
-                    Dispatch(form, "*", "init");
-                    return Lisp.ToT();
+                    FdclSession.Log("fdcl:ui-show 失败 " + formKey + "：" + error);
+                    form.Shown = false;
+                    return Lisp.ToNil();
                 }
-                FdclSession.Log("独立界面启动失败：" + ipcError);
+                form.Host = host;
 
-                // 隔离模式开着的时候，绝不退回「在 CAD 进程里造 WPF 窗口」：
-                // 那条路会把 AutoCAD 主线程顶住（界面出不来、CAD 一直忙），
-                // 正是要避免的连带故障。这里宁可报个清楚的失败，让用户重试。
-                try { form.Shown = false; } catch { }
-                Lisp.Write("[Fdcl] 界面宿主没有就绪（" + (ipcError ?? "未知原因")
-                           + "）。已放弃打开，AutoCAD 未受影响，可直接重试命令。");
-                return Lisp.ToNil();
-            }
+                try
+                {
+                    // 主题已在 BuildCore 按表单自己的 theme 属性套好（含显式颜色回填），
+                    // 这里再 Apply 一遍 Current 既会重复遍历整棵树，也会把表单指定的主题盖掉。
+                    ApplyWindowOptions(form.Dialog, host.Window);
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-show 窗口选项应用失败：" + ex.Message);
+                }
 
-            // ② 兜底：老路径，在 CAD 进程里建窗口
-            // 这条路径在命令执行期间直接造 WPF 窗口，历史上偶发 eInvalidInput；包一层，
-            // 失败就老老实实报 nil，绝不把异常抛回 CAD（抛回去 AutoCAD 会直接断命令甚至崩）。
-            string error;
-            FdclFormHost host = null;
-            try
-            {
-                host = FdclFormHost.Show(form.Project, form.Dialog, out error);
-            }
-            catch (Exception ex)
-            {
-                error = ex.GetType().Name + ": " + ex.Message;
-                FdclSession.Log("进程内建窗异常（已拦下）：" + ex);
-            }
-            if (host == null)
-            {
-                FdclSession.Log("fdcl:ui-show 失败 " + formKey + "：" + error);
-                form.Shown = false;
-                return Lisp.ToNil();
-            }
-            form.Host = host;
-
-            try
-            {
-                FdclTheme.Current.Apply(host.Window);
-                ApplyWindowOptions(form.Dialog, host.Window);
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-show 主题应用失败：" + ex.Message);
-            }
-
-            WireHandlers(form);
-            Dispatch(form, "*", "init");
-            return Lisp.ToT();
+                WireHandlers(form);
+                Dispatch(form, "*", "init");
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-show", ex);
+        }
+    }
 
         /// <summary>把表单上已登记的回调同步到「独立界面」的登记表（key#event → 用户函数）。</summary>
         private static void RegisterIpcHandlers(UiForm form)
@@ -346,27 +404,36 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-close")]
         public static ResultBuffer UiClose(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-close", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            string reason;
-            a.TakeText(out reason, true);
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            try
-            {
-                if (form.Host != null) form.Host.Close(string.IsNullOrEmpty(reason) ? "close" : reason);
-                if (form.Ipc != null) FdclIpc.Close(form.Ipc, string.IsNullOrEmpty(reason) ? "close" : reason);
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-close 失败：" + ex.Message);
-            }
-            Dispatch(form, "*", "close");
-            form.Shown = false;
-            return Lisp.ToT();
+                var a = new ArgReader("fdcl:ui-close", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                string reason;
+                a.TakeText(out reason, true);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                try
+                {
+                    if (form.Host != null) form.Host.Close(string.IsNullOrEmpty(reason) ? "close" : reason);
+                    if (form.Ipc != null) FdclIpc.Close(form.Ipc, string.IsNullOrEmpty(reason) ? "close" : reason);
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-close 失败：" + ex.Message);
+                }
+                Dispatch(form, "*", "close");
+                form.Shown = false;
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-close", ex);
+        }
+    }
 
         /// <summary>
         /// (fdcl:ui-hide 表单) —— 只把窗口藏起来，控件、已填的值、绑定的键位全部保留，
@@ -376,215 +443,260 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-hide")]
         public static ResultBuffer UiHide(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-hide", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
-            try
-            {
-                if (form.Ipc != null) FdclIpc.Request(form.Ipc, "hide");
-                else if (form.Host != null && form.Host.Window != null) form.Host.Window.Hide();
-                return Lisp.ToT();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-hide 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-hide", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+                try
+                {
+                    if (form.Ipc != null) FdclIpc.Request(form.Ipc, "hide");
+                    else if (form.Host != null && form.Host.Window != null) form.Host.Window.Hide();
+                    return Lisp.ToT();
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-hide 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-hide", ex);
+        }
+    }
 
         // ---------------- 属性 / 值 / 事件 ----------------
 
         [LispFunction("fdcl:ui-set")]
         public static ResultBuffer UiSet(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-set", args);
-            string formKey, key, name;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            if (!a.TakeText(out name)) return Lisp.ToNil();
-            string value;
-            if (!a.TakeText(out value)) return Lisp.ToNil();
+        try
+        {
 
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+                var a = new ArgReader("fdcl:ui-set", args);
+                string formKey, key, name;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                if (!a.TakeText(out name)) return Lisp.ToNil();
+                string value;
+                if (!a.TakeText(out value)) return Lisp.ToNil();
 
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                // 属性统一转给宿主走 FdclFormHost.SetProperty（与进程内口径一致），
-                // 不再只放行 5 个属性、其余一律"暂不支持"。
-                string prop = name.Trim().ToLowerInvariant();
-                bool ok = FdclIpc.Request(form.Ipc, "set", key, prop, value) != null;
-                if (ok && (prop == "value" || prop == "text"))
-                    form.Ipc.FinalValues[key] = value;
-                FdclControl target = FindControl(form.Dialog, key);
-                if (ok && target != null) target.Set(name, value);
-                if (!ok)
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                if (form.Ipc != null && form.Ipc.IsAlive)
                 {
-                    // 宿主不支持该属性 / 控件不在宿主里：明确回 nil，不静默假装成功
-                    Lisp.Write("; fdcl:ui-set: 宿主不支持属性或控件不存在：" + name + " / " + key);
-                    return Lisp.ToNil();
+                    // 属性统一转给宿主走 FdclFormHost.SetProperty（与进程内口径一致），
+                    // 不再只放行 5 个属性、其余一律"暂不支持"。
+                    string prop = name.Trim().ToLowerInvariant();
+                    bool ok = FdclIpc.Request(form.Ipc, "set", key, prop, value) != null;
+                    if (ok && (prop == "value" || prop == "text"))
+                        form.Ipc.FinalValues[key] = value;
+                    FdclControl target = FindControl(form, key);
+                    if (ok && target != null) target.Set(name, value);
+                    if (!ok)
+                    {
+                        // 宿主不支持该属性 / 控件不在宿主里：明确回 nil，不静默假装成功
+                        Lisp.Write("; fdcl:ui-set: 宿主不支持属性或控件不存在：" + name + " / " + key);
+                        return Lisp.ToNil();
+                    }
+                    return Lisp.ToT();
                 }
-                return Lisp.ToT();
-            }
 
-            if (form.Host == null || !form.Host.IsAlive)
-            {
-                FdclControl c = FindControl(form.Dialog, key);
-                if (c == null) { a.ReportMissingObject(); return Lisp.ToNil(); }
-                c.Set(name, value);
-                return Lisp.ToT();
-            }
+                if (form.Host == null || !form.Host.IsAlive)
+                {
+                    FdclControl c = FindControl(form, key);
+                    if (c == null) { a.ReportMissingObject(); return Lisp.ToNil(); }
+                    c.Set(name, value);
+                    return Lisp.ToT();
+                }
 
-            if (string.Equals(name, "value", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, "text", StringComparison.OrdinalIgnoreCase))
-            {
-                form.Host.WriteValue(key, value);
-                return Lisp.ToT();
-            }
-            if (string.Equals(name, "enabled", StringComparison.OrdinalIgnoreCase))
-            {
-                form.Host.SetEnabled(key, IsOn(value));
-                return Lisp.ToT();
-            }
-            if (string.Equals(name, "visible", StringComparison.OrdinalIgnoreCase))
-            {
-                form.Host.SetVisible(key, IsOn(value));
-                return Lisp.ToT();
-            }
-            if (string.Equals(name, "focus", StringComparison.OrdinalIgnoreCase))
-            {
-                form.Host.SetFocus(key);
-                return Lisp.ToT();
-            }
-            if (string.Equals(name, "background", StringComparison.OrdinalIgnoreCase))
-            {
-                form.Host.SetBackColor(key, value);
-                return Lisp.ToT();
-            }
-            Lisp.Write("; fdcl:ui-set: 不支持的属性 " + name);
-            return Lisp.ToNil();
+                if (string.Equals(name, "value", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "text", StringComparison.OrdinalIgnoreCase))
+                {
+                    form.Host.WriteValue(key, value);
+                    return Lisp.ToT();
+                }
+                if (string.Equals(name, "enabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    form.Host.SetEnabled(key, IsOn(value));
+                    return Lisp.ToT();
+                }
+                if (string.Equals(name, "visible", StringComparison.OrdinalIgnoreCase))
+                {
+                    form.Host.SetVisible(key, IsOn(value));
+                    return Lisp.ToT();
+                }
+                if (string.Equals(name, "focus", StringComparison.OrdinalIgnoreCase))
+                {
+                    form.Host.SetFocus(key);
+                    return Lisp.ToT();
+                }
+                if (string.Equals(name, "background", StringComparison.OrdinalIgnoreCase))
+                {
+                    form.Host.SetBackColor(key, value);
+                    return Lisp.ToT();
+                }
+                Lisp.Write("; fdcl:ui-set: 不支持的属性 " + name);
+                return Lisp.ToNil();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-set", ex);
+        }
+    }
 
         [LispFunction("fdcl:ui-get")]
         public static ResultBuffer UiGet(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-get", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            string name;
-            a.TakeText(out name, true);
-            if (string.IsNullOrEmpty(name)) name = "value";
+        try
+        {
 
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+                var a = new ArgReader("fdcl:ui-get", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                string name;
+                a.TakeText(out name, true);
+                if (string.IsNullOrEmpty(name)) name = "value";
 
-            if (form.Ipc != null)
-            {
-                string prop = name.ToLowerInvariant();
-                if (prop == "value" || prop == "text")
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                if (form.Ipc != null)
                 {
-                    string cached;
-                    if (form.Ipc.FinalValues.TryGetValue(key, out cached))
-                        return Lisp.ToStr(cached ?? string.Empty);
+                    string prop = name.ToLowerInvariant();
+                    if (prop == "value" || prop == "text")
+                    {
+                        string cached;
+                        if (form.Ipc.FinalValues.TryGetValue(key, out cached))
+                            return Lisp.ToStr(cached ?? string.Empty);
+                        if (!form.Ipc.IsAlive) return Lisp.ToNil();
+                        string v = FdclIpc.Request(form.Ipc, "get", key, "value");
+                        return v == null ? Lisp.ToNil() : Lisp.ToStr(v);
+                    }
                     if (!form.Ipc.IsAlive) return Lisp.ToNil();
-                    string v = FdclIpc.Request(form.Ipc, "get", key, "value");
-                    return v == null ? Lisp.ToNil() : Lisp.ToStr(v);
+                    if (prop == "enabled")
+                    {
+                        string v = FdclIpc.Request(form.Ipc, "get", key, "enabled");
+                        return v == "1" ? Lisp.ToT() : Lisp.ToNil();
+                    }
+                    if (prop == "visible")
+                    {
+                        string v = FdclIpc.Request(form.Ipc, "get", key, "visible");
+                        return v == "1" ? Lisp.ToT() : Lisp.ToNil();
+                    }
                 }
-                if (!form.Ipc.IsAlive) return Lisp.ToNil();
-                if (prop == "enabled")
-                {
-                    string v = FdclIpc.Request(form.Ipc, "get", key, "enabled");
-                    return v == "1" ? Lisp.ToT() : Lisp.ToNil();
-                }
-                if (prop == "visible")
-                {
-                    string v = FdclIpc.Request(form.Ipc, "get", key, "visible");
-                    return v == "1" ? Lisp.ToT() : Lisp.ToNil();
-                }
-            }
 
-            if (form.Host != null && form.Host.IsAlive)
-            {
-                if (string.Equals(name, "value", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(name, "text", StringComparison.OrdinalIgnoreCase))
+                if (form.Host != null && form.Host.IsAlive)
                 {
-                    form.Host.SyncValue(key);
-                    return Lisp.ToValue(form.Host.ReadValue(key));
+                    if (string.Equals(name, "value", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, "text", StringComparison.OrdinalIgnoreCase))
+                    {
+                        form.Host.SyncValue(key);
+                        return Lisp.ToValue(form.Host.ReadValue(key));
+                    }
+                    if (string.Equals(name, "enabled", StringComparison.OrdinalIgnoreCase))
+                        return form.Host.IsTileEnabled(key) ? Lisp.ToT() : Lisp.ToNil();
+                    if (string.Equals(name, "visible", StringComparison.OrdinalIgnoreCase))
+                        return form.Host.IsTileVisible(key) ? Lisp.ToT() : Lisp.ToNil();
                 }
-                if (string.Equals(name, "enabled", StringComparison.OrdinalIgnoreCase))
-                    return form.Host.IsTileEnabled(key) ? Lisp.ToT() : Lisp.ToNil();
-                if (string.Equals(name, "visible", StringComparison.OrdinalIgnoreCase))
-                    return form.Host.IsTileVisible(key) ? Lisp.ToT() : Lisp.ToNil();
-            }
 
-            FdclControl c = FindControl(form.Dialog, key);
-            if (c == null) return Lisp.ToNil();
-            FdclProperty p = c.Get(name);
-            return p == null ? Lisp.ToNil() : Lisp.ToValue(p.Value);
+                FdclControl c = FindControl(form, key);
+                if (c == null) return Lisp.ToNil();
+                FdclProperty p = c.Get(name);
+                return p == null ? Lisp.ToNil() : Lisp.ToValue(p.Value);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-get", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-value form key) —— 取控件当前值（字符串）。</summary>
         [LispFunction("fdcl:ui-value")]
         public static ResultBuffer UiValue(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-value", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToStr(string.Empty);
-            if (form.Ipc != null)
-            {
-                // 宿主在事件/关闭时都会把控件值推过来；即使窗口已经关掉，
-                // 也先从缓存取最终值，保证 "先 ui-show 再读值" 的老写法仍然可用。
-                string cached;
-                if (form.Ipc.FinalValues.TryGetValue(key, out cached))
-                    return Lisp.ToStr(cached ?? string.Empty);
-                if (!form.Ipc.IsAlive) return Lisp.ToStr(string.Empty);
-                // 缓存没有才走同步管道请求；回调里连续取值时不会一卡一卡。
-                string ipcValue = FdclIpc.Request(form.Ipc, "get", key, "value");
-                return Lisp.ToStr(ipcValue ?? string.Empty);
-            }
-            if (form.Host == null || !form.Host.IsAlive)
-                return Lisp.ToStr(string.Empty);
-            form.Host.SyncValue(key);
-            object v = form.Host.ReadValue(key);
-            return Lisp.ToStr(v == null ? string.Empty : Convert.ToString(v, CultureInfo.InvariantCulture));
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-value", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToStr(string.Empty);
+                if (form.Ipc != null)
+                {
+                    // 宿主在事件/关闭时都会把控件值推过来；即使窗口已经关掉，
+                    // 也先从缓存取最终值，保证 "先 ui-show 再读值" 的老写法仍然可用。
+                    string cached;
+                    if (form.Ipc.FinalValues.TryGetValue(key, out cached))
+                        return Lisp.ToStr(cached ?? string.Empty);
+                    if (!form.Ipc.IsAlive) return Lisp.ToStr(string.Empty);
+                    // 缓存没有才走同步管道请求；回调里连续取值时不会一卡一卡。
+                    string ipcValue = FdclIpc.Request(form.Ipc, "get", key, "value");
+                    return Lisp.ToStr(ipcValue ?? string.Empty);
+                }
+                if (form.Host == null || !form.Host.IsAlive)
+                    return Lisp.ToStr(string.Empty);
+                form.Host.SyncValue(key);
+                object v = form.Host.ReadValue(key);
+                return Lisp.ToStr(v == null ? string.Empty : Convert.ToString(v, CultureInfo.InvariantCulture));
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-value", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-on form key event handler) —— 绑定 LISP 回调。</summary>
         [LispFunction("fdcl:ui-on")]
         public static ResultBuffer UiOn(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-on", args);
-            string formKey, key, name, handler;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            if (!a.TakeText(out name)) return Lisp.ToNil();
-            if (!a.TakeText(out handler)) return Lisp.ToNil();
+        try
+        {
 
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form))
-            {
-                OdclError.ReportArgument("fdcl:ui-on", 0, ArgFault.NoObject);
-                return Lisp.ToNil();
-            }
-            form.Handlers[key + "#" + name] = handler;
+                var a = new ArgReader("fdcl:ui-on", args);
+                string formKey, key, name, handler;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                if (!a.TakeText(out name)) return Lisp.ToNil();
+                if (!a.TakeText(out handler)) return Lisp.ToNil();
 
-            string formPath = (form.Project != null ? form.Project.Key : "") + "/" + form.Dialog.Name;
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                // 独立界面：宿主把事件原名推回来，这边靠登记表换成用户函数
-                FdclIpc.Register(formPath, key, name, handler);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form))
+                {
+                    OdclError.ReportArgument("fdcl:ui-on", 0, ArgFault.NoObject);
+                    return Lisp.ToNil();
+                }
+                form.Handlers[key + "#" + name] = handler;
+
+                string formPath = (form.Project != null ? form.Project.Key : "") + "/" + form.Dialog.Name;
+                if (form.Ipc != null && form.Ipc.IsAlive)
+                {
+                    // 独立界面：宿主把事件原名推回来，这边靠登记表换成用户函数
+                    FdclIpc.Register(formPath, key, name, handler);
+                    return Lisp.ToT();
+                }
+
+                if (form.Shown) WireHandlers(form, key);
                 return Lisp.ToT();
-            }
-
-            if (form.Shown) WireHandlers(form, key);
-            return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-on", ex);
+        }
+    }
 
         // ---------------- 数据填充（列表 / 表格 / 树 / 进度） ----------------
 
@@ -592,175 +704,202 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-items")]
         public static ResultBuffer UiItems(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-items", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            string[] items = Lisp.StringList(args, a.Cursor);
-            // 列表在 ResultBuffer 里占多个槽位，选中索引要跳过整个列表再取
-            int index = Lisp.Int(args, Lisp.SkipValue(args, a.Cursor), -1);
+                var a = new ArgReader("fdcl:ui-items", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            // 独立界面模式：控件在宿主进程里，CAD 侧没有本地元素，
-            // 必须把 items + 选中索引发给宿主去灌（以前这里返回 nil，下拉框就永远是空的）。
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                var payload = new List<string> { key, index.ToString(CultureInfo.InvariantCulture) };
-                if (items != null) payload.AddRange(items);
-                bool ok = FdclIpc.Request(form.Ipc, "items", payload.ToArray()) != null;
-                if (ok && index >= 0)
-                    form.Ipc.FinalValues[key] = index.ToString(CultureInfo.InvariantCulture);
-                FdclControl model = FindControl(form.Dialog, key);
-                if (model != null)
+                string[] items = Lisp.StringList(args, a.Cursor);
+                // 列表在 ResultBuffer 里占多个槽位，选中索引要跳过整个列表再取
+                int index = Lisp.Int(args, Lisp.SkipValue(args, a.Cursor), -1);
+
+                // 独立界面模式：控件在宿主进程里，CAD 侧没有本地元素，
+                // 必须把 items + 选中索引发给宿主去灌（以前这里返回 nil，下拉框就永远是空的）。
+                if (form.Ipc != null && form.Ipc.IsAlive)
                 {
-                    model.Set("items", string.Join("|", items ?? new string[0]));
-                    if (index >= 0 && index < (items == null ? 0 : items.Length)) model.Set("value", items[index]);
+                    var payload = new List<string> { key, index.ToString(CultureInfo.InvariantCulture) };
+                    if (items != null) payload.AddRange(items);
+                    bool ok = FdclIpc.Request(form.Ipc, "items", payload.ToArray()) != null;
+                    if (ok && index >= 0)
+                        form.Ipc.FinalValues[key] = index.ToString(CultureInfo.InvariantCulture);
+                    FdclControl model = FindControl(form, key);
+                    if (model != null)
+                    {
+                        model.Set("items", string.Join("|", items ?? new string[0]));
+                        if (index >= 0 && index < (items == null ? 0 : items.Length)) model.Set("value", items[index]);
+                    }
+                    return ok ? Lisp.ToT() : Lisp.ToNil();
                 }
-                return ok ? Lisp.ToT() : Lisp.ToNil();
-            }
 
-            if (form.Host == null || !form.Host.IsAlive)
-            {
-                // 窗口还没显示：先写进模型的 items 属性，显示时由宿主灌进去
-                FdclControl c = FindControl(form.Dialog, key);
-                if (c == null) return Lisp.ToNil();
-                c.Set("items", string.Join("|", items));
-                if (index >= 0 && index < (items == null ? 0 : items.Length)) c.Set("value", items[index]);
-                return Lisp.ToT();
-            }
+                if (form.Host == null || !form.Host.IsAlive)
+                {
+                    // 窗口还没显示：先写进模型的 items 属性，显示时由宿主灌进去
+                    FdclControl c = FindControl(form, key);
+                    if (c == null) return Lisp.ToNil();
+                    c.Set("items", string.Join("|", items));
+                    if (index >= 0 && index < (items == null ? 0 : items.Length)) c.Set("value", items[index]);
+                    return Lisp.ToT();
+                }
 
-            FrameworkElement element = form.Host.Tile(key);
-            if (element == null) return Lisp.ToNil();
+                FrameworkElement element = form.Host.Tile(key);
+                if (element == null) return Lisp.ToNil();
 
-            var combo = element as ComboBox;
-            if (combo != null)
-            {
-                combo.Items.Clear();
-                foreach (string item in items) combo.Items.Add(item);
-                if (index >= 0 && index < combo.Items.Count) combo.SelectedIndex = index;
-                form.Host.SyncValue(key);
-                return Lisp.ToT();
-            }
-            var listBox = element as ListBox;
-            if (listBox != null)
-            {
-                listBox.Items.Clear();
-                foreach (string item in items) listBox.Items.Add(item);
-                if (index >= 0 && index < listBox.Items.Count) listBox.SelectedIndex = index;
-                form.Host.SyncValue(key);
-                return Lisp.ToT();
-            }
-            return Lisp.ToNil();
+                var combo = element as ComboBox;
+                if (combo != null)
+                {
+                    combo.Items.Clear();
+                    foreach (string item in items) combo.Items.Add(item);
+                    if (index >= 0 && index < combo.Items.Count) combo.SelectedIndex = index;
+                    form.Host.SyncValue(key);
+                    return Lisp.ToT();
+                }
+                var listBox = element as ListBox;
+                if (listBox != null)
+                {
+                    listBox.Items.Clear();
+                    foreach (string item in items) listBox.Items.Add(item);
+                    if (index >= 0 && index < listBox.Items.Count) listBox.SelectedIndex = index;
+                    form.Host.SyncValue(key);
+                    return Lisp.ToT();
+                }
+                return Lisp.ToNil();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-items", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-grid 表单 "键" '("列A" "列B") '(("a" "b") ("c" "d"))) —— 一次性灌表头 + 行。</summary>
         [LispFunction("fdcl:ui-grid")]
         public static ResultBuffer UiGrid(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-grid", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            TypedValue[] all = Lisp.Arr(args);
-            int pos = a.Cursor;
-            List<object> columns = ReadNode(all, ref pos);
-            List<object> rows = ReadNode(all, ref pos);
+                var a = new ArgReader("fdcl:ui-grid", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            // 进程隔离模式：表头 | 分隔，行换行分隔、单元格 | 分隔
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                var cols = new List<string>();
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> columns = ReadNode(all, ref pos);
+                List<object> rows = ReadNode(all, ref pos);
+
+                // 进程隔离模式：表头 | 分隔，行换行分隔、单元格 | 分隔
+                if (form.Ipc != null && form.Ipc.IsAlive)
+                {
+                    var cols = new List<string>();
+                    if (columns != null)
+                        foreach (object o in columns) cols.Add(Convert.ToString(o, CultureInfo.InvariantCulture) ?? "");
+                    var rowLines = new List<string>();
+                    if (rows != null)
+                    {
+                        foreach (object r in rows)
+                        {
+                            var cells = r as List<object>;
+                            var parts = new List<string>();
+                            if (cells != null)
+                                foreach (object cell in cells) parts.Add(Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "");
+                            rowLines.Add(string.Join("|", parts));
+                        }
+                    }
+                    bool ok = FdclIpc.Request(form.Ipc, "grid", key,
+                                              string.Join("|", cols), string.Join("\n", rowLines)) != null;
+                    return ok ? Lisp.ToT() : Lisp.ToNil();
+                }
+
+                if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
+
+                var grid = form.Host.Tile(key) as DataGrid;
+                if (grid == null) return Lisp.ToNil();
+
+                var table = new System.Data.DataTable();
                 if (columns != null)
-                    foreach (object o in columns) cols.Add(Convert.ToString(o, CultureInfo.InvariantCulture) ?? "");
-                var rowLines = new List<string>();
+                {
+                    foreach (object col in columns)
+                        table.Columns.Add(Convert.ToString(col, CultureInfo.InvariantCulture) ?? "列");
+                }
                 if (rows != null)
                 {
-                    foreach (object r in rows)
+                    foreach (object row in rows)
                     {
-                        var cells = r as List<object>;
-                        var parts = new List<string>();
-                        if (cells != null)
-                            foreach (object cell in cells) parts.Add(Convert.ToString(cell, CultureInfo.InvariantCulture) ?? "");
-                        rowLines.Add(string.Join("|", parts));
+                        var cells = row as List<object>;
+                        var values = new object[table.Columns.Count];
+                        for (int i = 0; i < values.Length; i++)
+                            values[i] = cells != null && i < cells.Count
+                                ? Convert.ToString(cells[i], CultureInfo.InvariantCulture) : string.Empty;
+                        table.Rows.Add(values);
                     }
                 }
-                bool ok = FdclIpc.Request(form.Ipc, "grid", key,
-                                          string.Join("|", cols), string.Join("\n", rowLines)) != null;
-                return ok ? Lisp.ToT() : Lisp.ToNil();
-            }
-
-            if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
-
-            var grid = form.Host.Tile(key) as DataGrid;
-            if (grid == null) return Lisp.ToNil();
-
-            var table = new System.Data.DataTable();
-            if (columns != null)
-            {
-                foreach (object col in columns)
-                    table.Columns.Add(Convert.ToString(col, CultureInfo.InvariantCulture) ?? "列");
-            }
-            if (rows != null)
-            {
-                foreach (object row in rows)
-                {
-                    var cells = row as List<object>;
-                    var values = new object[table.Columns.Count];
-                    for (int i = 0; i < values.Length; i++)
-                        values[i] = cells != null && i < cells.Count
-                            ? Convert.ToString(cells[i], CultureInfo.InvariantCulture) : string.Empty;
-                    table.Rows.Add(values);
-                }
-            }
-            grid.AutoGenerateColumns = table.Columns.Count > 0;
-            grid.ItemsSource = table.DefaultView;
-            return Lisp.ToT();
+                grid.AutoGenerateColumns = table.Columns.Count > 0;
+                grid.ItemsSource = table.DefaultView;
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-grid", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-tree 表单 "键" '("根" ("子1" ("孙1" "孙2")) "子2")) —— 递归灌树。</summary>
         [LispFunction("fdcl:ui-tree")]
         public static ResultBuffer UiTree(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-tree", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            TypedValue[] all = Lisp.Arr(args);
-            int pos = a.Cursor;
-            List<object> nodes = ReadNode(all, ref pos);
+                var a = new ArgReader("fdcl:ui-tree", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            // 进程隔离模式：把嵌套表拍平成 "depth\ttext" 行，宿主端重建树
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                var flat = new List<string>();
-                FlattenTree(nodes, 0, flat);
-                bool ok = FdclIpc.Request(form.Ipc, "tree", key, string.Join("\n", flat)) != null;
-                return ok ? Lisp.ToT() : Lisp.ToNil();
-            }
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> nodes = ReadNode(all, ref pos);
 
-            if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
-
-            var tree = form.Host.Tile(key) as TreeView;
-            if (tree == null) return Lisp.ToNil();
-            tree.Items.Clear();
-            if (nodes != null)
-            {
-                foreach (object node in nodes)
+                // 进程隔离模式：把嵌套表拍平成 "depth\ttext" 行，宿主端重建树
+                if (form.Ipc != null && form.Ipc.IsAlive)
                 {
-                    TreeViewItem item = BuildTreeItem(node);
-                    if (item != null) tree.Items.Add(item);
+                    var flat = new List<string>();
+                    FlattenTree(nodes, 0, flat);
+                    bool ok = FdclIpc.Request(form.Ipc, "tree", key, string.Join("\n", flat)) != null;
+                    return ok ? Lisp.ToT() : Lisp.ToNil();
                 }
-            }
-            return Lisp.ToT();
+
+                if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
+
+                var tree = form.Host.Tile(key) as TreeView;
+                if (tree == null) return Lisp.ToNil();
+                tree.Items.Clear();
+                if (nodes != null)
+                {
+                    foreach (object node in nodes)
+                    {
+                        TreeViewItem item = BuildTreeItem(node);
+                        if (item != null) tree.Items.Add(item);
+                    }
+                }
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-tree", ex);
+        }
+    }
 
         private static TreeViewItem BuildTreeItem(object node)
         {
@@ -804,32 +943,41 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-progress")]
         public static ResultBuffer UiProgress(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-progress", args);
-            string formKey, key;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out key)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            double value = Lisp.Real(args, a.Cursor, 0);
-            if (value < 0) value = 0;
-            if (value > 100) value = 100;
+                var a = new ArgReader("fdcl:ui-progress", args);
+                string formKey, key;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out key)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            // 独立界面模式：进度条控件在宿主进程里，必须把值发过去（以前这里只认 form.Host，
-            // 宿主模式下直接返回 nil —— 默认隔离模式下 fdcl:ui-progress 等于没实现）。
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                bool ok = FdclIpc.Request(form.Ipc, "progress", key,
-                                          value.ToString(CultureInfo.InvariantCulture)) != null;
-                return ok ? Lisp.ToT() : Lisp.ToNil();
-            }
+                double value = Lisp.Real(args, a.Cursor, 0);
+                if (value < 0) value = 0;
+                if (value > 100) value = 100;
 
-            if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
-            var bar = form.Host.Tile(key) as ProgressBar;
-            if (bar == null) return Lisp.ToNil();
-            bar.Value = value;
-            return Lisp.ToT();
+                // 独立界面模式：进度条控件在宿主进程里，必须把值发过去（以前这里只认 form.Host，
+                // 宿主模式下直接返回 nil —— 默认隔离模式下 fdcl:ui-progress 等于没实现）。
+                if (form.Ipc != null && form.Ipc.IsAlive)
+                {
+                    bool ok = FdclIpc.Request(form.Ipc, "progress", key,
+                                              value.ToString(CultureInfo.InvariantCulture)) != null;
+                    return ok ? Lisp.ToT() : Lisp.ToNil();
+                }
+
+                if (form.Host == null || !form.Host.IsAlive) return Lisp.ToNil();
+                var bar = form.Host.Tile(key) as ProgressBar;
+                if (bar == null) return Lisp.ToNil();
+                bar.Value = value;
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-progress", ex);
+        }
+    }
 
         // ---------------- 独立小窗：toast / 输入框 / 等待 ----------------
 
@@ -840,219 +988,255 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-toast")]
         public static ResultBuffer UiToast(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-toast", args);
-            string text, title;
-            if (!a.TakeText(out text)) return Lisp.ToNil();
-            a.TakeText(out title, true);
-            // 独立界面模式：提示窗起在宿主进程里，和表单同主题、不抢 CAD 焦点，也不怕 WPF 异常拖垮 CAD。
-            FdclIpcForm host = FindLiveIpc();
-            if (host != null && text != null)
-            {
-                if (FdclIpc.Request(host, "toast", text, title ?? string.Empty) != null) return Lisp.ToT();
-            }
-            try
-            {
-                FdclTheme theme = FdclTheme.Current;
-                var label = new TextBlock
-                {
-                    Text = text,
-                    TextWrapping = TextWrapping.Wrap,
-                    Foreground = new SolidColorBrush(theme.Foreground),
-                    FontSize = theme.FontSize + 1
-                };
-                var border = new Border
-                {
-                    Background = new SolidColorBrush(theme.Surface),
-                    BorderBrush = new SolidColorBrush(theme.Accent),
-                    BorderThickness = new Thickness(0, 0, 3, 0),
-                    Padding = new Thickness(14, 10, 14, 10),
-                    CornerRadius = new CornerRadius(Math.Max(4, theme.Radius)),
-                    Child = label,
-                    Effect = new System.Windows.Media.Effects.DropShadowEffect
-                    {
-                        BlurRadius = 12,
-                        ShadowDepth = 2,
-                        Opacity = 0.18
-                    }
-                };
-                var window = new Window
-                {
-                    WindowStyle = WindowStyle.None,
-                    AllowsTransparency = true,
-                    Background = Brushes.Transparent,
-                    ShowInTaskbar = false,
-                    Topmost = true,
-                    SizeToContent = SizeToContent.WidthAndHeight,
-                    MaxWidth = 420,
-                    Title = string.IsNullOrEmpty(title) ? "Fdcl" : title,
-                    Content = border,
-                    WindowStartupLocation = WindowStartupLocation.Manual
-                };
-                var area = SystemParameters.WorkArea;
-                window.Left = area.Right - 380;
-                window.Top = area.Bottom - 90;
-                window.Show();
-                ToastWindows.Add(window);
+        try
+        {
 
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
-                timer.Tick += delegate
+                var a = new ArgReader("fdcl:ui-toast", args);
+                string text, title;
+                if (!a.TakeText(out text)) return Lisp.ToNil();
+                a.TakeText(out title, true);
+                // 独立界面模式：提示窗起在宿主进程里，和表单同主题、不抢 CAD 焦点，也不怕 WPF 异常拖垮 CAD。
+                FdclIpcForm host = FindLiveIpc();
+                if (host != null && text != null)
                 {
-                    timer.Stop();
-                    try
+                    if (FdclIpc.Request(host, "toast", text, title ?? string.Empty) != null) return Lisp.ToT();
+                }
+                try
+                {
+                    FdclTheme theme = FdclTheme.Current;
+                    var label = new TextBlock
                     {
-                        ToastWindows.Remove(window);
-                        window.Close();
-                    }
-                    catch { }
-                };
-                timer.Start();
-                return Lisp.ToT();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-toast 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                        Text = text,
+                        TextWrapping = TextWrapping.Wrap,
+                        Foreground = new SolidColorBrush(theme.Foreground),
+                        FontSize = theme.FontSize + 1
+                    };
+                    var border = new Border
+                    {
+                        Background = new SolidColorBrush(theme.Surface),
+                        BorderBrush = new SolidColorBrush(theme.Accent),
+                        BorderThickness = new Thickness(0, 0, 3, 0),
+                        Padding = new Thickness(14, 10, 14, 10),
+                        CornerRadius = new CornerRadius(Math.Max(4, theme.Radius)),
+                        Child = label,
+                        Effect = new System.Windows.Media.Effects.DropShadowEffect
+                        {
+                            BlurRadius = 12,
+                            ShadowDepth = 2,
+                            Opacity = 0.18
+                        }
+                    };
+                    var window = new Window
+                    {
+                        WindowStyle = WindowStyle.None,
+                        AllowsTransparency = true,
+                        Background = Brushes.Transparent,
+                        ShowInTaskbar = false,
+                        Topmost = true,
+                        SizeToContent = SizeToContent.WidthAndHeight,
+                        MaxWidth = 420,
+                        Title = string.IsNullOrEmpty(title) ? "Fdcl" : title,
+                        Content = border,
+                        WindowStartupLocation = WindowStartupLocation.Manual
+                    };
+                    var area = SystemParameters.WorkArea;
+                    window.Left = area.Right - 380;
+                    window.Top = area.Bottom - 90;
+                    window.Show();
+                    ToastWindows.Add(window);
+
+                    var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
+                    timer.Tick += delegate
+                    {
+                        timer.Stop();
+                        try
+                        {
+                            ToastWindows.Remove(window);
+                            window.Close();
+                        }
+                        catch { }
+                    };
+                    timer.Start();
+                    return Lisp.ToT();
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-toast 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-toast", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-input "提示" ["默认值"]) —— 单行输入，返回字符串；取消返回 nil。</summary>
         [LispFunction("fdcl:ui-input")]
         public static ResultBuffer UiInput(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-input", args);
-            string prompt, initial;
-            if (!a.TakeText(out prompt)) return Lisp.ToNil();
-            a.TakeText(out initial, true);
-            // 独立界面模式：输入框由宿主进程显示（模态，CAD 侧等待回执；取消返回 nil）。
-            FdclIpcForm host = FindLiveIpc();
-            if (host != null)
-            {
-                string entered = FdclIpc.Request(host, "input", prompt ?? string.Empty, initial ?? string.Empty);
-                if (entered != null)
-                    return entered == HostCancelMarker ? Lisp.ToNil() : Lisp.ToStr(entered);
-                // 宿主断开/超时：退回进程内输入框，至少功能不丢
-            }
-            try
-            {
-                FdclTheme theme = FdclTheme.Current;
-                var box = new TextBox { Text = initial ?? string.Empty, MinWidth = 300, Margin = new Thickness(0, 8, 0, 0) };
-                theme.Apply(box);
+        try
+        {
 
-                var ok = new Button { Content = "确定", IsDefault = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
-                var cancel = new Button { Content = "取消", IsCancel = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0), Tag = "secondary" };
-                theme.Apply(ok);
-                theme.Apply(cancel);
-                var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-                buttons.Children.Add(cancel);
-                buttons.Children.Add(ok);
-
-                var panel = new StackPanel { Margin = new Thickness(16) };
-                panel.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(theme.Foreground) });
-                panel.Children.Add(box);
-                panel.Children.Add(buttons);
-
-                var window = new Window
+                var a = new ArgReader("fdcl:ui-input", args);
+                string prompt, initial;
+                if (!a.TakeText(out prompt)) return Lisp.ToNil();
+                a.TakeText(out initial, true);
+                // 独立界面模式：输入框由宿主进程显示（模态，CAD 侧等待回执；取消返回 nil）。
+                FdclIpcForm host = FindLiveIpc();
+                if (host != null)
                 {
-                    Title = "Fdcl 输入",
-                    Content = panel,
-                    SizeToContent = SizeToContent.WidthAndHeight,
-                    ResizeMode = ResizeMode.NoResize,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    ShowInTaskbar = false
-                };
-                theme.Apply(window);
+                    string entered = FdclIpc.Request(host, "input", prompt ?? string.Empty, initial ?? string.Empty);
+                    if (entered != null)
+                        return entered == HostCancelMarker ? Lisp.ToNil() : Lisp.ToStr(entered);
+                    // 宿主断开/超时：退回进程内输入框，至少功能不丢
+                }
                 try
                 {
-                    IntPtr owner = AcApp.MainWindow != null ? AcApp.MainWindow.Handle : IntPtr.Zero;
-                    if (owner != IntPtr.Zero) new WindowInteropHelper(window).Owner = owner;
+                    FdclTheme theme = FdclTheme.Current;
+                    var box = new TextBox { Text = initial ?? string.Empty, MinWidth = 300, Margin = new Thickness(0, 8, 0, 0) };
+                    theme.Apply(box);
+
+                    var ok = new Button { Content = "确定", IsDefault = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0) };
+                    var cancel = new Button { Content = "取消", IsCancel = true, Width = 84, Height = 30, Margin = new Thickness(8, 0, 0, 0), Tag = "secondary" };
+                    theme.Apply(ok);
+                    theme.Apply(cancel);
+                    var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+                    buttons.Children.Add(cancel);
+                    buttons.Children.Add(ok);
+
+                    var panel = new StackPanel { Margin = new Thickness(16) };
+                    panel.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(theme.Foreground) });
+                    panel.Children.Add(box);
+                    panel.Children.Add(buttons);
+
+                    var window = new Window
+                    {
+                        Title = "Fdcl 输入",
+                        Content = panel,
+                        SizeToContent = SizeToContent.WidthAndHeight,
+                        ResizeMode = ResizeMode.NoResize,
+                        WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                        ShowInTaskbar = false
+                    };
+                    theme.Apply(window);
+                    try
+                    {
+                        IntPtr owner = AcApp.MainWindow != null ? AcApp.MainWindow.Handle : IntPtr.Zero;
+                        if (owner != IntPtr.Zero) new WindowInteropHelper(window).Owner = owner;
+                    }
+                    catch { }
+                    box.Focus();
+                    box.SelectAll();
+                    bool? result = window.ShowDialog();
+                    return result == true ? Lisp.ToStr(box.Text) : Lisp.ToNil();
                 }
-                catch { }
-                box.Focus();
-                box.SelectAll();
-                bool? result = window.ShowDialog();
-                return result == true ? Lisp.ToStr(box.Text) : Lisp.ToNil();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-input 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-input 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-input", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-wait "处理中…") —— 无按钮等待窗，配 (fdcl:ui-wait-end) 关闭。</summary>
         [LispFunction("fdcl:ui-wait")]
         public static ResultBuffer UiWait(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-wait", args);
-            string text;
-            a.TakeText(out text, true);
-            // 独立界面模式：等待窗起在宿主进程里，ui-wait-end 发 waitend 关掉。
-            FdclIpcForm host = FindLiveIpc();
-            if (host != null)
-            {
-                if (FdclIpc.Request(host, "wait", text ?? string.Empty) != null)
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-wait", args);
+                string text;
+                a.TakeText(out text, true);
+                // 独立界面模式：等待窗起在宿主进程里，ui-wait-end 发 waitend 关掉。
+                FdclIpcForm host = FindLiveIpc();
+                if (host != null)
                 {
-                    _waitIpc = host;
+                    if (FdclIpc.Request(host, "wait", text ?? string.Empty) != null)
+                    {
+                        _waitIpc = host;
+                        return Lisp.ToT();
+                    }
+                }
+                try
+                {
+                    if (_waitWindow != null) return Lisp.ToT();
+                    FdclTheme theme = FdclTheme.Current;
+                    var panel = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = string.IsNullOrEmpty(text) ? "处理中…" : text,
+                        Foreground = new SolidColorBrush(theme.Foreground),
+                        Margin = new Thickness(0, 0, 0, 10)
+                    });
+                    panel.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Width = 260 });
+                    var window = new Window
+                    {
+                        Title = "Fdcl",
+                        Content = panel,
+                        SizeToContent = SizeToContent.WidthAndHeight,
+                        ResizeMode = ResizeMode.NoResize,
+                        WindowStyle = WindowStyle.None,
+                        AllowsTransparency = true,
+                        Background = Brushes.Transparent,
+                        ShowInTaskbar = false,
+                        Topmost = true,
+                        WindowStartupLocation = WindowStartupLocation.CenterOwner
+                    };
+                    theme.Apply(window);
+                    _waitWindow = window;
+                    window.Show();
                     return Lisp.ToT();
                 }
-            }
-            try
-            {
-                if (_waitWindow != null) return Lisp.ToT();
-                FdclTheme theme = FdclTheme.Current;
-                var panel = new StackPanel { Margin = new Thickness(20, 16, 20, 16) };
-                panel.Children.Add(new TextBlock
+                catch (Exception ex)
                 {
-                    Text = string.IsNullOrEmpty(text) ? "处理中…" : text,
-                    Foreground = new SolidColorBrush(theme.Foreground),
-                    Margin = new Thickness(0, 0, 0, 10)
-                });
-                panel.Children.Add(new ProgressBar { IsIndeterminate = true, Height = 6, Width = 260 });
-                var window = new Window
-                {
-                    Title = "Fdcl",
-                    Content = panel,
-                    SizeToContent = SizeToContent.WidthAndHeight,
-                    ResizeMode = ResizeMode.NoResize,
-                    WindowStyle = WindowStyle.None,
-                    AllowsTransparency = true,
-                    Background = Brushes.Transparent,
-                    ShowInTaskbar = false,
-                    Topmost = true,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner
-                };
-                theme.Apply(window);
-                _waitWindow = window;
-                window.Show();
-                return Lisp.ToT();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-wait 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                    FdclSession.Log("ui-wait 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-wait", ex);
+        }
+    }
 
         [LispFunction("fdcl:ui-wait-end")]
         public static ResultBuffer UiWaitEnd(ResultBuffer args)
         {
-            FdclIpcForm host = _waitIpc;
-            _waitIpc = null;
-            if (host != null && host.IsAlive && !host.Closed)
-            {
-                try { FdclIpc.Request(host, "waitend"); } catch { }
-            }
-            try
-            {
-                if (_waitWindow != null)
+        try
+        {
+
+                FdclIpcForm host = _waitIpc;
+                _waitIpc = null;
+                if (host != null && host.IsAlive && !host.Closed)
                 {
-                    _waitWindow.Close();
-                    _waitWindow = null;
+                    try { FdclIpc.Request(host, "waitend"); } catch { }
                 }
-            }
-            catch { }
-            return Lisp.ToT();
+                try
+                {
+                    if (_waitWindow != null)
+                    {
+                        _waitWindow.Close();
+                        _waitWindow = null;
+                    }
+                }
+                catch { }
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-wait-end", ex);
+        }
+    }
 
         // ---------------- 快捷键 / 默认值查询 ----------------
 
@@ -1064,60 +1248,69 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-key")]
         public static ResultBuffer UiKey(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-key", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            var rest = new List<string>();
-            string item;
-            while (a.TakeText(out item, true))
-                if (item != null) rest.Add(item);
+                var a = new ArgReader("fdcl:ui-key", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            if (rest.Count == 0) return Lisp.ToNil();
+                var rest = new List<string>();
+                string item;
+                while (a.TakeText(out item, true))
+                    if (item != null) rest.Add(item);
 
-            // 分组：新写法是「键名 目标」成对；旧写法两个参数且第一个不是合法键名 → enter/escape
-            var pairs = new List<KeyValuePair<string, string>>();
-            FdclKeyBinding.Binding probe;
-            if (rest.Count == 2 && !FdclKeyBinding.TryParse(rest[0], out probe))
-            {
-                pairs.Add(new KeyValuePair<string, string>("enter", rest[0]));
-                pairs.Add(new KeyValuePair<string, string>("escape", rest[1]));
-            }
-            else
-            {
-                for (int i = 0; i + 1 < rest.Count; i += 2)
-                    pairs.Add(new KeyValuePair<string, string>(rest[i], rest[i + 1]));
-            }
+                if (rest.Count == 0) return Lisp.ToNil();
 
-            int ok = 0;
-            foreach (KeyValuePair<string, string> pair in pairs)
-            {
-                if (form.Ipc != null && form.Ipc.IsAlive)
+                // 分组：新写法是「键名 目标」成对；旧写法两个参数且第一个不是合法键名 → enter/escape
+                var pairs = new List<KeyValuePair<string, string>>();
+                FdclKeyBinding.Binding probe;
+                if (rest.Count == 2 && !FdclKeyBinding.TryParse(rest[0], out probe))
                 {
-                    if (FdclIpc.Request(form.Ipc, "key", pair.Key, pair.Value) != null) ok++;
-                    continue;
+                    pairs.Add(new KeyValuePair<string, string>("enter", rest[0]));
+                    pairs.Add(new KeyValuePair<string, string>("escape", rest[1]));
                 }
-                if (form.Host == null)
+                else
                 {
-                    // 窗口还没显示：先校验键名再排队，ui-show 之后统一挂
-                    string why;
-                    if (!FdclKeyBinding.TryParse(pair.Key, out probe, out why))
+                    for (int i = 0; i + 1 < rest.Count; i += 2)
+                        pairs.Add(new KeyValuePair<string, string>(rest[i], rest[i + 1]));
+                }
+
+                int ok = 0;
+                foreach (KeyValuePair<string, string> pair in pairs)
+                {
+                    if (form.Ipc != null && form.Ipc.IsAlive)
                     {
-                        FdclSession.Log("fdcl:ui-key 键名无效：" + pair.Key + "（" + why + "）");
+                        if (FdclIpc.Request(form.Ipc, "key", pair.Key, pair.Value) != null) ok++;
                         continue;
                     }
-                    form.PendingKeys.Add(pair);
-                    ok++;
+                    if (form.Host == null)
+                    {
+                        // 窗口还没显示：先校验键名再排队，ui-show 之后统一挂
+                        string why;
+                        if (!FdclKeyBinding.TryParse(pair.Key, out probe, out why))
+                        {
+                            FdclSession.Log("fdcl:ui-key 键名无效：" + pair.Key + "（" + why + "）");
+                            continue;
+                        }
+                        form.PendingKeys.Add(pair);
+                        ok++;
+                    }
+                    else if (BindUiKey(form, pair.Key, pair.Value))
+                    {
+                        ok++;
+                    }
                 }
-                else if (BindUiKey(form, pair.Key, pair.Value))
-                {
-                    ok++;
-                }
-            }
-            return ok > 0 ? Lisp.ToT() : Lisp.ToNil();
+                return ok > 0 ? Lisp.ToT() : Lisp.ToNil();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-key", ex);
+        }
+    }
 
         /// <summary>ui-show 之后把显示前排队登记的键位挂上去。</summary>
         private static void ApplyPendingKeys(UiForm form)
@@ -1165,8 +1358,17 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-defaults")]
         public static ResultBuffer UiDefaults(ResultBuffer args)
         {
-            return Lisp.ToStrList(FdclDefaults.Describe());
+        try
+        {
+
+                return Lisp.ToStrList(FdclDefaults.Describe());
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-defaults", ex);
+        }
+    }
 
         // ---------------- 主题 / 提示 ----------------
 
@@ -1174,75 +1376,102 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-theme")]
         public static ResultBuffer UiTheme(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-theme", args);
-            string name;
-            a.TakeText(out name, true);
-            if (!string.IsNullOrEmpty(name)) FdclTheme.Current = FdclTheme.Parse(name);
-            // 已打开的界面同步换肤：宿主表单发 theme，进程内表单直接 Apply。
-            foreach (UiForm form in Forms.Values)
-            {
-                try
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-theme", args);
+                string name;
+                a.TakeText(out name, true);
+                if (!string.IsNullOrEmpty(name)) FdclTheme.Current = FdclTheme.Parse(name);
+                // 已打开的界面同步换肤：宿主表单发 theme，进程内表单直接 Apply。
+                foreach (UiForm form in Forms.Values)
                 {
-                    if (form.Ipc != null && form.Ipc.IsAlive && !form.Ipc.Closed)
+                    try
                     {
-                        FdclIpc.Request(form.Ipc, "theme", FdclTheme.Current.Name);
-                    }
-                    else if (form.Host != null)
-                    {
-                        form.Host.Theme = FdclTheme.Current;
-                        if (form.Host.Window != null && form.Host.Window.IsVisible)
+                        if (form.Ipc != null && form.Ipc.IsAlive && !form.Ipc.Closed)
                         {
-                            FdclTheme.Current.Apply(form.Host.Window);
-                            var sb = FdclTheme.Current.StyleFor("ScrollBar");
-                            if (sb != null)
-                                form.Host.Window.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = sb;
+                            FdclIpc.Request(form.Ipc, "theme", FdclTheme.Current.Name);
+                        }
+                        else if (form.Host != null)
+                        {
+                            form.Host.Theme = FdclTheme.Current;
+                            if (form.Host.Window != null && form.Host.Window.IsVisible)
+                            {
+                                FdclTheme.Current.Apply(form.Host.Window);
+                                var sb = FdclTheme.Current.StyleFor("ScrollBar");
+                                if (sb != null)
+                                    form.Host.Window.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = sb;
+                            }
                         }
                     }
+                    catch { }
                 }
-                catch { }
-            }
-            return Lisp.ToStr(FdclTheme.Current.Name);
+                return Lisp.ToStr(FdclTheme.Current.Name);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-theme", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-message "内容" ["标题"]) —— 现代风格提示框。</summary>
         [LispFunction("fdcl:ui-message")]
         public static ResultBuffer UiMessage(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-message", args);
-            string text, title;
-            if (!a.TakeText(out text)) return Lisp.ToNil();
-            a.TakeText(out title, true);
-            // 独立界面模式：提示框在宿主进程显示，不因 WPF 异常拖垮 CAD。
-            FdclIpcForm host = FindLiveIpc();
-            if (host != null && text != null)
-            {
-                if (FdclIpc.Request(host, "message", text, title ?? string.Empty) != null) return Lisp.ToT();
-            }
-            try
-            {
-                MessageBox.Show(text ?? string.Empty,
-                                string.IsNullOrEmpty(title) ? "Fdcl" : title,
-                                MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-message 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
-            return Lisp.ToT();
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-message", args);
+                string text, title;
+                if (!a.TakeText(out text)) return Lisp.ToNil();
+                a.TakeText(out title, true);
+                // 独立界面模式：提示框在宿主进程显示，不因 WPF 异常拖垮 CAD。
+                FdclIpcForm host = FindLiveIpc();
+                if (host != null && text != null)
+                {
+                    if (FdclIpc.Request(host, "message", text, title ?? string.Empty) != null) return Lisp.ToT();
+                }
+                try
+                {
+                    MessageBox.Show(text ?? string.Empty,
+                                    string.IsNullOrEmpty(title) ? "Fdcl" : title,
+                                    MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-message 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+                return Lisp.ToT();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-message", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-list) —— 列出当前由 LISP 创建的表单。</summary>
         [LispFunction("fdcl:ui-list")]
         public static ResultBuffer UiList(ResultBuffer args)
         {
-            var lines = new List<string>();
-            foreach (UiForm form in Forms.Values)
-            {
-                lines.Add(form.Key + "|" + form.Title + "|" + (form.Shown ? "1" : "0"));
-            }
-            return Lisp.ToStrList(lines.ToArray());
+        try
+        {
+
+                var lines = new List<string>();
+                foreach (UiForm form in Forms.Values)
+                {
+                    lines.Add(form.Key + "|" + form.Title + "|" + (form.Shown ? "1" : "0"));
+                }
+                return Lisp.ToStrList(lines.ToArray());
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-list", ex);
+        }
+    }
 
         // ---------------- 内部 ----------------
 
@@ -1376,16 +1605,29 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        private static FdclControl FindControl(FdclControl root, string key)
+        /// <summary>
+        /// 按 key 找控件：首次调用为整棵对话框建 key→控件索引，之后 ui-set / ui-get /
+        /// ui-value 高频访问都是 O(1)。增删控件时把 form.ControlIndex 置空即可重建。
+        /// </summary>
+        private static FdclControl FindControl(UiForm form, string key)
         {
-            if (root == null) return null;
-            if (string.Equals(root.Key, key, StringComparison.OrdinalIgnoreCase)) return root;
-            foreach (FdclControl child in root.Children)
+            if (form == null || form.Dialog == null || string.IsNullOrEmpty(key)) return null;
+            Dictionary<string, FdclControl> index = form.ControlIndex;
+            if (index == null)
             {
-                FdclControl found = FindControl(child, key);
-                if (found != null) return found;
+                index = new Dictionary<string, FdclControl>(StringComparer.OrdinalIgnoreCase);
+                IndexControls(form.Dialog, index);
+                form.ControlIndex = index;
             }
-            return null;
+            FdclControl found;
+            return index.TryGetValue(key, out found) ? found : null;
+        }
+
+        private static void IndexControls(FdclControl root, Dictionary<string, FdclControl> map)
+        {
+            if (root == null) return;
+            if (!string.IsNullOrEmpty(root.Key) && !map.ContainsKey(root.Key)) map[root.Key] = root;
+            foreach (FdclControl child in root.Children) IndexControls(child, map);
         }
 
         /// <summary>

@@ -35,9 +35,17 @@ namespace FreePressIde.Fdcl
 
         public static FdclTheme Get()
         {
-            string key = StampedKey();
             DateTime now = DateTime.UtcNow;
-            if (_cache != null && _cacheKey == key && now - _cacheAt < CacheLife) return _cache;
+            // 缓存窗口内直接返回：StampedKey 每次都要拼路径 + File.GetLastWriteTimeUtc，
+            // 每次开窗都探一次磁盘属于白花时间。过期后再探测 ini 变更，键没变就继续复用旧实例
+            // （实例复用也保住了它内部已解析的样式表和画刷缓存）。
+            if (_cache != null && now - _cacheAt < CacheLife) return _cache;
+            string key = StampedKey();
+            if (_cache != null && _cacheKey == key)
+            {
+                _cacheAt = now;
+                return _cache;
+            }
             // 先读 .theme 文件（ini 是唯一入口，文件就是当前生效的主题）；
             // 文件不存在（主题只在引擎里有，如内置/扩展主题）才问共享引擎。
             FdclTheme theme = Build(FromThemeFile() ?? FromManagerReflection());
@@ -55,25 +63,64 @@ namespace FreePressIde.Fdcl
             if (n.Equals("dark", StringComparison.OrdinalIgnoreCase)) n = "深色";
             if (n.Equals("light", StringComparison.OrdinalIgnoreCase)) n = "浅色";
 
+            DateTime now = DateTime.UtcNow;
+            lock (_namedGate)
+            {
+                if (now - _namedAt < NamedCacheLife)
+                {
+                    FdclTheme cached;
+                    if (_namedCache.TryGetValue(n, out cached)) return cached;
+                }
+            }
+
+            FdclTheme found = null;
             try
             {
                 string root = FindRoot();
-                if (string.IsNullOrEmpty(root)) return null;
-                string file = Path.Combine(root, "Theme", n + ".theme");
-                if (File.Exists(file)) return Build(ReadThemeFile(file, n));
-
-                string iniName = ReadIniTheme(root);
-                if (string.Equals(iniName, n, StringComparison.OrdinalIgnoreCase)) return Get();
+                if (!string.IsNullOrEmpty(root))
+                {
+                    string file = Path.Combine(root, "Theme", n + ".theme");
+                    if (File.Exists(file)) found = Build(ReadThemeFile(file, n));
+                    if (found == null)
+                    {
+                        string iniName = ReadIniTheme(root);
+                        if (string.Equals(iniName, n, StringComparison.OrdinalIgnoreCase)) found = Get();
+                    }
+                }
             }
             catch { }
-            return null;
+
+            if (found != null)
+            {
+                lock (_namedGate)
+                {
+                    if (now - _namedAt >= NamedCacheLife)
+                    {
+                        _namedCache.Clear();
+                        _namedAt = now;
+                    }
+                    _namedCache[n] = found;
+                }
+            }
+            return found;
         }
+
+        private static readonly Dictionary<string, FdclTheme> _namedCache =
+            new Dictionary<string, FdclTheme>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object _namedGate = new object();
+        private static DateTime _namedAt = DateTime.MinValue;
+        private static readonly TimeSpan NamedCacheLife = TimeSpan.FromSeconds(5);
 
         public static void Invalidate()
         {
             _cache = null;
             _cacheKey = null;
             _cacheAt = DateTime.MinValue;
+            lock (_namedGate)
+            {
+                _namedCache.Clear();
+                _namedAt = DateTime.MinValue;
+            }
         }
 
         /// <summary>诊断：当前从哪个根目录、哪个 ini、哪个主题文件取色。</summary>

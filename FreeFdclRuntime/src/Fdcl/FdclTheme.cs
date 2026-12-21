@@ -181,12 +181,88 @@ namespace FreePressIde.Fdcl
         // ---------------- 应用 ----------------
 
         private Dictionary<string, Style> _styles;
+        private readonly object _styleGate = new object();
 
-        private readonly HashSet<DependencyObject> _visited = new HashSet<DependencyObject>();
+        // 同一套配色（classic/shared/dark/light 重复开窗）不再反复 XAML 解析 17 份 ControlTemplate：
+        // 主题样式表按"影响样式的全部字段"缓存，命中直接复用（Style 建好后只读，可跨窗口共享）。
+        private static readonly object StyleCacheGate = new object();
+        private static readonly Dictionary<string, Dictionary<string, Style>> StyleCache =
+            new Dictionary<string, Dictionary<string, Style>>(StringComparer.Ordinal);
+
+        // 冻结画刷/字体族缓存：Apply 遍历每个控件都要刷前景/字体，以前每次 new 再 Freeze，
+        // 建复杂表单时一次性产生几百个一次性对象，GC 一停界面就顿一下。
+        private static readonly object ResourceGate = new object();
+        private static readonly Dictionary<uint, SolidColorBrush> BrushCache = new Dictionary<uint, SolidColorBrush>(512);
+        private static readonly Dictionary<string, FontFamily> FontCache =
+            new Dictionary<string, FontFamily>(StringComparer.OrdinalIgnoreCase);
+
+        internal static SolidColorBrush CachedBrush(Color c)
+        {
+            uint key = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+            lock (ResourceGate)
+            {
+                SolidColorBrush cached;
+                if (BrushCache.TryGetValue(key, out cached)) return cached;
+                if (BrushCache.Count >= 512) BrushCache.Clear();
+                cached = new SolidColorBrush(c);
+                cached.Freeze();
+                BrushCache[key] = cached;
+                return cached;
+            }
+        }
+
+        private static FontFamily CachedFamily(string name)
+        {
+            string key = string.IsNullOrEmpty(name) ? "Segoe UI" : name;
+            lock (ResourceGate)
+            {
+                FontFamily cached;
+                if (FontCache.TryGetValue(key, out cached)) return cached;
+                if (FontCache.Count >= 64) FontCache.Clear();
+                try { cached = new FontFamily(key); }
+                catch { cached = new FontFamily("Segoe UI"); }
+                FontCache[key] = cached;
+                return cached;
+            }
+        }
 
         private Dictionary<string, Style> Styles
         {
-            get { return _styles ?? (_styles = BuildStyles()); }
+            get
+            {
+                Dictionary<string, Style> ready = _styles;
+                if (ready != null) return ready;
+                lock (_styleGate)
+                {
+                    if (_styles != null) return _styles;
+                    string styleKey = StyleKey();
+                    Dictionary<string, Style> cached = null;
+                    lock (StyleCacheGate) { StyleCache.TryGetValue(styleKey, out cached); }
+                    if (cached == null)
+                    {
+                        cached = BuildStyles();
+                        lock (StyleCacheGate)
+                        {
+                            if (StyleCache.Count >= 24) StyleCache.Clear();
+                            StyleCache[styleKey] = cached;
+                        }
+                    }
+                    _styles = cached;
+                    return cached;
+                }
+            }
+        }
+
+        /// <summary>样式模板实际引用的全部主题字段（T() 的占位符）拼成缓存键。</summary>
+        private string StyleKey()
+        {
+            return Hex(Foreground) + "|" + Hex(Background) + "|" + Hex(Surface) + "|"
+                 + Hex(Border) + "|" + Hex(ButtonFill) + "|" + Hex(MutedForeground) + "|"
+                 + Hex(ButtonText) + "|" + ButtonBorderThickness.ToString("0.##", CultureInfo.InvariantCulture) + "|"
+                 + Hex(Accent) + "|" + Hex(AccentHover) + "|"
+                 + Hex(Lighten(MutedForeground, 0.2)) + "|"
+                 + Radius.ToString("0.##", CultureInfo.InvariantCulture) + "|"
+                 + ControlHeight.ToString("0.##", CultureInfo.InvariantCulture);
         }
 
         /// <summary>把主题套到整棵视觉树上（字体、前景色、控件样式、窗体底色）。</summary>
@@ -196,9 +272,10 @@ namespace FreePressIde.Fdcl
             try
             {
                 TextElement_SetFont(root);
-                _visited.Clear();
-                ApplyRecursive(root);
-                _visited.Clear();
+                // visited 改为每次调用局部的集合：共享主题实例被两个线程同时 Apply 时
+                // 不会互相清空/串写同一份 HashSet（以前 Apply 开头结尾 Clear，竞态会漏刷节点）。
+                var visited = new HashSet<DependencyObject>();
+                ApplyRecursive(root, visited);
                 var window = root as Window;
                 if (window != null)
                 {
@@ -220,11 +297,11 @@ namespace FreePressIde.Fdcl
             root.SetValue(TextBlock.ForegroundProperty, Brush(Foreground));
         }
 
-        private void ApplyRecursive(DependencyObject node)
+        private void ApplyRecursive(DependencyObject node, HashSet<DependencyObject> visited)
         {
             if (node == null) return;
-            if (_visited.Contains(node)) return;
-            _visited.Add(node);
+            if (visited.Contains(node)) return;
+            visited.Add(node);
             var element = node as FrameworkElement;
             if (element != null)
             {
@@ -279,31 +356,36 @@ namespace FreePressIde.Fdcl
                 }
             }
 
-            int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node);
+            // 只有 Visual/Visual3D 才能走 VisualTreeHelper；LogicalTreeHelper 可能带回
+            // Run/Inline 这类非 Visual 的 DependencyObject，以前不判类型会直接抛异常，
+            // 被 Apply 的外层 catch 吞掉，后半棵树主题就漏刷了。
+            int count = 0;
+            if (node is Visual || node is System.Windows.Media.Media3D.Visual3D)
+            {
+                try { count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); }
+                catch { count = 0; }
+            }
             for (int i = 0; i < count; i++)
             {
-                ApplyRecursive(System.Windows.Media.VisualTreeHelper.GetChild(node, i));
+                ApplyRecursive(System.Windows.Media.VisualTreeHelper.GetChild(node, i), visited);
             }
 
             // 视觉树在窗口 Show 之前是空的，补一遍逻辑树（Content/Items/Children）
             foreach (object child in LogicalTreeHelper.GetChildren(node))
             {
                 var dependency = child as DependencyObject;
-                if (dependency != null) ApplyRecursive(dependency);
+                if (dependency != null) ApplyRecursive(dependency, visited);
             }
         }
 
         private FontFamily Family()
         {
-            try { return new FontFamily(FontFamily); }
-            catch { return new FontFamily("Segoe UI"); }
+            return CachedFamily(FontFamily);
         }
 
         private SolidColorBrush Brush(Color c)
         {
-            var brush = new SolidColorBrush(c);
-            brush.Freeze();
-            return brush;
+            return CachedBrush(c);
         }
 
         private string Hex(Color c)

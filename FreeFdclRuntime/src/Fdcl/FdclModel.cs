@@ -183,14 +183,34 @@ namespace FreePressIde.Fdcl
             }
         }
 
-        public FdclProperty Get(string name)
+        private Dictionary<string, FdclProperty> _index;
+        private int _indexedCount = -1;
+
+        /// <summary>
+        /// 属性名索引：建表单时每个控件要连查几十次属性（Text/Real/Bool/HasEvent），
+        /// 线性扫 Properties 在大控件/多属性下是 O(n²)。按 Count 变化自动重建，
+        /// 直接往 Properties 里 Add/Remove 的旧调用方（解析器、设计器）无需改动。
+        /// </summary>
+        private void EnsureIndex()
         {
+            if (_index != null && _indexedCount == Properties.Count) return;
+            var map = new Dictionary<string, FdclProperty>(Properties.Count, StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < Properties.Count; i++)
             {
-                if (string.Equals(Properties[i].Name, name, StringComparison.OrdinalIgnoreCase))
-                    return Properties[i];
+                FdclProperty item = Properties[i];
+                if (item == null || string.IsNullOrEmpty(item.Name)) continue;
+                if (!map.ContainsKey(item.Name)) map[item.Name] = item;
             }
-            return null;
+            _index = map;
+            _indexedCount = Properties.Count;
+        }
+
+        public FdclProperty Get(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            EnsureIndex();
+            FdclProperty found;
+            return _index.TryGetValue(name, out found) ? found : null;
         }
 
         public T GetValue<T>(string name, T fallback)
@@ -209,9 +229,17 @@ namespace FreePressIde.Fdcl
 
         public void Set(string name, object value, string category = "常用")
         {
+            if (string.IsNullOrEmpty(name)) return;
             FdclProperty p = Get(name);
-            if (p != null) { p.Value = value; p.Category = category; }
-            else Properties.Add(new FdclProperty(name, value, category));
+            if (p != null) { p.Value = value; p.Category = category; return; }
+            var added = new FdclProperty(name, value, category);
+            int before = Properties.Count;
+            Properties.Add(added);
+            if (_index != null && _indexedCount == before)
+            {
+                _index[name] = added;
+                _indexedCount = Properties.Count;
+            }
         }
 
         public FdclControl AddChild(FdclControl child)

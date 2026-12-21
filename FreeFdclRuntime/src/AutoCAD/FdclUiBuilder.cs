@@ -13,9 +13,10 @@ using FreePressIde.Dcl;
 namespace FreePressIde.Fdcl.AutoCAD
 {
     /// <summary>
-    /// DCL / Fdcl 控件树 → WPF 视觉树。
+    /// DCL / Fdcl 控件树 → WPF 视觉树（唯一显示层实现）。
     ///
-    /// 和 IDE 里的 FdclRenderer 的区别：
+    /// CAD 运行时（ODCL 兼容层 + FDCL 扩展）、独立宿主 FreeFdclHost、IDE 设计器预览
+    /// 与预览运行都编译并调用这同一份代码（IDE 里旧的 FdclRenderer 只是薄适配层）：
     ///   · Dialog 只负责承载，不把 row/column 拍平成一堆重叠的子控件；
     ///   · row → 横向 StackPanel，column → 纵向 StackPanel，boxed_* → GroupBox；
     ///   · 每个带 key 的控件都登记到表单宿主，事件按 ODCL 命名派发回 LISP。
@@ -186,7 +187,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             _buildingTheme = theme;
 
             // 表单底色跟主题走（控件没指定颜色时就是主题底色）
-            if (theme != null) root.Background = new SolidColorBrush(theme.Background);
+            if (theme != null) root.Background = FdclTheme.CachedBrush(theme.Background);
 
             // 滚动条改用主题色（隐式样式，模板内部后创建的滚动条也吃得到）
             if (theme != null)
@@ -239,6 +240,17 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, FdclControl> Owners =
             new System.Runtime.CompilerServices.ConditionalWeakTable<FrameworkElement, FdclControl>();
 
+        /// <summary>
+        /// 已构建元素 → 它对应的 FdclControl。设计器点选命中与预览共用这一份映射，
+        /// 不再另建一套视觉树。
+        /// </summary>
+        internal static FdclControl OwnerOf(DependencyObject node)
+        {
+            FrameworkElement element = node as FrameworkElement;
+            FdclControl control;
+            return element != null && Owners.TryGetValue(element, out control) ? control : null;
+        }
+
         internal static void ReapplyExplicitColors(DependencyObject node)
         {
             if (node == null) return;
@@ -280,7 +292,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (fore == null && back != null)
             {
                 var solid = back as SolidColorBrush;
-                if (solid != null) fore = new SolidColorBrush(FdclSharedTheme.ContrastText(solid.Color));
+                if (solid != null) fore = FdclTheme.CachedBrush(FdclSharedTheme.ContrastText(solid.Color));
             }
             if (fore != null) SetBrush(element, fore, false);
         }
@@ -454,7 +466,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                         {
                             button.Content = new Image
                             {
-                                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(imagePath, UriKind.Absolute)),
+                                Source = OdclPictures.LoadFile(imagePath),
                                 Stretch = Stretch.Uniform
                             };
                         }
@@ -631,8 +643,9 @@ namespace FreePressIde.Fdcl.AutoCAD
                     {
                         try
                         {
-                            var bitmap = new System.Windows.Media.Imaging.BitmapImage(new Uri(file, UriKind.Absolute));
-                            image.Child = new Image { Source = bitmap, Stretch = Stretch.Uniform };
+                            var bitmap = OdclPictures.LoadFile(file);
+                            if (bitmap != null)
+                                image.Child = new Image { Source = bitmap, Stretch = Stretch.Uniform };
                         }
                         catch { }
                     }
@@ -777,7 +790,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                     string file = Text(control, "source", "Source", "image", "icon");
                     if (!string.IsNullOrEmpty(file) && File.Exists(file))
                     {
-                        try { icon.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(file, UriKind.Absolute)); }
+                        try { icon.Source = OdclPictures.LoadFile(file); }
                         catch { }
                     }
                     element = icon;
@@ -975,7 +988,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                         Content = label ?? "链接",
                         Background = Brushes.Transparent,
                         BorderThickness = new Thickness(0),
-                        Foreground = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
+                        Foreground = FdclTheme.CachedBrush(Color.FromRgb(0x25, 0x63, 0xEB)),
                         Cursor = System.Windows.Input.Cursors.Hand,
                         HorizontalAlignment = HorizontalAlignment.Left,
                         Padding = new Thickness(2, 1, 2, 1)
@@ -1034,7 +1047,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                                                     dialog.Color.G.ToString("X2") +
                                                     dialog.Color.B.ToString("X2");
                                     hexText.Text = picked;
-                                    swatch.Background = new SolidColorBrush(
+                                    swatch.Background = FdclTheme.CachedBrush(
                                         Color.FromRgb(dialog.Color.R, dialog.Color.G, dialog.Color.B));
                                 }
                             }
@@ -1963,7 +1976,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                     if (byte.TryParse(parts[0].Trim(), out r)
                         && byte.TryParse(parts[1].Trim(), out g)
                         && byte.TryParse(parts[2].Trim(), out b))
-                        return new SolidColorBrush(Color.FromRgb(r, g, b));
+                        return FdclTheme.CachedBrush(Color.FromRgb(r, g, b));
                 }
             }
 
@@ -1972,7 +1985,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 try
                 {
                     object converted = ColorConverter.ConvertFromString(text);
-                    if (converted is Color color) return new SolidColorBrush(color);
+                    if (converted is Color color) return FdclTheme.CachedBrush(color);
                 }
                 catch { }
             }
@@ -1985,13 +1998,13 @@ namespace FreePressIde.Fdcl.AutoCAD
                 byte r = (byte)(value & 0xFF);
                 byte g = (byte)((value >> 8) & 0xFF);
                 byte b = (byte)((value >> 16) & 0xFF);
-                return new SolidColorBrush(Color.FromRgb(r, g, b));
+                return FdclTheme.CachedBrush(Color.FromRgb(r, g, b));
             }
 
             try
             {
                 object converted = ColorConverter.ConvertFromString(text);
-                if (converted is Color color) return new SolidColorBrush(color);
+                if (converted is Color color) return FdclTheme.CachedBrush(color);
             }
             catch { }
             return null;

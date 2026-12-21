@@ -532,3 +532,78 @@ FDCL 用法见 **`FDCL-GUIDE.md`**。
 **验证**：`dotnet build FreeFdclRuntime.csproj -c Release -f net48` 与 `-f net8.0-windows` 双目标 0 错误，
 已部署 `D:\FreePressIDE\FreePressIde.Fdcl.dll` 与 `D:\FreePressIDE\net8\FreePressIde.Fdcl.dll`；
 `UiPreview.exe selftest`：7) `table=850/850 covered=850/850 aliases=858` OK，23) OK。
+
+## 20. 2026-12-21 显示层统一：ODCL 兼容层 / FDCL / 独立宿主 / IDE 设计器共用一套实现
+
+此前 OpenDCL 兼容层（`dcl-*`）、FDCL 扩展（`fdcl:*` / `fdcl-*`）在 CAD 里已经走同一套
+`FdclFormHost + FdclUiBuilder`，但 IDE 侧仍保留 `src/Fdcl` 的独立副本（`FdclRenderer` 727 行、
+`FdclRuntime` 644 行、`FdclTheme` 等），已经与运行时分叉（历史审计 7.1 P0）。本轮彻底统一：
+
+1. **唯一显示层源码**：`FreeFdclRuntime/src/AutoCAD/FdclUiBuilder.cs` + `FdclFormHost.cs` +
+   `FdclKeyBinding.cs` + `FdclTitleBar.cs` + `src/Fdcl/{FdclModel,FdclDefaults,FdclTheme,FdclSharedTheme,OdclConverter}.cs`
+   + `src/Dcl/{DclModel,DclTileTypes}.cs`。CAD 运行时、`FreeFdclHost.exe`、IDE（`FreePressIDE.csproj`，
+   带 `FDCL_HOST` 定义）都直接源码链接这同一份文件，改渲染只改一处。
+2. **`FdclRenderer` 变为薄适配层**：保留公开 `Render` / `FdclRenderOptions` / `DesignerControlProperty` 签名，
+   内部直接建一个无窗口 `FdclFormHost` 调 `FdclUiBuilder.Build`，再遍历逻辑树用 `FdclUiBuilder.OwnerOf`
+   挂回“元素 → FdclControl”映射（IDE 设计器点选/拖动/命中测试继续用 `FdclRenderer.GetDesignerControl`）。
+   `FdclUiBuilder` 新增 `OwnerOf(DocumentObject)` 共用这份 `ConditionalWeakTable` 映射。
+3. **`FdclRuntime` 改为走 `FdclFormHost.BuildCore`**：IDE 的“预览运行”不再自建 `Window`、手绑控件值和事件；
+   通过 `FdclSession.DispatchHook`（新增的进程内事件出口，CAD 正常运行时为 null 行为不变）把
+   `c:Proj/Form/Key#OnClicked` 等回调还原成 `onAction(key, event)`；`GetTileValue/SetTileValue/SetTileEnabled/SetTileVisible/Close`
+   全部直连当前 `FdclFormHost`。CAD 相关代码隔离到 `DispatchEventCad`（`NoInlining`），
+   非 CAD 进程加载运行时装了也只会走钩子、不会去解析 `accoremgd`。
+4. **IDE 删除重复副本**：删除 `src/Fdcl/{FdclModel,FdclDefaults,FdclTheme,FdclSharedTheme,OdclConverter,FdclRenderer,FdclRuntime}.cs`
+   与 `src/Dcl/{DclModel,DclTileTypes}.cs`（改为链接 `FreeFdclRuntime` 同文件）；新增 `src/Fdcl/FdclHostSession.cs`
+   作为 IDE 进程的 `FdclSession` 替身（日志 + `DispatchHook`）。
+5. **边界说明**：`src/Dcl/DclRenderer.cs` 仍是经典 DCL 设计器的瓦片画布渲染器（设计期预览用，
+   不属于 `dcl-*` / `fdcl:*` 运行时显示路径）；`dcl-Form-Show` / `fdcl:ui-*` 打开的窗口全部来自统一显示层。
+
+**回归**：
+
+- `dotnet build`：`FreeFdclRuntime`（net48 + net8.0-windows）、`FreeFdclHost`、`FreePressIDE`（net9.0-windows）均 0 错误。
+- `UiPreview.exe selftest`：7) 850/850、17–23 节全 OK（仅缺 `D:/FreePress/Theme` 的环境项按设计 FAILED）。
+- IDE `--fdclaudit`：`ALL PASSED (pass=23 fail=0)`（含命中测试 `根=OK 子控件命中=2/2`、56 类控件全部可渲染）。
+- IDE `--fdcltest`：PASS；`--wiringaudit`：`WIRING AUDIT: OK 25 / FAIL 0`。
+- 独立冒烟（net8 运行时 dll）：`FdclRuntime.Show` 模态窗口可见、按钮点击回调 `ok:click`、`SetTileValue/GetTileString` 往返正确、`Close("accept")` 返回 `accept`。
+
+## 21. 2026-12-21 显示与 CAD 交互流畅性优化（不卡顿）
+
+目标：窗口打开、主题套用、控件查找、按键/连续事件、CAD↔宿主事件与空闲泵全链路去掉可避免的重复工作与分配。
+
+1. **Idle 事件泵（`FdclIpc.cs`）**：`Drain()` 先看 `Pending` 是否为空，空队列直接返回，不再每次 Idle 调 `CMDACTIVE`；
+   非空时 25ms 缓存 `CMDACTIVE`，延后日志 2s 限频；另挂 `DocumentCreated` 与每文档 `CommandEnded/CommandCancelled/CommandFailed → OnCommandBoundary()`，
+   命令一结束立即清缓存并排水，点击回调不再等到下一次 Idle；未注册事件不再逐条写日志（最多 64 条汇总）。
+   `FdclIpcForm.IsAlive` 对 `Process.HasExited` 做 250ms 缓存；`Request` 去 `Stopwatch.StartNew()` 分配，改用 `Stopwatch.GetTimestamp()`。
+2. **宿主→CAD 事件推送（`HostIpc.cs`）**：`WriterLoop` 用 `Monitor.Wait/ PulseAll` 替代 `Thread.Sleep(100)` 轮询；
+   按代次（`_gen`）丢弃上一张表单的残留，512 条合批一次 `Write/Flush`；`FlushNow` 一次 UTF-8 写；
+   `ResetForNextForm`/`ConnectEvents` 立即 `PulseAll` 唤醒写线程；代次校验在写管道前完成，写管道不持 `EvtGate`，关窗不被慢管道阻塞。
+3. **主题与画刷缓存（`FdclTheme.cs` / `FdclSharedTheme.cs`）**：样式表按 17 个配色/尺寸字段拼 `StyleKey` 跨实例缓存（同套配色不再反复 `XamlReader.Parse` 17 个模板）；
+   冻结 `SolidColorBrush`（512）与 `FontFamily`（64）缓存；`Apply` 使用局部 `visited` 避免共享主题并发套用竞态，
+   仅对 `Visual/Visual3D` 查 `VisualTreeHelper` 并兜异常，修掉逻辑树里 `Run` 等非 Visual 抛异常导致整棵主题漏刷；
+   共享主题 `Get()` 在 2s 缓存期内不探盘，键相同直接复用实例；`TryNamed` 有 5s 命名缓存。
+4. **建窗去重复遍历（`FdclFormHost.cs` / `FdclUiApi.cs`）**：`ShowCore` 先对空窗套主题（只处理窗口自身，不碰 `Content`）再赋 `Content`，
+   去掉对已套主题整树再跑一遍 `Apply + ReapplyExplicitColors`；`UiShow` 兜底路径不再额外 `FdclTheme.Current.Apply`（也避免覆盖表单指定主题）。
+5. **模型/控件索引**：`FdclControl` 属性改为按 `Properties.Count` 自动重建的 O(1) 字典索引（直接往 `Properties` Add/Remove 的旧调用方无需改）；
+   `FdclUiApi` / `FdclUiState` 按 `UiForm.ControlIndex` 字典查控件（`UiAdd`/`UiSpec` 失效重建），替代每次深搜控件树。
+6. **输入交互**：`FdclFormHost.DebounceContinuousEvent` 按 `key|suffix` 复用 `DispatcherTimer`（60ms 尾去抖，不再每次事件 new/Stop/Start 计时器）；
+   `IsContinuousSuffix` 改为不分配字符串比较；`FdclKeyBinding.Attach` 空绑定列表不挂隧道事件，`IsTextInputFocused()` 只在按键命中绑定后才调用。
+7. **图片加载（`OdclPictures.cs` / `FreeFdclHost/HostSession.cs`）**：按完整路径 + 文件时间/长度缓存冻结的 `BitmapSource`（上限 128），
+   `FdclUiBuilder` 的 `ImageButton`/`Image`/`ImageIcon` 统一走缓存，同一图片在列表/多窗体复用不再反复解码。
+8. **验证**：`FreeFdclRuntime`（net48 + net8）、`FreeFdclHost`、`FreePressIDE` 编译 0 错误；
+   `UiPreview.exe selftest` 7) `850/850`、17–23 节全 OK（仅缺 `D:\FreePress\Theme`、`FREEPRESS_FDCL_KEY` 的环境项按设计 FAILED）；
+   IDE `--fdclaudit` `ALL PASSED (pass=23 fail=0)`、`--fdcltest` PASS、`--wiringaudit` `OK 25 / FAIL 0`；
+   net8 冒烟 `SMOKE PASS`；微基准（net8 Release）：200 属性控件 20 万次 `Get` 31ms、共享主题 1 万次取用 16ms 且同实例、90 控件树 `Theme.Apply` 30 次 3ms。
+
+## 22. 2026-12-21 异常隔离加固：FDCL 任何异常不影响 CAD
+
+1. **LISP 原语全量外壳**：CAD 侧 237 个注册名（205 个方法）全部有最外层 try/catch；捕获后走 `FdclGuard.LispError(name, ex)`
+   （返回 nil、写 `; error: name: message`、记 FDCL 日志与错误计数；仅自家程序集异常写崩溃文件）。涉及 `FdclCadApi` 81、
+   `FdclDclApi` 33（双注册 65）、`FdclUiApi` 25、`FdclUiState` 10、`DclCompatApi.Call` 1、`FdclLispApi` 55（原有 `Guard`）。
+2. **调度器兜底**：`FdclGuard.IsOurCode` 支持异常类型/栈帧/内层异常/AggregateException，程序集判定收窄为 `FreePress*`/`FreeFdcl*`/`FreeDebugger*`；
+   新增 `GuardDispatcher` 幂等挂载，`Initialize` 挂主调度器、`BuildCore` 挂窗口实际线程调度器。
+3. **后台线程**：`FdclIpcForm.RaiseValue/RaiseClosed` 逐个订阅者捕获；`ReadEvents` 含 `finally` 全包；Idle/命令结束泵 `SafeDrain`/`OnCommandBoundary` 捕获；
+   `Request/Close/CloseAll/Start` 保护；`FdclSession.LogLoop` 与 `Log` 不外抛；`DispatchEvent(s)`、`UnloadProject` 保护。
+4. **窗口/命令入口**：`RaiseEvent/DispatchEventNow/window.Closed/TimerTick`、键位激活、`BuildCore/ShowCore` 建窗全过程与初始值应用均捕获；
+   `FDCL*` 命令全走 `FdclGuard.Run`。
+5. **专项验证 8/8 PASS**：后台事件订阅者抛异常不外溢且后续订阅者照常执行；`IsOurCode` 识别自家帧/内层包装且不误伤外部程序集；
+   界面回调抛自家异常时 WPF 调度器异常被拦下、消息循环继续（`intercept 0→1`）。其余回归同第 21 节全部通过。

@@ -364,18 +364,58 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        /// <summary>从磁盘读图像（ico/png/bmp，交给 WPF 解码器）。</summary>
-        public static BitmapSource LoadFile(string path)
+        private sealed class ImageCacheEntry
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            public long Stamp;
+            public BitmapSource Source;
+        }
+
+        // 图标/图片缓存：同一张 PNG/ICO 在重复开窗、标题栏图标、ImageButton/Image 控件里
+        // 会反复被读盘解码。按 路径+修改时间 缓存已冻结的 BitmapSource，文件改了自动失效。
+        private static readonly Dictionary<string, ImageCacheEntry> ImageCache =
+            new Dictionary<string, ImageCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object ImageCacheGate = new object();
+
+        private static BitmapSource LoadCached(string path, bool bestFrame)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            string full;
+            long stamp;
             try
             {
-                byte[] bytes = File.ReadAllBytes(path);
-                var decoder = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                full = File.Exists(path) ? Path.GetFullPath(path) : null;
+                if (full == null) return null;
+                var info = new FileInfo(full);
+                stamp = info.LastWriteTimeUtc.Ticks ^ ((long)info.Length << 20);
+            }
+            catch { return null; }
+
+            lock (ImageCacheGate)
+            {
+                ImageCacheEntry hit;
+                if (ImageCache.TryGetValue(full, out hit) && hit.Stamp == stamp) return hit.Source;
+            }
+
+            try
+            {
+                var decoder = BitmapDecoder.Create(new MemoryStream(File.ReadAllBytes(full)),
+                    BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
                 if (decoder.Frames.Count == 0) return null;
                 BitmapSource frame = decoder.Frames[0];
+                if (bestFrame)
+                {
+                    foreach (BitmapSource f in decoder.Frames)
+                    {
+                        if (f != null && (frame == null || f.PixelWidth > frame.PixelWidth)) frame = f;
+                    }
+                }
+                if (frame == null || frame.PixelWidth <= 0 || frame.PixelHeight <= 0) return null;
                 frame.Freeze();
-                if (frame.PixelWidth <= 0 || frame.PixelHeight <= 0) return null;
+                lock (ImageCacheGate)
+                {
+                    if (ImageCache.Count >= 128) ImageCache.Clear();
+                    ImageCache[full] = new ImageCacheEntry { Stamp = stamp, Source = frame };
+                }
                 return frame;
             }
             catch
@@ -384,26 +424,16 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        /// <summary>从 ico 里取最大的一帧。</summary>
+        /// <summary>从磁盘读图像（ico/png/bmp，交给 WPF 解码器）：首帧，按路径缓存。</summary>
+        public static BitmapSource LoadFile(string path)
+        {
+            return LoadCached(path, false);
+        }
+
+        /// <summary>从 ico 里取最大的一帧：按路径缓存。</summary>
         public static BitmapSource LoadIcoBest(string path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-            try
-            {
-                var decoder = BitmapDecoder.Create(new MemoryStream(File.ReadAllBytes(path)),
-                    BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                BitmapSource best = null;
-                foreach (BitmapSource f in decoder.Frames)
-                {
-                    if (best == null || f.PixelWidth > best.PixelWidth) best = f;
-                }
-                if (best != null) best.Freeze();
-                return best;
-            }
-            catch
-            {
-                return null;
-            }
+            return LoadCached(path, true);
         }
     }
 }

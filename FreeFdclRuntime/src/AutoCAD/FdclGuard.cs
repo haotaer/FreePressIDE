@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -106,16 +108,33 @@ namespace FreePressIde.Fdcl.AutoCAD
             try
             {
                 // 在 Initialize（CAD 主线程）里调用，取到的就是 CAD 的 UI 调度器。
-                Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
-                if (dispatcher != null)
-                {
-                    dispatcher.UnhandledException += OnDispatcherUnhandled;
-                }
+                GuardDispatcher(Dispatcher.CurrentDispatcher);
             }
             catch (Exception)
             {
                 // 非 WPF 宿主跳过。
             }
+        }
+
+        private static readonly ConditionalWeakTable<Dispatcher, object> GuardedDispatchers =
+            new ConditionalWeakTable<Dispatcher, object>();
+        private static readonly object DispatcherGate = new object();
+
+        /// <summary>
+        /// 给任意 WPF Dispatcher 挂兜底（幂等）。窗口可能建在与 Initialize 不同的线程上
+        /// （宿主线程 / 预览线程），所有会承载 FDCL 窗口的 Dispatcher 都要挂上同一套拦截。
+        /// </summary>
+        public static void GuardDispatcher(Dispatcher dispatcher)
+        {
+            if (dispatcher == null) return;
+            lock (DispatcherGate)
+            {
+                object dummy;
+                if (GuardedDispatchers.TryGetValue(dispatcher, out dummy)) return;
+                try { GuardedDispatchers.Add(dispatcher, new object()); }
+                catch { return; }
+            }
+            try { dispatcher.UnhandledException += OnDispatcherUnhandled; } catch { }
         }
 
         private static void OnDispatcherUnhandled(object sender, DispatcherUnhandledExceptionEventArgs e)
@@ -147,13 +166,27 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>异常栈里是否有 FDCL / FreePress 的帧。</summary>
         public static bool IsOurCode(Exception exception)
         {
-            if (exception == null)
+            return IsOurCode(exception, 0);
+        }
+
+        private static bool IsOurCode(Exception exception, int depth)
+        {
+            if (exception == null || depth > 8)
             {
                 return false;
             }
 
             try
             {
+                // 1) 异常本身就是自家类型（自定义异常通常由自家代码抛出，栈里可能已被内联/包装掉）。
+                Type exceptionType = exception.GetType();
+                Assembly typeAssembly = exceptionType != null ? exceptionType.Assembly : null;
+                if (IsOurAssembly(typeAssembly != null ? typeAssembly.GetName().Name : null))
+                {
+                    return true;
+                }
+
+                // 2) 异常栈里有自家程序集的帧。
                 StackTrace trace = new StackTrace(exception, false);
                 for (int i = 0; i < trace.FrameCount; i++)
                 {
@@ -166,16 +199,26 @@ namespace FreePressIde.Fdcl.AutoCAD
                     Type type = method.DeclaringType;
                     Assembly assembly = type != null ? type.Assembly : method.Module.Assembly;
                     string name = assembly != null ? assembly.GetName().Name : string.Empty;
-                    if (string.IsNullOrEmpty(name))
-                    {
-                        continue;
-                    }
-
-                    if (name.StartsWith("FreePress", StringComparison.OrdinalIgnoreCase)
-                        || name.StartsWith("Fdcl", StringComparison.OrdinalIgnoreCase)
-                        || name.StartsWith("FreeFdcl", StringComparison.OrdinalIgnoreCase))
+                    if (IsOurAssembly(name))
                     {
                         return true;
+                    }
+                }
+
+                // 3) 内层异常（TargetInvocationException / TypeInitializationException 等包装）。
+                if (exception.InnerException != null && IsOurCode(exception.InnerException, depth + 1))
+                {
+                    return true;
+                }
+                AggregateException aggregate = exception as AggregateException;
+                if (aggregate != null && aggregate.InnerExceptions != null)
+                {
+                    for (int i = 0; i < aggregate.InnerExceptions.Count; i++)
+                    {
+                        if (IsOurCode(aggregate.InnerExceptions[i], depth + 1))
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -184,6 +227,42 @@ namespace FreePressIde.Fdcl.AutoCAD
                 // 取不到栈就放行。
             }
             return false;
+        }
+
+        private static bool IsOurAssembly(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            // 只用明确的自有程序集前缀，不能把 "Fdcl*" 一律当自己人（别家插件也可能叫 FdclXxx）。
+            return name.Equals("FreePressIde.Fdcl", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("FreePress", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("FreeFdcl", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("FreeDebugger", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// [LispFunction] 入口的统一异常出口：被测入口抛出的任何异常都在这里消化成 nil，
+        /// 同时写日志/错误行，绝不把托管异常抛回 CAD/中望/浩辰的 LISP 引擎。
+        /// </summary>
+        public static ResultBuffer LispError(string name, Exception exception)
+        {
+            try
+            {
+                InterceptCount++;
+                LastError = (name ?? string.Empty) + "：" + (exception != null ? exception.GetType().Name + ": " + exception.Message : "unknown");
+                if (exception != null)
+                {
+                    FdclSession.Log((name ?? "lisp") + " 异常：" + exception);
+                    // 只有真正来自自家代码的异常才写崩溃文件，普通 LISP 参数错误只记主日志，避免刷盘。
+                    if (IsOurCode(exception)) WriteCrashFile(exception, name ?? "lisp");
+                    try { Lisp.Write("; error: " + name + ": " + exception.Message); } catch { }
+                }
+            }
+            catch (Exception)
+            {
+                // 已经是最后一道防线。
+            }
+            try { return Lisp.ToNil(); }
+            catch (Exception) { return new ResultBuffer(); }
         }
 
         /// <summary>包住一个入口：异常就地消化，绝不外抛。</summary>

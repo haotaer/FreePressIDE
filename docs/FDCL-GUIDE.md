@@ -729,3 +729,25 @@ AutoCAD ──req 管道（一问一答）──▶ FreeFdclHost.exe（WPF 窗�
 (fdcl:ui-defaults)   ; 专有参数默认值
 ```
 
+
+### 1.1 显示层只有一份（运行时 / 独立宿主 / IDE 设计器共用）
+
+`FreePressIde.Fdcl.dll`、`FreeFdclHost.exe` 与 IDE 的 Fdcl 设计器/预览运行现在编译**同一份显示层源码**
+（`FreeFdclRuntime/src` 下的 `FdclUiBuilder`、`FdclFormHost`、`FdclRenderer`、`FdclModel`、`FdclTheme` 等），
+所以设计器里看到的控件树、主题、布局就是 CAD 里弹出时的样子，改渲染只需改一处。
+
+- `FdclRenderer` 只是给设计器保留的薄适配层：调 `FdclUiBuilder.Build` 后给元素挂 `DesignerControlProperty`
+  供点选/命中测试；`FdclRenderOptions` 的 `UseHandyControl` 等旧字段只为源码兼容保留。
+- IDE 的“预览运行”走 `FdclRuntime` → `FdclFormHost.BuildCore`（与 `dcl-Form-Show` / `fdcl:ui-*` 同一路径），
+  事件经 `FdclSession.DispatchHook` 回到 `onAction(key, event)`，不再自己画窗口、绑控件。
+- 经典 DCL 设计器的画布（`src/Dcl/DclRenderer.cs`，瓦片模型 `DclTile`）仍是设计期专用预览；
+  `dcl-*` / `fdcl:*` 运行时窗口不使用它。
+
+### 1.2 显示与交互性能要点（2026-12-21）
+
+- **空闲泵不空转**：CAD Idle 事件在 IPC 事件队列为空时直接返回；队列非空才查 `CMDACTIVE`（25ms 缓存），
+  命令结束时（`CommandEnded/Cancelled/Failed`）立即清缓存并排水，点击回调实时派发到 LISP。
+- **宿主事件合批**：`FreeFdclHost`→CAD 事件按代次 512 条合批推送，`Monitor.Wait/PulseAll` 替代 100ms 轮询，关窗不被慢管道阻塞。
+- **主题/画刷复用**：样式表按配色字段跨实例缓存，画刷/字体族冻结缓存；共享主题 2s 缓存期内不探盘；建窗只套一次主题。
+- **索引查找**：`FdclControl` 属性 O(1) 字典；`ui-*` 查控件按 `UiForm.ControlIndex` 缓存；图片按路径+时间戳缓存解码结果。
+- **按键与连续事件**：无绑定的窗口不挂键盘隧道事件；文本输入框保护只在命中绑定后才判断焦点；连续事件（滑块/滚动/拖拽）60ms 尾去抖复用同一个 `DispatcherTimer`。

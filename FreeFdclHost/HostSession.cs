@@ -98,21 +98,81 @@ namespace FreePressIde.Fdcl.AutoCAD
 
 namespace FreePressIde.Fdcl.AutoCAD
 {
-    /// <summary>宿主进程的图标加载：只按文件路径读，不去翻 CAD 资源里的图片表。</summary>
+    /// <summary>宿主进程的图片加载：只按文件路径读，不去翻 CAD 资源里的图片表；按路径+时间缓存。</summary>
     internal static class OdclPictures
     {
+        private sealed class Entry
+        {
+            public long Stamp;
+            public BitmapSource Source;
+        }
+
+        private static readonly System.Collections.Generic.Dictionary<string, Entry> Cache =
+            new System.Collections.Generic.Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object Gate = new object();
+
         public static BitmapSource LoadIcoBest(string path)
         {
+            return LoadCached(path, true);
+        }
+
+        public static BitmapSource LoadFile(string path)
+        {
+            return LoadCached(path, false);
+        }
+
+        private static BitmapSource LoadCached(string path, bool bestFrame)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            string full;
+            long stamp;
             try
             {
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.UriSource = new Uri(path, UriKind.Absolute);
-                image.EndInit();
-                image.Freeze();
-                return image;
+                if (!File.Exists(path)) return null;
+                full = Path.GetFullPath(path);
+                var info = new FileInfo(full);
+                stamp = info.LastWriteTimeUtc.Ticks ^ ((long)info.Length << 20);
+            }
+            catch { return null; }
+
+            lock (Gate)
+            {
+                Entry hit;
+                if (Cache.TryGetValue(full, out hit) && hit.Stamp == stamp) return hit.Source;
+            }
+
+            try
+            {
+                BitmapSource frame;
+                if (bestFrame)
+                {
+                    var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        new MemoryStream(File.ReadAllBytes(full)),
+                        System.Windows.Media.Imaging.BitmapCreateOptions.None,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    if (decoder.Frames.Count == 0) return null;
+                    frame = decoder.Frames[0];
+                    foreach (BitmapSource f in decoder.Frames)
+                        if (f != null && (frame == null || f.PixelWidth > frame.PixelWidth)) frame = f;
+                    if (frame == null) return null;
+                    frame.Freeze();
+                }
+                else
+                {
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.UriSource = new Uri(full, UriKind.Absolute);
+                    image.EndInit();
+                    image.Freeze();
+                    frame = image;
+                }
+                lock (Gate)
+                {
+                    if (Cache.Count >= 128) Cache.Clear();
+                    Cache[full] = new Entry { Stamp = stamp, Source = frame };
+                }
+                return frame;
             }
             catch { return null; }
         }

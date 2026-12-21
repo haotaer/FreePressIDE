@@ -143,3 +143,27 @@ CAD 里装法完全一样，文件名不变：
 2. 图片/图标控件（`PictureBox`）暂以文本占位。
 3. 表单是 modeless（`Show()`），事件通过命令行排队回 LISP，避免阻塞 CAD 主线程。
 4. 事件回调命名契约：`c:项目/表单#OnInitialize`、`c:项目/表单/控件#OnClicked|OnSelChanged|OnEditChanged|OnDblClicked|OnScroll`、`#OnClose`。
+
+---
+
+## 三、显示层统一（2026-12-21）
+
+| 宿主 | 显示层来源 |
+| --- | --- |
+| CAD 运行时 `FreePressIde.Fdcl.dll`（`dcl-*` 兼容层 + `fdcl:*` 扩展） | `src/AutoCAD/FdclUiBuilder.cs` + `FdclFormHost.cs` |
+| 独立 UI 宿主 `FreeFdclHost.exe` | 源码链接同一份 `FdclUiBuilder.cs` / `FdclFormHost.cs` |
+| IDE 设计器预览（`FdclStudioWindow` / `FdclDesignerWindow`） | 链接同一份源码；`src/Fdcl/FdclRenderer.cs` 已是薄适配层（元素→FdclControl 映射） |
+| IDE 预览运行（`FdclRuntime.Show`） | `FdclFormHost.BuildCore` 同一路径，事件经 `FdclSession.DispatchHook` 回调 |
+
+IDE 的 `src/Fdcl` 不再保存模型/主题/渲染器的独立副本；`FreePressIDE.csproj` 用 `FDCL_HOST` 编译
+`FreeFdclRuntime/src` 下的同一批文件。`src/Fdcl/FdclHostSession.cs` 提供无 CAD 进程的 `FdclSession` 替身。
+
+## 四、流畅性优化（2026-12-21）
+
+- **事件泵**：CAD Idle 时若 IPC 事件队列为空直接返回，不查 `CMDACTIVE`；有事件时 25ms 缓存命令状态、延后日志限频；
+  监听文档 `CommandEnded/CommandCancelled/CommandFailed`，命令结束立即排水，回调不等待下一次 Idle。
+- **宿主→CAD 通道**：`FreeFdclHost` 写线程用 `Monitor.Wait/PulseAll` 替代定时轮询，事件按代次 512 条合批一次写出，切换表单时清空残留。
+- **主题**：样式表按 17 个配色/尺寸字段缓存复用；冻结画刷/字体族缓存；共享主题与命名主题带缓存；`ShowCore` 先给空窗套主题再填内容，只套一次。
+- **查找**：`FdclControl` 属性字典索引；`ui-*` 的控件查找用 `UiForm.ControlIndex` 字典；图片按路径+时间戳缓存冻结位图。
+- **输入**：空绑定不挂键盘隧道事件；文本输入焦点判断延后到命中绑定之后；连续事件 60ms 尾去抖并复用 `DispatcherTimer`。
+- **验证**：`UiPreview selftest`、IDE `--fdclaudit/--fdcltest/--wiringaudit`、net8 冒烟全通过；微基准见 `docs/OPENDCL-COMPAT.md` 第 21 节。

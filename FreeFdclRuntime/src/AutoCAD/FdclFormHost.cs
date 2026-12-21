@@ -87,6 +87,10 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private readonly Dictionary<string, DebouncedEvent> _debouncedEvents =
             new Dictionary<string, DebouncedEvent>(StringComparer.OrdinalIgnoreCase);
+        // 每个 (key|suffix) 复用同一个 DispatcherTimer：以前每开始一段连续输入都 new 一个，
+        // 高频输入/滑动时不断产生一次性计时器对象。
+        private readonly Dictionary<string, DispatcherTimer> _debounceTimers =
+            new Dictionary<string, DispatcherTimer>(StringComparer.OrdinalIgnoreCase);
         private readonly object _debounceGate = new object();
         private const int ContinuousEventDelayMs = 60;
 
@@ -106,7 +110,18 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static FdclFormHost ShowCore(string projectKey, string format, FdclControl dialog,
                                            IntPtr owner, out string error)
         {
-            FdclFormHost host = BuildCore(projectKey, format, dialog, owner, out error);
+            FdclFormHost host;
+            try
+            {
+                host = BuildCore(projectKey, format, dialog, owner, out error);
+            }
+            catch (Exception ex)
+            {
+                // 建窗期间任何未预料异常（XAML 模板、主题、控件工厂…）都不能回到 CAD 命令栈。
+                error = "构建对话框异常：" + ex.Message;
+                FdclSession.Log("构建对话框异常（已拦下）：" + ex);
+                return null;
+            }
             if (host == null || host.Window == null) return null;
             try
             {
@@ -165,7 +180,6 @@ namespace FreePressIde.Fdcl.AutoCAD
             var window = new Window
             {
                 Title = title ?? host.FullPath,
-                Content = content,
                 SizeToContent = SizeToContent.WidthAndHeight,
                 ResizeMode = IsOn(FirstNonEmpty(dialog.GetText("Resizable"), dialog.GetText("resizable")))
                              ? ResizeMode.CanResize : ResizeMode.NoResize,
@@ -175,10 +189,24 @@ namespace FreePressIde.Fdcl.AutoCAD
                 MinHeight = 100,
                 UseLayoutRounding = true
             };
+            // 窗口所在线程的 WPF 调度器也挂上兜底（宿主线程/预览线程可能不是 Initialize 的线程）。
+#if !FDCL_HOST
+            try { FdclGuard.GuardDispatcher(window.Dispatcher); } catch { }
+#endif
 
-            // 窗体级：字体/底色/前景色，跟内容同一套主题
+            // 窗体级：字体/底色/前景色，跟内容同一套主题。
+            // 注意要在挂 Content 之前套：内容树在 FdclUiBuilder.Build 里已经上过主题 + 显式颜色，
+            // 在这里再 Apply 一次会把整棵树重新遍历、把显式颜色再刷一遍（建窗耗时翻倍）。
+            // 空 Content 时 Apply 只处理窗口自身属性，Assign Content 后直接继承。
             try { host.Theme.Apply(window); }
             catch { }
+            try { window.Content = content; }
+            catch (Exception ex)
+            {
+                error = "装载对话框内容失败：" + ex.Message;
+                return null;
+            }
+
             // 标题栏图标：odcl 属性 135（TitleBarIcon）解出的 PNG，或 fdcl 的 icon/iconfile 路径
             try { ApplyTitleBarIcon(window, dialog); }
             catch (Exception ex) { FdclSession.Log("设置标题栏图标失败：" + ex.Message); }
@@ -191,9 +219,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                 Style scrollBar = host.Theme.StyleFor("ScrollBar");
                 if (scrollBar != null) window.Resources[typeof(ScrollBar)] = scrollBar;
             }
-            catch { }
-            // 窗体级主题会把前景色再刷一遍，源文件里的显式颜色最后落
-            try { FdclUiBuilder.ReapplyExplicitColors(window); }
             catch { }
 
             try
@@ -209,8 +234,12 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             window.Closed += delegate
             {
-                if (host.CloseReason == null) host.CloseReason = "close";
-                host.OnClosed();
+                try
+                {
+                    if (host.CloseReason == null) host.CloseReason = "close";
+                    host.OnClosed();
+                }
+                catch (Exception ex) { FdclSession.Log("窗口关闭处理异常（已拦下）：" + ex.Message); }
             };
 
             // 关闭前通知 c:<项目>/<表单>#OnCancelClose（原版可返回 nil 取消，兼容层是异步派发，只能通知）
@@ -236,10 +265,12 @@ namespace FreePressIde.Fdcl.AutoCAD
 
             // 表单级事件：Size/Move/Mouse/RightDblClick。初始 Show 期间由 SuppressEvents 抑制，
             // 不会在 OnInitialize 之前刷一串回调。
-            HookFormEvents(window, host, dialog);
+            try { HookFormEvents(window, host, dialog); }
+            catch (Exception ex) { FdclSession.Log("表单事件挂载失败（已跳过）：" + ex.Message); }
 
             // 应用初始值 / 选项列表
-            host.ApplyInitialValues(dialog);
+            try { host.ApplyInitialValues(dialog); }
+            catch (Exception ex) { FdclSession.Log("初始值应用失败（已跳过）：" + ex.Message); }
 
             // FDCL 专有：表单级键位（shortcuts/keys/keymap/hotkeys，支持任意按键与鼠标键）
             try { HookShortcuts(window, dialog, host); }
@@ -532,25 +563,35 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public void RaiseEvent(string key, string suffix, string closeReason)
         {
-            if (_closed || SuppressEvents || string.IsNullOrEmpty(key)) return;
-            if (IsContinuousSuffix(suffix))
+            try
             {
-                DebounceContinuousEvent(key, suffix, closeReason);
-                return;
+                if (_closed || SuppressEvents || string.IsNullOrEmpty(key)) return;
+                if (IsContinuousSuffix(suffix))
+                {
+                    DebounceContinuousEvent(key, suffix, closeReason);
+                    return;
+                }
+                DispatchEventNow(key, suffix, closeReason);
             }
-            DispatchEventNow(key, suffix, closeReason);
+            catch (Exception ex)
+            {
+                // WPF 事件处理器抛出的异常会回到 CAD 宿主，绝不能让它逃出去。
+                FdclSession.Log("事件派发异常（已拦下）：" + ex.Message);
+            }
         }
 
         private static bool IsContinuousSuffix(string suffix)
         {
             if (string.IsNullOrEmpty(suffix)) return false;
-            string s = suffix.Trim().ToLowerInvariant();
-            return s == "#oneditchanged" || s == "#onselchanged"
-                || s == "#onscroll" || s == "#onchanged"
-                || s == "change" || s == "select" || s == "scroll" || s == "changed"
-                || s == "#onsize" || s == "#onmove" || s == "#onmousemove"
-                || s == "size" || s == "move" || s == "mousemove"
-                || s == "#onscrolled" || s == "scrolled";
+            string s = suffix;
+            if (s[0] == ' ' || s[0] == '\t') s = s.Trim();
+            const StringComparison Cmp = StringComparison.OrdinalIgnoreCase;
+            return s.Equals("#oneditchanged", Cmp) || s.Equals("#onselchanged", Cmp)
+                || s.Equals("#onscroll", Cmp) || s.Equals("#onchanged", Cmp)
+                || s.Equals("change", Cmp) || s.Equals("select", Cmp) || s.Equals("scroll", Cmp) || s.Equals("changed", Cmp)
+                || s.Equals("#onsize", Cmp) || s.Equals("#onmove", Cmp) || s.Equals("#onmousemove", Cmp)
+                || s.Equals("size", Cmp) || s.Equals("move", Cmp) || s.Equals("mousemove", Cmp)
+                || s.Equals("#onscrolled", Cmp) || s.Equals("scrolled", Cmp);
         }
 
         private void DebounceContinuousEvent(string key, string suffix, string closeReason)
@@ -574,10 +615,26 @@ namespace FreePressIde.Fdcl.AutoCAD
                     return;
                 }
 
-                var timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+                DispatcherTimer timer;
+                if (!_debounceTimers.TryGetValue(eventKey, out timer))
                 {
-                    Interval = TimeSpan.FromMilliseconds(ContinuousEventDelayMs)
-                };
+                    timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher)
+                    {
+                        Interval = TimeSpan.FromMilliseconds(ContinuousEventDelayMs)
+                    };
+                    timer.Tick += delegate
+                    {
+                        timer.Stop();
+                        DebouncedEvent due;
+                        lock (_debounceGate)
+                        {
+                            if (!_debouncedEvents.TryGetValue(eventKey, out due)) return;
+                            _debouncedEvents.Remove(eventKey);
+                        }
+                        if (!_closed) DispatchEventNow(due.Key, due.Suffix, due.CloseReason);
+                    };
+                    _debounceTimers[eventKey] = timer;
+                }
                 pending = new DebouncedEvent
                 {
                     Key = key,
@@ -586,12 +643,6 @@ namespace FreePressIde.Fdcl.AutoCAD
                     Timer = timer
                 };
                 _debouncedEvents[eventKey] = pending;
-                timer.Tick += delegate
-                {
-                    timer.Stop();
-                    lock (_debounceGate) { _debouncedEvents.Remove(eventKey); }
-                    if (!_closed) DispatchEventNow(pending.Key, pending.Suffix, pending.CloseReason);
-                };
                 timer.Start();
             }
         }
@@ -603,7 +654,8 @@ namespace FreePressIde.Fdcl.AutoCAD
             string handler = key == "*"
                 ? "c:" + FullPath + suffix
                 : "c:" + FullPath + "/" + key + suffix;
-            FdclSession.DispatchEvent(handler, FullPath, closeReason);
+            try { FdclSession.DispatchEvent(handler, FullPath, closeReason); }
+            catch (Exception ex) { FdclSession.Log("DispatchEvent 异常（已拦下）：" + ex.Message); }
         }
 
         private void CancelDebouncedEvents()
@@ -678,7 +730,8 @@ namespace FreePressIde.Fdcl.AutoCAD
                 try { timer.Stop(); } catch { }
                 try { Action tick = TimerTick; if (tick != null) tick(); }
                 catch (Exception ex) { FdclSession.Log("TimerTick 失败：" + ex.Message); }
-                RaiseEvent("*", "#OnTimer", null);
+                try { RaiseEvent("*", "#OnTimer", null); }
+                catch (Exception ex) { FdclSession.Log("OnTimer 派发失败：" + ex.Message); }
             };
             _timer = timer;
             timer.Start();

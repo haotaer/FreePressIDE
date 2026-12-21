@@ -282,6 +282,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                                   Func<bool> isClosed, Action<string> log)
         {
             if (window == null || bindings == null || activate == null) return;
+            // 没有键位绑定就不挂 PreviewKeyDown/MouseDown/MouseWheel：
+            // 绝大多数表单没有 shortcuts，没必要让每一次点击/按键都先经过三层隧道事件。
+            // 之后运行期 BindKey 追加绑定时会再调 Attach（此时 Attached 里还没有本窗口，会真正挂上）。
+            if (bindings.Count == 0) return;
             object dummy;
             if (Attached.TryGetValue(window, out dummy)) return;
             try { Attached.Add(window, AttachedMarker); }
@@ -292,15 +296,16 @@ namespace FreePressIde.Fdcl.AutoCAD
                 if (isClosed != null && isClosed()) return;
                 Key key = e.Key == Key.System ? e.SystemKey : e.Key;
                 ModifierKeys mods = Keyboard.Modifiers;
-                bool typing = IsTextInputFocused();
                 for (int i = 0; i < bindings.Count; i++)
                 {
                     Binding b = bindings[i];
                     if (!Matches(b, key, mods)) continue;
-                    if (typing && b.TypingKey && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0) continue;
+                    // 只有真的命中了绑定才查当前焦点是不是输入框
+                    if (b.TypingKey && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0 && IsTextInputFocused()) continue;
                     e.Handled = true;
-                    if (log != null) log("键位 " + b.Spec + " -> " + b.TileKey);
-                    (b.Activate ?? activate)(b.TileKey);
+                    if (log != null) { try { log("键位 " + b.Spec + " -> " + b.TileKey); } catch { } }
+                    try { (b.Activate ?? activate)(b.TileKey); }
+                    catch (Exception ex) { if (log != null) { try { log("键位执行异常（已拦下）" + b.Spec + "：" + ex.Message); } catch { } } }
                     return;
                 }
             };
@@ -309,15 +314,15 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 if (isClosed != null && isClosed()) return;
                 ModifierKeys mods = Keyboard.Modifiers;
-                bool typing = IsTextInputFocused();
                 for (int i = 0; i < bindings.Count; i++)
                 {
                     Binding b = bindings[i];
                     if (!MatchesMouse(b, e.ChangedButton, e.ClickCount, mods)) continue;
-                    if (typing && b.TypingKey && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0) continue;
+                    if (b.TypingKey && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0 && IsTextInputFocused()) continue;
                     e.Handled = true;
-                    if (log != null) log("鼠标键 " + b.Spec + " -> " + b.TileKey);
-                    (b.Activate ?? activate)(b.TileKey);
+                    if (log != null) { try { log("鼠标键 " + b.Spec + " -> " + b.TileKey); } catch { } }
+                    try { (b.Activate ?? activate)(b.TileKey); }
+                    catch (Exception ex) { if (log != null) { try { log("鼠标键执行异常（已拦下）" + b.Spec + "：" + ex.Message); } catch { } } }
                     return;
                 }
             };
@@ -331,8 +336,9 @@ namespace FreePressIde.Fdcl.AutoCAD
                     Binding b = bindings[i];
                     if (!MatchesWheel(b, e.Delta, mods)) continue;
                     e.Handled = true;
-                    if (log != null) log("滚轮 " + b.Spec + " -> " + b.TileKey);
-                    (b.Activate ?? activate)(b.TileKey);
+                    if (log != null) { try { log("滚轮 " + b.Spec + " -> " + b.TileKey); } catch { } }
+                    try { (b.Activate ?? activate)(b.TileKey); }
+                    catch (Exception ex) { if (log != null) { try { log("滚轮键执行异常（已拦下）" + b.Spec + "：" + ex.Message); } catch { } } }
                     return;
                 }
             };

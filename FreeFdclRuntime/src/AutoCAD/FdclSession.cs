@@ -91,7 +91,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 {
                     if (string.Equals(Forms[i].ProjectKey, key, StringComparison.OrdinalIgnoreCase))
                     {
-                        Forms[i].Close("unload");
+                        try { Forms[i].Close("unload"); } catch { }
                         Forms.RemoveAt(i);
                     }
                 }
@@ -313,9 +313,32 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         // ---------------- 事件派发 ----------------
 
+        /// <summary>
+        /// 进程内事件出口替身（CAD 之外的宿主 / 预览运行时用）：
+        /// 非空时 DispatchEvent 不再发往 AutoLISP，而是把 (handler, formPath, closeReason)
+        /// 交给它。CAD 正常运行时为 null，行为不变。
+        /// </summary>
+        public static Action<string, string, string> DispatchHook;
+
         public static void DispatchEvent(string handler, string formPath, string closeReason)
         {
             if (string.IsNullOrEmpty(handler)) return;
+            Action<string, string, string> hook = DispatchHook;
+            if (hook != null)
+            {
+                try { hook(handler, formPath, closeReason); }
+                catch (Exception ex) { Log("事件钩子失败 " + handler + "：" + ex.Message); }
+                return;
+            }
+            // CAD 相关代码放到单独方法：JIT 本方法时不解析 accoremgd，
+            // 非 CAD 进程（预览运行 / 外部宿主）即使装了这份程序集也能只走钩子。
+            try { DispatchEventCad(handler, formPath, closeReason); }
+            catch (Exception ex) { Log("派发事件异常（已拦下）" + handler + "：" + ex.Message); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void DispatchEventCad(string handler, string formPath, string closeReason)
+        {
             Document doc;
             try
             {
@@ -354,6 +377,24 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static void DispatchEvents(IList<string> handlers)
         {
             if (handlers == null || handlers.Count == 0) return;
+            Action<string, string, string> hook = DispatchHook;
+            if (hook != null)
+            {
+                foreach (string handler in handlers)
+                {
+                    if (string.IsNullOrEmpty(handler)) continue;
+                    try { hook(handler, null, null); }
+                    catch (Exception ex) { Log("事件钩子失败 " + handler + "：" + ex.Message); }
+                }
+                return;
+            }
+            try { DispatchEventsCad(handlers); }
+            catch (Exception ex) { Log("批量派发异常（已拦下）：" + ex.Message); }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void DispatchEventsCad(IList<string> handlers)
+        {
             Document doc;
             try { doc = AcApp.DocumentManager.MdiActiveDocument; }
             catch (Exception ex) { Log("批量派发事件跳过（无文档上下文）：" + ex.Message); return; }
@@ -443,23 +484,30 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public static void Log(string message)
         {
-            if (string.IsNullOrEmpty(message)) return;
-            string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine;
-            lock (LogGate)
+            try
             {
-                // 事件密集时日志本身不能成为卡顿源：写文件移到后台线程，
-                // 队列满了丢最旧的，宁可少一条日志也不阻塞 CAD 主线程。
-                if (LogQueue.Count >= 4000) LogQueue.Dequeue();
-                LogQueue.Enqueue(line);
-                if (!LogWorkerRunning)
+                if (string.IsNullOrEmpty(message)) return;
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + message + Environment.NewLine;
+                lock (LogGate)
                 {
-                    LogWorkerRunning = true;
-                    var thread = new Thread(LogLoop);
-                    thread.IsBackground = true;
-                    thread.Name = "fdcl-log";
-                    thread.Start();
+                    // 事件密集时日志本身不能成为卡顿源：写文件移到后台线程，
+                    // 队列满了丢最旧的，宁可少一条日志也不阻塞 CAD 主线程。
+                    if (LogQueue.Count >= 4000) LogQueue.Dequeue();
+                    LogQueue.Enqueue(line);
+                    if (!LogWorkerRunning)
+                    {
+                        LogWorkerRunning = true;
+                        var thread = new Thread(LogLoop);
+                        thread.IsBackground = true;
+                        thread.Name = "fdcl-log";
+                        thread.Start();
+                    }
+                    Monitor.Pulse(LogGate);
                 }
-                Monitor.Pulse(LogGate);
+            }
+            catch (Exception)
+            {
+                // 日志本身绝不能反过来让业务入口抛异常。
             }
         }
 
@@ -471,22 +519,30 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             while (true)
             {
-                string batch = null;
-                lock (LogGate)
+                try
                 {
-                    while (LogQueue.Count == 0) Monitor.Wait(LogGate, 1000);
-                    if (LogQueue.Count > 0)
+                    string batch = null;
+                    lock (LogGate)
                     {
-                        var sb = new StringBuilder();
-                        int take = Math.Min(LogQueue.Count, 256);
-                        for (int i = 0; i < take; i++) sb.Append(LogQueue.Dequeue());
-                        batch = sb.ToString();
+                        while (LogQueue.Count == 0) Monitor.Wait(LogGate, 1000);
+                        if (LogQueue.Count > 0)
+                        {
+                            var sb = new StringBuilder();
+                            int take = Math.Min(LogQueue.Count, 256);
+                            for (int i = 0; i < take; i++) sb.Append(LogQueue.Dequeue());
+                            batch = sb.ToString();
+                        }
                     }
-                }
 
-                if (string.IsNullOrEmpty(batch)) continue;
-                try { File.AppendAllText(LogPath, batch, Encoding.UTF8); }
-                catch { }
+                    if (string.IsNullOrEmpty(batch)) continue;
+                    try { File.AppendAllText(LogPath, batch, Encoding.UTF8); }
+                    catch { }
+                }
+                catch (Exception)
+                {
+                    // 后台线程抛出去会终止整个 CAD 进程：这里兜住、稍等再继续。
+                    try { Thread.Sleep(250); } catch { }
+                }
             }
         }
     }

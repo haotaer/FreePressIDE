@@ -33,59 +33,69 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-spec")]
         public static ResultBuffer UiSpec(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-spec", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
-            if (form.Shown)
-            {
-                Lisp.Write("; fdcl:ui-spec: 窗口已显示，先 (fdcl:ui-close) 再重建控件");
-                return Lisp.ToNil();
-            }
+        try
+        {
 
-            TypedValue[] all = Lisp.Arr(args);
-            int pos = a.Cursor;
-            List<object> rows = ReadNode(all, ref pos);
-            if (rows == null) return Lisp.ToNil();
-
-            int added = 0;
-            foreach (object row in rows)
-            {
-                var cells = row as List<object>;
-                if (cells == null || cells.Count < 6) continue;
-                string typeName = TextOf(cells[0]).Trim();
-                string key = TextOf(cells[1]);
-                if (typeName.Length == 0 || key.Length == 0) continue;
-
-                var control = new FdclControl(ParseType(typeName)) { Key = key, Name = key };
-                control.Set("Left", RealOf(cells[2]));
-                control.Set("Top", RealOf(cells[3]));
-                control.Set("Width", RealOf(cells[4]));
-                control.Set("Height", RealOf(cells[5]));
-                if (cells.Count > 6)
+                var a = new ArgReader("fdcl:ui-spec", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+                if (form.Shown)
                 {
-                    string label = TextOf(cells[6]);
-                    if (label.Length > 0) control.Set("Label", label);
+                    Lisp.Write("; fdcl:ui-spec: 窗口已显示，先 (fdcl:ui-close) 再重建控件");
+                    return Lisp.ToNil();
                 }
-                for (int i = 7; i < cells.Count; i++)
+
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> rows = ReadNode(all, ref pos);
+                if (rows == null) return Lisp.ToNil();
+
+                int added = 0;
+                foreach (object row in rows)
                 {
-                    string opt = TextOf(cells[i]);
-                    int eq = opt.IndexOf('=');
-                    if (eq <= 0) continue;
-                    string name = opt.Substring(0, eq).Trim();
-                    string value = opt.Substring(eq + 1).Trim();
-                    if (name.Length == 0) continue;
-                    object parsed = value;
-                    double d;
-                    if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) parsed = d;
-                    control.Set(name, parsed, "Fdcl");
+                    var cells = row as List<object>;
+                    if (cells == null || cells.Count < 6) continue;
+                    string typeName = TextOf(cells[0]).Trim();
+                    string key = TextOf(cells[1]);
+                    if (typeName.Length == 0 || key.Length == 0) continue;
+
+                    var control = new FdclControl(ParseType(typeName)) { Key = key, Name = key };
+                    control.Set("Left", RealOf(cells[2]));
+                    control.Set("Top", RealOf(cells[3]));
+                    control.Set("Width", RealOf(cells[4]));
+                    control.Set("Height", RealOf(cells[5]));
+                    if (cells.Count > 6)
+                    {
+                        string label = TextOf(cells[6]);
+                        if (label.Length > 0) control.Set("Label", label);
+                    }
+                    for (int i = 7; i < cells.Count; i++)
+                    {
+                        string opt = TextOf(cells[i]);
+                        int eq = opt.IndexOf('=');
+                        if (eq <= 0) continue;
+                        string name = opt.Substring(0, eq).Trim();
+                        string value = opt.Substring(eq + 1).Trim();
+                        if (name.Length == 0) continue;
+                        object parsed = value;
+                        double d;
+                        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) parsed = d;
+                        control.Set(name, parsed, "Fdcl");
+                    }
+                    form.Dialog.AddChild(control);
+                    added++;
                 }
-                form.Dialog.AddChild(control);
-                added++;
-            }
-            return added > 0 ? Lisp.ToInt(added) : Lisp.ToNil();
+                if (added > 0) form.ControlIndex = null;
+                return added > 0 ? Lisp.ToInt(added) : Lisp.ToNil();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-spec", ex);
+        }
+    }
 
         // ---------------- 快照 / 回填 / 批量 ----------------
 
@@ -96,20 +106,29 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-snapshot")]
         public static ResultBuffer UiSnapshot(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-snapshot", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            string[] only = null;
-            if (!a.Exhausted)
-            {
-                only = Lisp.StringList(args, a.Cursor);
-            }
-            List<KeyValuePair<string, string>> pairs = CollectSnapshotPairs(form, only);
-            return Lisp.ToPairList(pairs);
+                var a = new ArgReader("fdcl:ui-snapshot", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                string[] only = null;
+                if (!a.Exhausted)
+                {
+                    only = Lisp.StringList(args, a.Cursor);
+                }
+                List<KeyValuePair<string, string>> pairs = CollectSnapshotPairs(form, only);
+                return Lisp.ToPairList(pairs);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-snapshot", ex);
+        }
+    }
 
         /// <summary>
         /// (fdcl:ui-restore 表单 '(("键" "值") ...)) → 生效个数
@@ -118,19 +137,28 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-restore")]
         public static ResultBuffer UiRestore(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-restore", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            TypedValue[] all = Lisp.Arr(args);
-            int pos = a.Cursor;
-            List<object> rows = ReadNode(all, ref pos);
-            if (rows == null) return Lisp.ToNil();
-            List<KeyValuePair<string, string>> pairs = ReadPairRows(rows);
-            return Lisp.ToInt(ApplyPairs(form, pairs));
+                var a = new ArgReader("fdcl:ui-restore", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> rows = ReadNode(all, ref pos);
+                if (rows == null) return Lisp.ToNil();
+                List<KeyValuePair<string, string>> pairs = ReadPairRows(rows);
+                return Lisp.ToInt(ApplyPairs(form, pairs));
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-restore", ex);
+        }
+    }
 
         /// <summary>
         /// (fdcl:ui-batch 表单 '(("set" "键" "属性" "值") ("value" "键" "值") ("progress" "键" "40")))
@@ -139,57 +167,66 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-batch")]
         public static ResultBuffer UiBatch(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-batch", args);
-            string formKey;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            TypedValue[] all = Lisp.Arr(args);
-            int pos = a.Cursor;
-            List<object> rows = ReadNode(all, ref pos);
-            if (rows == null) return Lisp.ToNil();
+                var a = new ArgReader("fdcl:ui-batch", args);
+                string formKey;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
 
-            var ops = new List<string[]>();
-            foreach (object row in rows)
-            {
-                var cells = row as List<object>;
-                if (cells == null || cells.Count < 2) continue;
-                string op = TextOf(cells[0]).Trim().ToLowerInvariant();
-                if (op.Length == 0) continue;
-                string key = TextOf(cells[1]);
-                string prop = cells.Count > 2 ? TextOf(cells[2]) : string.Empty;
-                string value = cells.Count > 3 ? TextOf(cells[3]) : string.Empty;
-                if (op == "progress")
+                TypedValue[] all = Lisp.Arr(args);
+                int pos = a.Cursor;
+                List<object> rows = ReadNode(all, ref pos);
+                if (rows == null) return Lisp.ToNil();
+
+                var ops = new List<string[]>();
+                foreach (object row in rows)
                 {
-                    // ("progress" 键 值)：第三个位置就是数值
-                    value = prop;
-                    prop = string.Empty;
+                    var cells = row as List<object>;
+                    if (cells == null || cells.Count < 2) continue;
+                    string op = TextOf(cells[0]).Trim().ToLowerInvariant();
+                    if (op.Length == 0) continue;
+                    string key = TextOf(cells[1]);
+                    string prop = cells.Count > 2 ? TextOf(cells[2]) : string.Empty;
+                    string value = cells.Count > 3 ? TextOf(cells[3]) : string.Empty;
+                    if (op == "progress")
+                    {
+                        // ("progress" 键 值)：第三个位置就是数值
+                        value = prop;
+                        prop = string.Empty;
+                    }
+                    ops.Add(new[] { op, key, prop, value });
                 }
-                ops.Add(new[] { op, key, prop, value });
-            }
-            if (ops.Count == 0) return Lisp.ToInt(0);
+                if (ops.Count == 0) return Lisp.ToInt(0);
 
-            if (form.Ipc != null && form.Ipc.IsAlive)
-            {
-                var records = new List<string>();
+                if (form.Ipc != null && form.Ipc.IsAlive)
+                {
+                    var records = new List<string>();
+                    foreach (string[] op in ops)
+                        records.Add(op[0] + IpcFieldSep + op[1] + IpcFieldSep + op[2] + IpcFieldSep + op[3]);
+                    string reply = FdclIpc.Request(form.Ipc, "batch", records.ToArray());
+                    int n = 0;
+                    if (reply != null && int.TryParse(reply, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                    {
+                        SyncModelFromOps(form, ops);
+                        return Lisp.ToInt(n);
+                    }
+                    return Lisp.ToNil();
+                }
+
+                int applied = 0;
                 foreach (string[] op in ops)
-                    records.Add(op[0] + IpcFieldSep + op[1] + IpcFieldSep + op[2] + IpcFieldSep + op[3]);
-                string reply = FdclIpc.Request(form.Ipc, "batch", records.ToArray());
-                int n = 0;
-                if (reply != null && int.TryParse(reply, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
-                {
-                    SyncModelFromOps(form, ops);
-                    return Lisp.ToInt(n);
-                }
-                return Lisp.ToNil();
-            }
-
-            int applied = 0;
-            foreach (string[] op in ops)
-                if (ApplyBatchOp(form, op[0], op[1], op[2], op[3])) applied++;
-            return Lisp.ToInt(applied);
+                    if (ApplyBatchOp(form, op[0], op[1], op[2], op[3])) applied++;
+                return Lisp.ToInt(applied);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-batch", ex);
+        }
+    }
 
         // ---------------- 值 / 窗口几何持久化 ----------------
 
@@ -200,47 +237,65 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-values-save")]
         public static ResultBuffer UiValuesSave(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-values-save", args);
-            string formKey, name;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            a.TakeText(out name, true);
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            List<KeyValuePair<string, string>> pairs = CollectSnapshotPairs(form, null);
-            if (pairs.Count == 0) return Lisp.ToNil();
-            string path = ResolveStateFile(ProfileName(form, name), ".values.ini");
-            string error;
-            if (!SavePairsFile(path, pairs, out error))
-            {
-                FdclSession.Log("ui-values-save 失败：" + error);
-                Lisp.Write("; fdcl:ui-values-save: " + error);
-                return Lisp.ToNil();
-            }
-            return Lisp.ToStr(path);
+                var a = new ArgReader("fdcl:ui-values-save", args);
+                string formKey, name;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                a.TakeText(out name, true);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                List<KeyValuePair<string, string>> pairs = CollectSnapshotPairs(form, null);
+                if (pairs.Count == 0) return Lisp.ToNil();
+                string path = ResolveStateFile(ProfileName(form, name), ".values.ini");
+                string error;
+                if (!SavePairsFile(path, pairs, out error))
+                {
+                    FdclSession.Log("ui-values-save 失败：" + error);
+                    Lisp.Write("; fdcl:ui-values-save: " + error);
+                    return Lisp.ToNil();
+                }
+                return Lisp.ToStr(path);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-values-save", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-values-load 表单 [名称或路径]) → 生效个数；文件不存在返回 nil。</summary>
         [LispFunction("fdcl:ui-values-load")]
         public static ResultBuffer UiValuesLoad(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-values-load", args);
-            string formKey, name;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            a.TakeText(out name, true);
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            string path = ResolveStateFile(ProfileName(form, name), ".values.ini");
-            List<KeyValuePair<string, string>> pairs;
-            string error;
-            if (!LoadPairsFile(path, out pairs, out error))
-            {
-                FdclSession.Log("ui-values-load 跳过：" + error + "（" + path + "）");
-                return Lisp.ToNil();
-            }
-            return Lisp.ToInt(ApplyPairs(form, pairs));
+                var a = new ArgReader("fdcl:ui-values-load", args);
+                string formKey, name;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                a.TakeText(out name, true);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                string path = ResolveStateFile(ProfileName(form, name), ".values.ini");
+                List<KeyValuePair<string, string>> pairs;
+                string error;
+                if (!LoadPairsFile(path, out pairs, out error))
+                {
+                    FdclSession.Log("ui-values-load 跳过：" + error + "（" + path + "）");
+                    return Lisp.ToNil();
+                }
+                return Lisp.ToInt(ApplyPairs(form, pairs));
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-values-load", ex);
+        }
+    }
 
         /// <summary>
         /// (fdcl:ui-layout-save 表单 [名称或路径]) —— 记住窗口位置与尺寸（缺省名称用窗口标题），成功返回 T。
@@ -249,53 +304,71 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-layout-save")]
         public static ResultBuffer UiLayoutSave(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-layout-save", args);
-            string formKey, name;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            a.TakeText(out name, true);
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            string bounds = GetBounds(form);
-            if (string.IsNullOrEmpty(bounds)) return Lisp.ToNil();
-            string path = ResolveStateFile(ProfileName(form, name), ".layout.ini");
-            try
-            {
-                File.WriteAllText(path, bounds, new UTF8Encoding(false));
-                return Lisp.ToT();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-layout-save 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                var a = new ArgReader("fdcl:ui-layout-save", args);
+                string formKey, name;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                a.TakeText(out name, true);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                string bounds = GetBounds(form);
+                if (string.IsNullOrEmpty(bounds)) return Lisp.ToNil();
+                string path = ResolveStateFile(ProfileName(form, name), ".layout.ini");
+                try
+                {
+                    File.WriteAllText(path, bounds, new UTF8Encoding(false));
+                    return Lisp.ToT();
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-layout-save 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-layout-save", ex);
+        }
+    }
 
         /// <summary>(fdcl:ui-layout-restore 表单 [名称或路径]) —— 把上次记住的位置/尺寸套回窗口。</summary>
         [LispFunction("fdcl:ui-layout-restore")]
         public static ResultBuffer UiLayoutRestore(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-layout-restore", args);
-            string formKey, name;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            a.TakeText(out name, true);
-            UiForm form;
-            if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+        try
+        {
 
-            string path = ResolveStateFile(ProfileName(form, name), ".layout.ini");
-            try
-            {
-                if (!File.Exists(path)) return Lisp.ToNil();
-                string bounds = File.ReadAllText(path, Encoding.UTF8).Trim();
-                if (bounds.Length == 0) return Lisp.ToNil();
-                return SetBounds(form, bounds) ? Lisp.ToT() : Lisp.ToNil();
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("ui-layout-restore 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                var a = new ArgReader("fdcl:ui-layout-restore", args);
+                string formKey, name;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                a.TakeText(out name, true);
+                UiForm form;
+                if (!Forms.TryGetValue(formKey, out form)) return Lisp.ToNil();
+
+                string path = ResolveStateFile(ProfileName(form, name), ".layout.ini");
+                try
+                {
+                    if (!File.Exists(path)) return Lisp.ToNil();
+                    string bounds = File.ReadAllText(path, Encoding.UTF8).Trim();
+                    if (bounds.Length == 0) return Lisp.ToNil();
+                    return SetBounds(form, bounds) ? Lisp.ToT() : Lisp.ToNil();
+                }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("ui-layout-restore 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-layout-restore", ex);
+        }
+    }
 
         // ---------------- 文件对话框 / 剪贴板 ----------------
 
@@ -307,33 +380,42 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-file")]
         public static ResultBuffer UiFile(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-file", args);
-            string formKey, mode;
-            if (!a.TakeText(out formKey)) return Lisp.ToNil();
-            if (!a.TakeText(out mode, true) || string.IsNullOrEmpty(mode)) mode = "open";
-            string title, filter, initial;
-            a.TakeText(out title, true);
-            a.TakeText(out filter, true);
-            a.TakeText(out initial, true);
+        try
+        {
 
-            mode = (mode ?? "open").Trim().ToLowerInvariant();
-            if (mode == "dir" || mode == "directory") mode = "folder";
-            if (mode != "open" && mode != "save" && mode != "folder") mode = "open";
+                var a = new ArgReader("fdcl:ui-file", args);
+                string formKey, mode;
+                if (!a.TakeText(out formKey)) return Lisp.ToNil();
+                if (!a.TakeText(out mode, true) || string.IsNullOrEmpty(mode)) mode = "open";
+                string title, filter, initial;
+                a.TakeText(out title, true);
+                a.TakeText(out filter, true);
+                a.TakeText(out initial, true);
 
-            FdclIpcForm ipc = null;
-            UiForm form;
-            if (Forms.TryGetValue(formKey, out form) && form.Ipc != null && form.Ipc.IsAlive) ipc = form.Ipc;
-            if (ipc == null) ipc = FindLiveIpc();
-            if (ipc != null)
-            {
-                string reply = FdclIpc.Request(ipc, "file", mode, title ?? string.Empty, filter ?? string.Empty, initial ?? string.Empty);
-                if (reply != null)
-                    return string.IsNullOrEmpty(reply) ? Lisp.ToNil() : Lisp.ToStr(reply);
-            }
+                mode = (mode ?? "open").Trim().ToLowerInvariant();
+                if (mode == "dir" || mode == "directory") mode = "folder";
+                if (mode != "open" && mode != "save" && mode != "folder") mode = "open";
 
-            string picked = PickFileInProcess(mode, title, filter, initial);
-            return string.IsNullOrEmpty(picked) ? Lisp.ToNil() : Lisp.ToStr(picked);
+                FdclIpcForm ipc = null;
+                UiForm form;
+                if (Forms.TryGetValue(formKey, out form) && form.Ipc != null && form.Ipc.IsAlive) ipc = form.Ipc;
+                if (ipc == null) ipc = FindLiveIpc();
+                if (ipc != null)
+                {
+                    string reply = FdclIpc.Request(ipc, "file", mode, title ?? string.Empty, filter ?? string.Empty, initial ?? string.Empty);
+                    if (reply != null)
+                        return string.IsNullOrEmpty(reply) ? Lisp.ToNil() : Lisp.ToStr(reply);
+                }
+
+                string picked = PickFileInProcess(mode, title, filter, initial);
+                return string.IsNullOrEmpty(picked) ? Lisp.ToNil() : Lisp.ToStr(picked);
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-file", ex);
+        }
+    }
 
         /// <summary>
         /// (fdcl:ui-clipboard) → 剪贴板文本（空返回 ""）；(fdcl:ui-clipboard "文本") → 写入并返回 T。
@@ -341,33 +423,42 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:ui-clipboard")]
         public static ResultBuffer UiClipboard(ResultBuffer args)
         {
-            var a = new ArgReader("fdcl:ui-clipboard", args);
-            string text;
-            bool set = a.TakeText(out text, true);
-            for (int attempt = 0; attempt < 3; attempt++)
-            {
-                try
+        try
+        {
+
+                var a = new ArgReader("fdcl:ui-clipboard", args);
+                string text;
+                bool set = a.TakeText(out text, true);
+                for (int attempt = 0; attempt < 3; attempt++)
                 {
-                    if (set)
+                    try
                     {
-                        Clipboard.SetDataObject(text ?? string.Empty, true);
-                        return Lisp.ToT();
+                        if (set)
+                        {
+                            Clipboard.SetDataObject(text ?? string.Empty, true);
+                            return Lisp.ToT();
+                        }
+                        if (!Clipboard.ContainsText()) return Lisp.ToStr(string.Empty);
+                        return Lisp.ToStr(Clipboard.GetText());
                     }
-                    if (!Clipboard.ContainsText()) return Lisp.ToStr(string.Empty);
-                    return Lisp.ToStr(Clipboard.GetText());
-                }
-                catch (Exception ex)
-                {
-                    if (attempt == 2)
+                    catch (Exception ex)
                     {
-                        FdclSession.Log("ui-clipboard 失败：" + ex.Message);
-                        return Lisp.ToNil();
+                        if (attempt == 2)
+                        {
+                            FdclSession.Log("ui-clipboard 失败：" + ex.Message);
+                            return Lisp.ToNil();
+                        }
+                        System.Threading.Thread.Sleep(30);
                     }
-                    System.Threading.Thread.Sleep(30);
                 }
-            }
-            return Lisp.ToNil();
+                return Lisp.ToNil();
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:ui-clipboard", ex);
+        }
+    }
 
         // ---------------- 供宿主/自检复用的内部实现 ----------------
 
@@ -462,7 +553,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             // CAD 侧模型同步：之后保存/重开表单仍能拿到最新值
             foreach (KeyValuePair<string, string> p in pairs)
             {
-                FdclControl c = FindControl(form.Dialog, p.Key);
+                FdclControl c = FindControl(form, p.Key);
                 if (c != null) c.Set("Value", p.Value);
             }
             return applied;
@@ -478,7 +569,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 form.Host.WriteValue(key, value);
                 return true;
             }
-            FdclControl c = FindControl(form.Dialog, key);
+            FdclControl c = FindControl(form, key);
             if (c == null) return false;
             c.Set("Value", value);
             return true;
@@ -496,11 +587,11 @@ namespace FreePressIde.Fdcl.AutoCAD
                     if (form.Host != null && form.Host.IsAlive && form.Host.Tile(key) != null)
                     {
                         if (!form.Host.SetProperty(key, prop, value)) return false;
-                        FdclControl c = FindControl(form.Dialog, key);
+                        FdclControl c = FindControl(form, key);
                         if (c != null) c.Set(prop, value);
                         return true;
                     }
-                    FdclControl model = FindControl(form.Dialog, key);
+                    FdclControl model = FindControl(form, key);
                     if (model == null) return false;
                     model.Set(prop, value);
                     return true;
@@ -519,7 +610,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                         bar.Value = v;
                         return true;
                     }
-                    FdclControl model = FindControl(form.Dialog, key);
+                    FdclControl model = FindControl(form, key);
                     if (model == null) return false;
                     model.Set("Value", v);
                     return true;
@@ -536,7 +627,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (form == null || ops == null) return;
             foreach (string[] op in ops)
             {
-                FdclControl c = FindControl(form.Dialog, op[1]);
+                FdclControl c = FindControl(form, op[1]);
                 if (c == null) continue;
                 if (op[0] == "set" && op[2].Length > 0) c.Set(op[2], op[3]);
                 else if (op[0] == "value" || op[0] == "progress") c.Set("Value", op[3]);

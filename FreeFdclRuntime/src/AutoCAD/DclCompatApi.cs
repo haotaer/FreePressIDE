@@ -30,72 +30,81 @@ namespace FreePressIde.Fdcl.AutoCAD
         [LispFunction("fdcl:dcl")]
         public static ResultBuffer Call(ResultBuffer args)
         {
-            TypedValue[] all = Lisp.Arr(args);
-            if (all.Length == 0) return Lisp.ToNil();
-            string raw = Lisp.Text(all[0]);
-            if (string.IsNullOrEmpty(raw)) return Lisp.ToNil();
+        try
+        {
 
-            var rest = new List<TypedValue>();
-            for (int i = 1; i < all.Length; i++) rest.Add(all[i]);
-            // 垫片用固定形参个数包变参，尾部未用的形参是 nil；只裁掉尾部，保留调用方显式传的中间 nil
-            while (rest.Count > 0 && rest[rest.Count - 1].TypeCode == (short)LispDataType.Nil) rest.RemoveAt(rest.Count - 1);
+                TypedValue[] all = Lisp.Arr(args);
+                if (all.Length == 0) return Lisp.ToNil();
+                string raw = Lisp.Text(all[0]);
+                if (string.IsNullOrEmpty(raw)) return Lisp.ToNil();
 
-            int dash = raw.IndexOf('-');
-            string family = dash > 0 ? raw.Substring(0, dash) : raw;
-            string action = dash > 0 ? raw.Substring(dash + 1) : string.Empty;
+                var rest = new List<TypedValue>();
+                for (int i = 1; i < all.Length; i++) rest.Add(all[i]);
+                // 垫片用固定形参个数包变参，尾部未用的形参是 nil；只裁掉尾部，保留调用方显式传的中间 nil
+                while (rest.Count > 0 && rest[rest.Count - 1].TypeCode == (short)LispDataType.Nil) rest.RemoveAt(rest.Count - 1);
 
-            try
-            {
-                switch (family.ToLowerInvariant())
+                int dash = raw.IndexOf('-');
+                string family = dash > 0 ? raw.Substring(0, dash) : raw;
+                string action = dash > 0 ? raw.Substring(dash + 1) : string.Empty;
+
+                try
                 {
-                    case "form": return FormApi(action, rest);
-                    case "control": return ControlApi(action, rest);
-                    case "combo_box": case "combobox": return ComboApi(action, rest);
-                    case "list_box": case "listbox": return ListBoxApi(action, rest);
-                    case "image_combo_box": case "imagecombobox": return ComboApi(action, rest);
-                    case "option_list": case "optionlist": return ListBoxApi(action, rest);
-                    case "dwg_list": case "dwglist": return ListBoxApi(action, rest);
-                    case "block_list": case "blocklist": return ListBoxApi(action, rest);
-                    case "text_box": case "textbox": return TextBoxApi(action, rest);
-                    case "grid": return GridApi(action, rest);
-                    case "tree": return TreeApi(action, rest);
-                    case "list_view": case "listview": return ListViewApi(action, rest);
-                    case "tab": case "tab_strip": case "tabstrip": return TabApi(action, rest);
-                    case "progress_bar": case "progressbar": return ProgressApi(action, rest);
-                    case "calendar": case "month": return CalendarApi(action, rest);
-                    case "picture_box": case "picturebox": return PictureApi(action, rest);
-                    case "image_list": case "imagelist": return ImageListApi(action, rest);
-                    case "config_tab": case "configtab": return ConfigTabApi(action, rest);
-                    case "animation": case "animate": return AnimationApi(action, rest);
-                    case "flushgraphicbuttons": return Lisp.ToT();
-                    case "html": return HtmlApi(action, rest);
-                    case "hatch": return HatchApi(action, rest);
-                    case "block_view": case "blockview":
-                        return PreviewApi("BlockView", action, rest);
-                    case "dwg_preview": case "dwgpreview":
-                        return PreviewApi("DwgPreview", action, rest);
-                    case "slide_view": case "slideview":
-                        return PreviewApi("SlideView", action, rest);
-                    case "ax_control": case "axcontrol":
-                        return AxApi("AxControl", action, rest);
-                    case "ax_object": case "axobject":
-                        return AxApi("AxObject", action, rest);
-                    case "file_dlg": case "filedlg": case "file_explorer": case "fileexplorer":
-                        return FileApi(action, rest);
-                    case "bin_file": case "binfile": case "readbin": case "writebin":
-                    case "openbin": case "closebin": case "checkbin":
-                        return BinApi(family + "-" + action, rest);
-                    case "project": return ProjectApi(action, rest);
-                    default:
-                        return Unsupported(family + "-" + action);
+                    switch (family.ToLowerInvariant())
+                    {
+                        case "form": return FormApi(action, rest);
+                        case "control": return ControlApi(action, rest);
+                        case "combo_box": case "combobox": return ComboApi(action, rest);
+                        case "list_box": case "listbox": return ListBoxApi(action, rest);
+                        case "image_combo_box": case "imagecombobox": return ComboApi(action, rest);
+                        case "option_list": case "optionlist": return ListBoxApi(action, rest);
+                        case "dwg_list": case "dwglist": return ListBoxApi(action, rest);
+                        case "block_list": case "blocklist": return ListBoxApi(action, rest);
+                        case "text_box": case "textbox": return TextBoxApi(action, rest);
+                        case "grid": return GridApi(action, rest);
+                        case "tree": return TreeApi(action, rest);
+                        case "list_view": case "listview": return ListViewApi(action, rest);
+                        case "tab": case "tab_strip": case "tabstrip": return TabApi(action, rest);
+                        case "progress_bar": case "progressbar": return ProgressApi(action, rest);
+                        case "calendar": case "month": return CalendarApi(action, rest);
+                        case "picture_box": case "picturebox": return PictureApi(action, rest);
+                        case "image_list": case "imagelist": return ImageListApi(action, rest);
+                        case "config_tab": case "configtab": return ConfigTabApi(action, rest);
+                        case "animation": case "animate": return AnimationApi(action, rest);
+                        case "flushgraphicbuttons": return Lisp.ToT();
+                        case "html": return HtmlApi(action, rest);
+                        case "hatch": return HatchApi(action, rest);
+                        case "block_view": case "blockview":
+                            return PreviewApi("BlockView", action, rest);
+                        case "dwg_preview": case "dwgpreview":
+                            return PreviewApi("DwgPreview", action, rest);
+                        case "slide_view": case "slideview":
+                            return PreviewApi("SlideView", action, rest);
+                        case "ax_control": case "axcontrol":
+                            return AxApi("AxControl", action, rest);
+                        case "ax_object": case "axobject":
+                            return AxApi("AxObject", action, rest);
+                        case "file_dlg": case "filedlg": case "file_explorer": case "fileexplorer":
+                            return FileApi(action, rest);
+                        case "bin_file": case "binfile": case "readbin": case "writebin":
+                        case "openbin": case "closebin": case "checkbin":
+                            return BinApi(family + "-" + action, rest);
+                        case "project": return ProjectApi(action, rest);
+                        default:
+                            return Unsupported(family + "-" + action);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                FdclSession.Log("dcl:" + raw + " 失败：" + ex.Message);
-                return Lisp.ToNil();
-            }
+                catch (Exception ex)
+                {
+                    FdclSession.Log("dcl:" + raw + " 失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+        
         }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:dcl", ex);
+        }
+    }
 
         private static ResultBuffer Unsupported(string name)
         {
