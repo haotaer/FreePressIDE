@@ -19,9 +19,9 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 
 | 前缀 | 数量 | 来源 | 用途 |
 | --- | --- | --- | --- |
-| `dcl-Family-Action` | 850 运行时名（覆盖官方 877 个 `dcl-*`） | OpenDCL 官方名 + `Control-Get/Set<Prop>` 320 个属性访问器 | 老代码原样保留 |
-| `dcl_Family_Action` | 850 | 同上（下划线别名） | 只会打下划线的代码 |
-| `fdcl-Family-Action` | 858 | **FDCL 新增** | 850 运行时名 + 额外手写名；转发到同名 `dcl-*`，尾部 nil 自动裁剪 |
+| `dcl-Family-Action` | 884 运行时名（覆盖官方 877 个 `dcl-*`） | OpenDCL 官方名 + `Control-Get/Set<Prop>` 320 个属性访问器 + 34 个顶层全局函数（`dcl-MessageBox`、`dcl-GetVersion`、`dcl-Invoke` 等） | 老代码原样保留 |
+| `dcl_Family_Action` | 884 | 同上（下划线别名） | 只会打下划线的代码 |
+| `fdcl-Family-Action` | 891 | **FDCL 新增** | 884 运行时名 + 额外手写名；转发到同名 `dcl-*`，尾部 nil 自动裁剪 |
 | `fdcl:family-action` | 34 个 `ui-*` + 81 个 `cad-*` + 若干工具函数 | **FDCL 新增** | 动态界面/状态原语（`fdcl:ui-*`）、CAD 互动原语（`fdcl:cad-*`，见 9.6）与自检/诊断；**不是 OpenDCL 官方名**，老脚本不会用到 |
 
 三层最终都落到同一套实现，行为一致。`fdcl-*` 的实现方式：
@@ -118,8 +118,8 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 
 ## 3. fdcl-* 别名怎么用
 
-`fdcl-*` 与 `dcl-*` 一对一，覆盖官方全部 877 个 `dcl-*` 名字（运行时表 850 项 + 拆分出的 `Control-Get/Set<Prop>`
-属性访问器）。生成位置：`%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（NETLOAD 时自动写，勿手改）。
+`fdcl-*` 与 `dcl-*` 一对一，覆盖官方全部 877 个 `dcl-*` 名字（运行时表 884 项 = 530 个函数族动作 + 320 个拆分出的 `Control-Get/Set<Prop>` 属性访问器 + 34 个顶层全局函数
+如 `dcl-MessageBox`、`dcl-GetVersion`、`dcl-Invoke`）。生成位置：`%APPDATA%\FreePress\Fdcl.bootstrap.lsp`（NETLOAD 时自动写，勿手改）。
 
 ```lisp
 (fdcl-Project-Load "D:\\x.odcl" T "P1")     ; = dcl-Project-Load
@@ -133,7 +133,7 @@ FDCL 是 FreePress 自研的对话框运行时：**原有 `dcl-*` 调用一个�
 - **不要混用**同一函数的 `dcl-` 与 `fdcl-` 两套定义去 `defun` 覆盖，会互相顶掉；
 - `fdcl-*` 未传的可选参数是 `nil`，后端按"未提供"处理，与 `dcl-*` 完全一致；
 - 想确认某个名字在不在：`(fdcl:compat-info)` 打印函数名表数量，或看
-  `tools\opendcl-functions.tsv`（850 行，覆盖官方 877 个 `dcl-*`）。
+  `tools\opendcl-functions.tsv`（884 行，覆盖官方 877 个 `dcl-*`）。
 - `Control-Get<Prop>` / `Control-Set<Prop>` 属性访问器已返回标量：`(dcl-Control-GetBackColor "P1/Main/txt1")`
   直接得字符串，`(dcl-Control-SetVisible "P1/Main/txt1" nil)` 直接得 `nil`；无需再 `(car …)`。
 
@@ -751,3 +751,34 @@ AutoCAD ──req 管道（一问一答）──▶ FreeFdclHost.exe（WPF 窗�
 - **主题/画刷复用**：样式表按配色字段跨实例缓存，画刷/字体族冻结缓存；共享主题 2s 缓存期内不探盘；建窗只套一次主题。
 - **索引查找**：`FdclControl` 属性 O(1) 字典；`ui-*` 查控件按 `UiForm.ControlIndex` 缓存；图片按路径+时间戳缓存解码结果。
 - **按键与连续事件**：无绑定的窗口不挂键盘隧道事件；文本输入框保护只在命中绑定后才判断焦点；连续事件（滑块/滚动/拖拽）60ms 尾去抖复用同一个 `DispatcherTimer`。
+
+### 1.3 第二轮性能优化与基准（2026-12-25）
+
+先建可复现的基准再改：`UiPreview.exe perf`（源码 `FreeFdclRuntime/src/AutoCAD/FdclPerfBench.cs`）跑一份 120 控件表单
+（2 个 300 项下拉框 + 1 个 300 项列表框），每项取多轮最小值。优化前后（本机 net48、Release，单次耗时）：
+
+| 项目 | 优化前 | 优化后 | 说明 |
+| --- | --- | --- | --- |
+| 加载期垫片生成（dcl 包装+fdcl 别名+名称扫描） | ≈ 6.5 ms | ≈ 0 ms | `FdclExtension` 结果缓存，只生成一次 |
+| 120 控件表单构建 `FdclUiBuilder.Build` | 17.4 ms | 13–14 ms | 默认值缓存、去掉 `params` 数组、批量灌列表 |
+| 整窗创建 `FdclFormHost.BuildCore`（建树+主题+初始值+窗口） | 22.0 ms | 17–20 ms | 同上 |
+| 300 项灌入 ComboBox / ListBox `SetItems` | 1.09 / 1.03 ms | 0.10 / 0.11 ms | `Items.BeginInit/EndInit` 包住逐项 Add，约 10 倍 |
+| 焦点上报（聚焦最后一个控件时） | 0.81 µs | 0.13 µs | `RegisterTile` 同步维护 `元素→key` 反查字典，不再每层扫整张 `Tiles` |
+| 属性设置/读取（SetProperty/ReadValue） | 0.4–0.9 µs | 不变 | 本就不是瓶颈 |
+| 事件派发 / 连续事件去抖 | 0.2 µs / 0.7 µs | 不变 | 纯派发开销，已很低 |
+
+做法与边界：
+
+- **垫片/名称缓存**：`BuildDclShims / BuildFdclShims / NativeDclNames / BootstrapDclNames` 只取决于函数表和嵌入资源，
+  首次算完存静态字段；`WriteBootstrapFile` 整份垫片文本也只拼一次。之前每次写垫片都要反射全部类型 + 正则扫基础垫片 + 拼 1700 多个 defun。
+- **列表批量灌入** `FdclFormHost.FillItemsBulk(ItemsControl, items, clear)`：`BeginInit → Items.Clear/Add → EndInit`，
+  之后 `Items` 仍是普通集合（`Add/Insert/RemoveAt/IndexOf` 照常可用，不锁 `ItemsSource`，OpenDCL 的 AddString/DeleteString 语义不变）。
+  用在 `SetItems`、`FillItems`（文件里 `items=` 初值）、`dcl-ComboBox-AddList/AddPath`、`dcl-ListBox-AddList/Dir`、`fdcl:ui-items`、`fdcl:list-add`。
+- **焦点反查**：`Tiles` 仍只在 `RegisterTile` 写入，同时更新 `_tileKeys`；ComboBox 内嵌编辑框、DataGrid 单元格这类内层元素
+  往上一层就能命中所属控件，不再 O(控件数 × 树深)。
+- **构建器**：`FdclDefaults.GetReal("corner_radius"/"opacity")` 提升为静态字段；`HasValue` 不再为每个控件分配 `params` 数组。
+- **已知地板（WPF 自身开销，未继续硬抠）**：`Panel.Children.Add` 每加一个控件约 25–35 µs（120 控件约 3.4 ms）、
+  裸控件构造 120 个约 2.6 ms、主题套用 120 控件仅 0.11 ms。120 控件的纯构建 13 ms 里约 7 ms 是 WPF 地板，
+  再往下压需要牺牲 `Items` 行为了（改 `ItemsSource`，会影响 `dcl-ComboBox-AddString` 等兼容接口），不值得。
+- 基准里的分阶段计时（创建元素 / ApplyCommon / 事件挂载 / Canvas 循环 / 主题 / 回刷显式颜色）由 `FdclUiBuilder.FdclPerf`
+  静态计数器提供，`Profiling=false` 时每个控件只多一次静态 bool 判断。

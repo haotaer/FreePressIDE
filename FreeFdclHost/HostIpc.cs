@@ -446,6 +446,13 @@ namespace FreeFdclHost
             Write("V\t" + B64(key) + "\t" + B64(value));
         }
 
+        /// <summary>键盘焦点变化（dcl-GetFocus）：F\t表单路径\t控件 key，不派发回调。</summary>
+        public static void SendFocus(string formPath, string key)
+        {
+            if (string.IsNullOrEmpty(formPath) || string.IsNullOrEmpty(key)) return;
+            Write("F\t" + B64(formPath) + "\t" + B64(key));
+        }
+
         public static void SendClosed(string reason)
         {
             Write("D\t" + B64(reason));

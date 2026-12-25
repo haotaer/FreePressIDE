@@ -288,6 +288,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static void RemoveForm(FdclFormHost host)
         {
             lock (Gate) { Forms.Remove(host); }
+            try { if (host != null) ClearFocus(host.FullPath); } catch { }
             if (LastForm == host)
             {
                 LastForm = null;
@@ -309,6 +310,47 @@ namespace FreePressIde.Fdcl.AutoCAD
                 Forms.Clear();
             }
             LastForm = null;
+            ClearFocus(null);
+        }
+
+        // ---------------- 键盘焦点（dcl-GetFocus） ----------------
+
+        private static readonly object FocusGate = new object();
+        private static string _focusForm;
+        private static string _focusKey;
+
+        /// <summary>
+        /// 记录最近一次获得键盘焦点的控件（独立宿主经 IPC 的 F 行上报，进程内表单直接回调）。
+        /// 只存一行：dcl-GetFocus 的语义就是「此刻焦点在哪」。
+        /// </summary>
+        public static void SetFocus(string formPath, string key)
+        {
+            if (string.IsNullOrEmpty(formPath)) return;
+            lock (FocusGate)
+            {
+                _focusForm = formPath;
+                _focusKey = key ?? string.Empty;
+            }
+        }
+
+        public static void ClearFocus(string formPath)
+        {
+            lock (FocusGate)
+            {
+                if (formPath != null && !string.Equals(_focusForm, formPath, StringComparison.OrdinalIgnoreCase)) return;
+                _focusForm = null;
+                _focusKey = null;
+            }
+        }
+
+        public static bool TryGetFocus(out string formPath, out string key)
+        {
+            lock (FocusGate)
+            {
+                formPath = _focusForm;
+                key = _focusKey;
+            }
+            return !string.IsNullOrEmpty(formPath) && !string.IsNullOrEmpty(key);
         }
 
         // ---------------- 事件派发 ----------------

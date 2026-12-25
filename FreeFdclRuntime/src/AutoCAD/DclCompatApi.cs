@@ -12,7 +12,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 // 平台命名空间（Autodesk.AutoCAD / ZwSoft.ZwCAD / Gssoft.Gscad）由 PlatformUsings.cs 统一映射。
-// 说明：这份文件是「官方 dcl-* 函数」的统一后端（850 个运行时名字，覆盖官方 877 个 dcl-*）。
+// 说明：这份文件是「官方 dcl-* 函数」的统一后端（884 个运行时名字，覆盖官方 877 个 dcl-*）。
 //       LISP 侧名字由垫片自动生成（fdcl:BuildDclShims），全部转调 (fdcl:dcl "<族-动作>" ...)。
 //       Control-Get/Set<Prop> 320 个属性访问器由 DclCompatProps.cs 的 FdclControlProps 后端负责。
 
@@ -783,7 +783,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "clearedit": combo.Text = string.Empty; return Lisp.ToT();
                 case "addlist":
                 {
-                    foreach (string s in Strings(a, arg)) combo.Items.Add(s);
+                    FdclFormHost.FillItemsBulk(combo, Strings(a, arg), false);
                     return Lisp.ToInt(combo.Items.Count);
                 }
                 case "addpath":
@@ -791,7 +791,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                 {
                     string dir = Str(a, arg);
                     if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                        foreach (string f in Directory.GetFiles(dir)) combo.Items.Add(Path.GetFileName(f));
+                    {
+                        string[] files = Directory.GetFiles(dir);
+                        var names = new List<string>(files.Length);
+                        foreach (string f in files) names.Add(Path.GetFileName(f));
+                        FdclFormHost.FillItemsBulk(combo, names, false);
+                    }
                     return Lisp.ToInt(combo.Items.Count);
                 }
                 case "addcolor":
@@ -896,7 +901,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "clear": list.Items.Clear(); return Lisp.ToT();
                 case "addlist":
                 {
-                    foreach (string s in Strings(a, arg)) list.Items.Add(s);
+                    FdclFormHost.FillItemsBulk(list, Strings(a, arg), false);
                     return Lisp.ToInt(list.Items.Count);
                 }
                 case "dir":
@@ -906,7 +911,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                     {
                         ListBoxDirs[list] = dir;
                         if (Directory.Exists(dir))
-                            foreach (string d in Directory.GetDirectories(dir)) list.Items.Add(Path.GetFileName(d));
+                        {
+                            string[] dirs = Directory.GetDirectories(dir);
+                            var names = new List<string>(dirs.Length);
+                            foreach (string d in dirs) names.Add(Path.GetFileName(d));
+                            FdclFormHost.FillItemsBulk(list, names, false);
+                        }
                     }
                     return Lisp.ToInt(list.Items.Count);
                 }

@@ -19,13 +19,13 @@
 
 | 项目 | 数量 | 说明 |
 | --- | --- | --- |
-| 官方函数名 | 877 | 运行时表 850 项（含 320 个 `Control-Get/Set<Prop>` 属性访问器）；注册 `dcl-Family-Action` 与下划线别名 `dcl_Family_Action` |
+| 官方函数名 | 877 | 运行时表 884 项（含 320 个 `Control-Get/Set<Prop>` 属性访问器 + 34 个顶层全局函数）；注册 `dcl-Family-Action` 与下划线别名 `dcl_Family_Action` |
 | 函数族 | 11 主族 + 15 小族 | 见第 3 节 |
 | 控件类型 | 36 | `Common/ControlTypes.h` 的 1~36，映射见第 4 节 |
 | 控件事件 | 13 类已派发 | 见第 6 节 |
 | 回归样本 | 5 个 odcl / 106 控件 | `D:\FreePress\ODCL\*.odcl`，解析 0 失败 |
 | 控件属性访问器 | 161 属性 / 320 访问器 | `Control-Get<Prop>` / `Control-Set<Prop>`，见第 3.1 节 |
-| FDCL 别名 | 858 | 每个 `dcl-*` 都有 `fdcl-*` 版本（850 运行时名 + 额外手写名） |
+| FDCL 别名 | 891 | 每个 `dcl-*` 都有 `fdcl-*` 版本（884 运行时名 + 额外手写名） |
 
 调用链三层，任何一层出问题都能从另外两层看出来：
 
@@ -108,8 +108,8 @@ FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
 
 ### FDCL 别名层
 
-`BuildDclShims()` 生成 **816 个** `dcl-*` 通用包装（850 个运行时名减去 34 个已有 .NET/垫片手写实现）；
-属性访问器包装经 `fdcl:_g` 拆成标量。再生成 **858 个** `fdcl-*` 别名（850 运行时名 + 额外手写名，如 `Control-SetText`）：
+`BuildDclShims()` 生成 **816 个** `dcl-*` 通用包装（884 个运行时名减去 68 个已有 .NET/垫片手写实现，其中 33 个全局函数是原生 `[LispFunction]`、`dcl-Invoke` 是 LISP 垫片）；
+属性访问器包装经 `fdcl:_g` 拆成标量。再生成 **891 个** `fdcl-*` 别名（884 运行时名 + 额外手写名，如 `Control-SetText`）：
 
 ```lisp
 (defun fdcl-Form-Show (a1 … a12 / _fdclArgs)
@@ -409,8 +409,8 @@ akz 容器格式（实测，`OdclBinary` 双向支持）：
 > `BlockView-*`(15)、`DwgPreview-*`(5) 在 CAD 宿主内读 DWG 块表与内嵌缩略图，
 > 宿主外保留状态；`SlideView-*`(8) 记录路径/高亮/缩放。**557/557 个函数族名字 + 320/320 个属性访问器均有实现分支。**
 
-> 兼容层自检口径：`DclCompatApi.Call` 的所有族分派均已覆盖官方全部 `dcl-*`（运行时表 850 项，
-> 覆盖官方 877 个 dash 名）；第 7 节断言 `table=850/850`、`covered=850/850`、`fdcl-* aliases=858`，
+> 兼容层自检口径：`DclCompatApi.Call` 的所有族分派均已覆盖官方全部 `dcl-*`（运行时表 884 项 = 530 函数族动作 + 320 属性访问器 + 34 顶层全局函数，
+> 覆盖官方 877 个 dash 名）；第 7 节断言 `table=884/884`、`covered=884/884`、`fdcl-* aliases=891`，
 > 不再有动作落到 `UnsupportedNames`；此前文档第 4 节“未实现 488 个”的旧统计已作废。
 
 1. **ActiveX(29)**：视觉仍是占位控件（WPF 不内嵌 ActiveX），但 `dcl-AxControl-*` / `dcl-AxObject-*`
@@ -440,10 +440,11 @@ CAD 里执行 `(fdcl:selftest)`，或命令行：
 tools\ui-preview\bin\Release\net48\UiPreview.exe selftest
 ```
 
-会依次打印 0–23 节：启动注入、LISP 原语、DCL 解析、WPF 构建、参数语义、主题、动态 API、
-dcl 覆盖（第 7 节：`table=850/850`、`covered=850/850`、`fdcl-* aliases=858`）、真实 odcl 解析、
+会依次打印 0–24 节：启动注入、LISP 原语、DCL 解析、WPF 构建、参数语义、主题、动态 API、
+dcl 覆盖（第 7 节：`table=884/884`、`covered=884/884`、`fdcl-* aliases=891`）、真实 odcl 解析、
 图片表与图标、项目导入导出、事件覆盖、键位绑定、自启动安装、宿主属性设置、
-动态状态层、CAD 互动（19–21）、IPC 常驻读线程（22）、Control 属性访问器（23）。
+动态状态层、CAD 互动（19–21）、IPC 常驻读线程（22）、Control 属性访问器（23）、
+顶层全局函数（24：`table=34/34 registered=34/34`、版本 9.2/9.2.0.0、缇换算往返、OLE 颜色、焦点记录）。
 
 第 13 节（自启动）依赖 CAD 宿主，在 `UiPreview.exe selftest` 下会打印 `skip：非 CAD 进程`；
 要在 CAD 里看真实值，命令行执行 `FDCLTEST` 或 `(fdcl:selftest)`。
@@ -455,7 +456,10 @@ UiPreview.exe odcldump <目录|文件> [trace]   # 每个文件的表单/控件/
 UiPreview.exe events <目录>                  # 统计 odcl 里真实配置的事件
 UiPreview.exe projectio <file.odcl>          # 解包→重封→再解析 + base64 往返
 UiPreview.exe iconshot <ico|png> <out.png>   # 真实窗口截图，看标题栏图标
+UiPreview.exe perf                           # 运行时性能基准（构建/主题/属性/列表/焦点/事件/垫片）
 ```
+
+`perf` 的结果与优化记录见 `docs/FDCL-GUIDE.md` 1.3 节。
 
 ---
 
@@ -491,6 +495,52 @@ UiPreview.exe iconshot <ico|png> <out.png>   # 真实窗口截图，看标题栏
 
 **时序坑**：`NETLOAD` 阶段 `Preferences` 与 `TRUSTEDPATHS` 常不可用，`Initialize()` 里只尽力写，
 失败的项挂 `Application.Idle` 首次回调补一次（`_pendingPaths`）。
+
+---
+
+## 12. 顶层全局函数（34 个 `dcl-*`，2026-12-25 补齐）
+
+官方「Functions」索引里不属于任何控件族/表单族的顶层全局函数，之前只有 `dcl-SuppressMessages`，
+现已全部实现并进表（`OdclFunctionTable` 850 → 884）。33 个是 `FreeFdclRuntime\src\AutoCAD\FdclOdclGlobalApi.cs`
+里的原生 `[LispFunction]`（同时注册 `dcl-X` / `dcl_X`），`dcl-Invoke` 由 `Fdcl.bootstrap.lsp` 实现
+（托管侧无法同步求值 LISP 符号，放 LISP 里用 `read + atoms-family + vl-catch-all-apply` 做）。
+
+| 函数 | 参数 | 返回 | 行为 |
+| --- | --- | --- | --- |
+| `dcl-MessageBox` | `message [title] [buttonStyle] [iconStyle] [showHelp] [langId]` | 按钮码 | Win32 `MessageBoxW`；ButtonStyle 按官方表映射：1/11/21=中止重试忽略（默认 Abort/Retry/Ignore），2=确定，3/13=确定取消（默认 OK/Cancel），4/14=重试取消，5/15=是/否，6/16=是/否/取消；IconStyle 0 无 1 警告 2 信息 3 问号 4 错误；返回 1 OK…7 No。`showHelp/langId` 官方注明不支持，忽略 |
+| `dcl-GetVersion` / `dcl-GetVersionEx` | 无 | `9.2` / `"9.2.0.0"` | 报 OpenDCL 9.2 兼容版本，让老脚本的版本判断走新路径 |
+| `dcl-GetScreenSize` | 无 | `(宽 高)` | 主显示器工作区像素（`Screen.PrimaryScreen.WorkingArea`） |
+| `dcl-GetMouseCoords` | 无 | `(x y)` | 光标虚拟屏幕像素坐标（`GetCursorPos`） |
+| `dcl-GetDwgMouseCoords` | 无 | `(x y z)` | `GetCursorPos` → 绘图窗口客户区 → 反射 `Editor.PointToWorld` 得图纸坐标 |
+| `dcl-GetFocus` | 无 | `(项目 表单 控件)` 或 `nil` | 读焦点记录：独立宿主里 `FdclFormHost` 监听 `GotKeyboardFocus` 找到所属控件 key，经 IPC `F\t表单\t控件` 行上报，`FdclIpc.ReadEvents` 记账到 `FdclSession.SetFocus`；进程内表单直接记；表单关闭/`RemoveForm`/`CloseAll` 清空 |
+| `dcl-GetOLEColorValue` | `acadColor` | OLEColor 整数 | ACI 1~7 固定色、8~255 取 `Color.FromColorIndex(ByAci)` RGB、256 取当前图层色（无文档时白）、>256 取低 24 位、负逻辑色 -1..-21 用 `GetSysColor`、-22 黑、-23 白、-24 透明，支持 `(R G B)` 列表；按 COLORREF `0x00BBGGRR` 打包 |
+| `dcl-XPixelsToTwips` / `dcl-XTwipsToPixels` / `dcl-Y*` | 数值 | Long | 按屏幕 DC 的 `LOGPIXELSX/Y`（`GetDeviceCaps` 88/90）互换像素与缇（1 缇 = 1/1440 英寸） |
+| `dcl-DirFiles` | `folder [filter]` | 路径列表 | `Directory.GetFiles`，过滤串支持 `*.lsp;*.dcl` 分号多模式，返回完整路径排序列表 |
+| `dcl-SelectFiles` | `[types] [title] [dir]` | 路径列表 / `nil` | WinForms 多选文件框，`types` 为 `"名称|*.ext"` 列表 |
+| `dcl-SelectFolder` | `title [dir] [root] [flags]` | 路径 / `nil` | WinForms 文件夹框，`flags` bit9(512) 隐藏“新建文件夹” |
+| `dcl-SelectLineType` | `[allowMeta]` | 线型名 / `nil` | 列出图形线型表（`allowMeta` 非 nil 时前置 ByLayer/ByBlock），自绘单选对话框 |
+| `dcl-SelectLineWeight` | `[default] [allowMeta]` | 线宽整数 / `nil` | 官方线宽档位（-3 默认 / -2 ByBlock / -1 ByLayer / 0…211，mm×100）选择框 |
+| `dcl-SendString` | `string` | `T` | `Document.SendStringToExecute(s, true, false, false)` 立即返回 |
+| `dcl-SetCmdBarFocus` | 无 | `T` | 反射找 `*.Internal.Utils` 的 `SetFocusToCommandLine`→`SetFocusToDwgView`，都没有则向命令行送回车兜底 |
+| `dcl-ForceDwgRedraw` | 无 | `T` | `Editor.UpdateScreen()`（不重生成） |
+| `dcl-DelayedInvoke` | `delayMs name` | `T` | 入队，首次调用挂 `Application.Idle` 泵出；到点后若 `CMDACTIVE` 非 0 则 200ms 后再排，空闲时向命令行送 `(if (atoms-family 1 (list "NAME")) (vl-catch-all-apply (read "NAME") nil))`；函数名白名单校验，只允许字母数字 `_-:!?` |
+| `dcl-Invoke` | `name` | 函数返回值 / `nil` | LISP 垫片：字符串或符号 → `read` → `atoms-family` 探存在 → `vl-catch-all-apply` 无参调用；函数不存在或抛错安静返回 `nil`（不炸 `no function definition`） |
+| `dcl-UpdateVarNames` | 无 | `T` | 对每个已加载项目重跑 `FdclLispApi.BindSymbols`（重绑 `项目/表单/控件` 句柄符号） |
+| `dcl-GetBlockSize` | `blockName` | `(宽 高)` / `nil` | 遍历块记录内实体累积 `GeometricExtents`，块不存在返回 `nil` |
+| `dcl-AttachXref` | `dwg [blockName] [insPt] [rotation]` | `T` / `nil` | `Database.AttachXref` + 块参照入模型空间；重名校验 |
+| `dcl-InsertBlock` | `dwg [insPt] [rotation] [blockName]` | `T` / `nil` | 已有同名块直接插入，否则临时 `Database.ReadDwgFile` → `db.Insert` → 往当前空间追加块参照；旋转为弧度 |
+| `dcl-GetProjects` | 无 | 项目键列表 | `FdclSession.LoadedProjects` 的键 |
+| `dcl-GetHardDriveSize` | `driveLetter` | 字节数（实数）/ `nil` | `DriveInfo.TotalSize`，`"C"` 自动补 `:` |
+| `dcl-ActivateEmail` | `address [params]` | `T` | 起 `mailto:` 进程（参数去前导 `?`） |
+| `dcl-NavigateToURL` | `url` | `T` | 起默认浏览器；没写协议自动补 `https://` |
+| `dcl-RegisterActiveXCtrl` | `filePath` | `T` | 隐藏调 `regsvr32.exe /s`，最多等 60 秒 |
+| `dcl-SetAutoUpdateCheck` | `[enable]` | `T` | 写 `HKCU\Software\FreePress\FDCL\AutoUpdateCheck` DWORD |
+| `dcl-UpdateCheck` | 无 | `nil` | FDCL 没有自建在线更新通道，如实返回 `nil`（文档口径：`nil` = 发起失败），只记一行日志 |
+| `dcl-SuppressMessages` | `[suppress]` | `T` | 原有原生实现，本次补入函数表 |
+
+**验证**：`UiPreview.exe selftest` 7) `table=884/884 covered=884/884 aliases=891` OK，
+新增第 24 节 `table=34/34 registered=34/34` OK（版本/缇往返/OLE 颜色/焦点记录断言），
+宿主编译 0 错误；`FreePressIde.Fdcl.dll`（net48/net8/浩辰）与 `FreeFdclHost.exe` 已部署到 `D:\FreePressIDE`。
 
 
 

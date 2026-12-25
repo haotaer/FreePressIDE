@@ -93,6 +93,15 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             // 宿主里不需要登记表，窗口关掉就是结束
         }
+
+        /// <summary>
+        /// 焦点变化：把「当前焦点控件 key」作为 F 行推回 CAD，CAD 侧 dcl-GetFocus 读这条记录。
+        /// 只发 key，不触发任何 LISP 回调，所以不经过事件队列。
+        /// </summary>
+        public static void SetFocus(string formPath, string key)
+        {
+            try { HostIpc.SendFocus(formPath, key); } catch { }
+        }
     }
 }
 

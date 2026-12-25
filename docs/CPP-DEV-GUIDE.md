@@ -64,6 +64,25 @@ SDK 未变化时直接读缓存（约 60ms），变化时自动重扫（约 4~5 
 
 只有语法验证需求时选 `ClCompile`（不链接），可绕开 SDK 库版本不匹配的问题。
 
+### 5.1 多版本同时编译（全部 ARX SDK × C++ 工具集）
+
+菜单 **C++ → 多版本同时编译（全部 ARX SDK × C++ 工具集）**（`Ctrl+Shift+F7`，命令面板 `cpp.buildAll`）。
+
+和 FreeCustomEntity 的 `build_arx.ps1` 同一套机制：**一份 `.vcxproj` + 参数化 MSBuild 属性**，而不是给每个版本复制一套工程。
+
+| 维度 | 自动探测来源 | 传给 MSBuild 的属性 |
+|---|---|---|
+| ObjectARX SDK（R20.0 ~ R25.0…） | `ObjectArxRoot` 环境变量 + `D:\ObjectARX`、`C:\ObjectARX` 下所有含 `lib-x64\acdbNN.lib` 的目录 | `/p:ArxSdkDir=… /p:ObjectArxRoot=… /p:ArxMajor=NN` |
+| C++ 工具集（v141/v142/v143/v145…） | 当前 VS 的 `VC\Tools\MSVC` 实际目录 | `/p:PlatformToolset=…` |
+| 产物隔离 | 自动生成 | `/p:TargetName=<名称>_R<NN>.0_<工具集> /p:OutDir=bin\multi\R<NN>.0\<工具集>\<配置>\ /p:IntDir=obj\multi\... /p:TargetExt=.arx` |
+| Windows SDK | `WindowsSdkDir\Include` 或 `Windows Kits\10\Include` 下的具体版本（如 `10.0.26100.0`） | 工程写占位值 `10.0` 时自动改为具体版本，旧工具集 `v141` 才能解析 |
+
+- 新模板把 SDK、版本号、依赖库全部写成 `$(ArxSdkDir)` / `$(ArxMajor)`（如 `acdb$(ArxMajor).lib`、`acge$(ArxMajor).lib`，R20 自动不链接 `acpal.lib`/`rxapi.lib`）；`.vcxproj` 中 `<TargetExt>.arx</TargetExt>` 必须位于 `Microsoft.Cpp.props` 之后，否则会被默认规则重置回 `.dll`。
+- 每个变体实测输出如 `bin\multi\R20.0\v141\Release\<名称>_R20.0_v141.arx`；v141 / v142 / v143 / v145 均可从同一份源码编出 `.arx`。
+- IDE 依次启动 MSBuild，每个变体独立 `build.log`，单个版本失败不会中断其他版本，结束后输出成功/失败汇总和第一个错误位置。
+- 旧工程没有 `$(ArxMajor)` / `$(ArxSdkDir)` 参数化时，会提示「仅按当前 SDK 编译」，此时仍会遍历所有已装 C++ 工具集；重新创建 ARX 工程或按新模板升级即可获得完整多 SDK 能力。
+- 非 ObjectARX 工程（NX Open / 通用 C++）自动只遍历全部 C++ 工具集。
+
 ## 6. 部署与加载
 
 菜单 **C++ → 部署**：产物复制到工程 `deploy\` 目录。

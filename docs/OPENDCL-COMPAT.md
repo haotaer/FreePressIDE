@@ -12,7 +12,7 @@
 
 | 环节 | 本项目实现 | 口径来源 |
 | --- | --- | --- |
-| 函数名总表（850 个运行时名，覆盖官方 877 个 dcl-*） | `OdclFunctionTable.g.cs`，同时注册 `dcl-Xxx-Yyy` 与 `dcl_Xxx_Yyy` 两种拼写 | 公开帮助文档函数索引 |
+| 函数名总表（884 个运行时名，覆盖官方 877 个 dcl-*） | `OdclFunctionTable.g.cs`，同时注册 `dcl-Xxx-Yyy` 与 `dcl_Xxx_Yyy` 两种拼写；34 个顶层全局函数见第 23 节 | 公开帮助文档函数索引 |
 | 参数解析与报错 | `OdclCompat.cs` 的 `ArgReader` 槽位读取器 + 六类判定（`ArgFault`） | 各函数参数表（必选 / 可选 / 类型） |
 | 错误提示文案 | `OdclError`（本项目自有措辞） | —— |
 | 消息抑制 | `dcl-SuppressMessages` / `dcl-HideErrorMsgBox` / `dcl-ShowErrorMsgBox` | 公开帮助文档 |
@@ -607,3 +607,44 @@ FDCL 用法见 **`FDCL-GUIDE.md`**。
    `FDCL*` 命令全走 `FdclGuard.Run`。
 5. **专项验证 8/8 PASS**：后台事件订阅者抛异常不外溢且后续订阅者照常执行；`IsOurCode` 识别自家帧/内层包装且不误伤外部程序集；
    界面回调抛自家异常时 WPF 调度器异常被拦下、消息循环继续（`intercept 0→1`）。其余回归同第 21 节全部通过。
+
+## 23. 2026-12-25 官方 34 个顶层全局 `dcl-*` 函数 + `dcl-GetFocus` 焦点链路
+
+对照官方帮助文档 Functions 索引逐条核对，此前缺的 34 个顶层全局函数（不属于任何表单/控件族）现已全部补齐，
+运行时函数表由 850 项增至 884 项（530 函数族动作 + 320 属性访问器 + 34 全局函数；`dcl-*` 与 `dcl_*` 双拼）。
+
+1. **新增 `FreeFdclRuntime\src\AutoCAD\FdclOdclGlobalApi.cs`**：33 个原生 `[LispFunction]`：
+   `dcl-MessageBox`（ButtonStyle/IconStyle 按官方映射到 Win32 `MessageBoxW`，返回按钮码）、`dcl-GetVersion/GetVersionEx`（9.2 / "9.2.0.0"）、
+   `dcl-GetScreenSize/GetMouseCoords/GetDwgMouseCoords`、`dcl-GetFocus`、`dcl-GetOLEColorValue`（ACI/逻辑色/RGB/三元组 → COLORREF）、
+   `dcl-XPixelsToTwips/XTwipsToPixels/YPixelsToTwips/YTwipsToPixels`（按 `LOGPIXELSX/Y` 换算）、
+   `dcl-DirFiles/SelectFiles/SelectFolder/SelectLineType/SelectLineWeight`、`dcl-SendString/SetCmdBarFocus/ForceDwgRedraw`、
+   `dcl-DelayedInvoke`（Idle 队列 + `CMDACTIVE` 保护 + 函数名白名单）、`dcl-UpdateVarNames`、
+   `dcl-GetBlockSize/AttachXref/InsertBlock`（块/参照读写走 `Database` + 事务）、
+   `dcl-GetProjects/GetHardDriveSize/ActivateEmail/NavigateToURL/RegisterActiveXCtrl/SetAutoUpdateCheck/UpdateCheck`。
+   每个入口经 `Guard` 捕获异常交 `FdclGuard.LispError`（不牵连 CAD）；参数读取用独立 `OdclArgs`（不依赖 `ArgReader`）。
+2. **`dcl-Invoke` 放 LISP 垫片**（`Fdcl.bootstrap.lsp`）：托管侧取不到「同步求值一个 LISP 符号」的返回值；
+   垫片用 `read` 成符号 → `atoms-family` 探测存在（未定义直接返回 nil，避免拦不住的 `no function definition`）→ `vl-catch-all-apply` 无参调用，
+   同时定义 `dcl_Invoke`；`BootstrapDclNames()` 自动收集并生成 `fdcl-Invoke` 别名。
+3. **`dcl-GetFocus` 的焦点上报链路**：`FdclFormHost.HookFormEvents` 给窗口挂 `UIElement.GotKeyboardFocusEvent`（`handledEventsToo=true`，
+   ComboBox 内嵌编辑框也能冒到外层），`ReportFocus/FocusKeyOf` 沿视觉树/逻辑树向上找 `Tiles` 里的控件 key（同 key 去重）；
+   - 独立宿主：`HostSession.FdclSession.SetFocus` → `HostIpc.SendFocus` 发 `F\t表单\t控件`（不回调 LISP，不进事件队列）；
+   - CAD 侧：`FdclIpc.ReadEvents` 处理 `F` 行写入 `FdclSession.SetFocus`，`D` 行（关闭）清焦点；`RemoveForm/CloseAll` 也清；
+   - `dcl-GetFocus` 再用 `FindForm` 判活后返回 `(项目 表单 控件)`。
+4. **表与自检**：`tools/opendcl-functions.tsv` 850 → 884 行，`OdclFunctionTable.g.cs` 同步重建（`Count=884`）；
+   `src/Core/Data/OpenDclFunctions.tsv` 追加 34×2 行（`dcl-X` / `dcl_X`，分类「DCL · 全局函数」，含中英文描述/参数/示例/返回）；
+   `FdclSelfTest` 第 7 节 `Expected 850 → 884`，新增第 24 节「odcl global functions」：校验 34 个名字在表且在册（原生或垫片）、
+   版本号 9.2/9.2.0.0、`100px → 1500 twips → 100px` 往返、OLE 颜色（ACI 1 → `0x000000FF`、`(10 20 30)` → `10|20<<8|30<<16`）、
+   焦点记录置位/异表单不清/清空。
+5. **验证**：`FreeFdclRuntime`（net48 + net8）0 错误；`FreeFdclHost` 0 错误（仅原 WFAC010 提示）；浩辰平台工程 0 错误；
+   `UiPreview.exe selftest` 7) `table=884/884 covered=884/884 aliases=891` OK、24) `table=34/34 registered=34/34` OK
+   （6 节 `theme by format` 与 14 节运行时加密 FDCL 仍为缺环境项的老状态）。
+   产物已部署：`D:\FreePressIDE\FreePressIde.Fdcl.dll`（net48）、`D:\FreePressIDE\net8\FreePressIde.Fdcl.dll`、
+   `D:\FreePressIDE\cad\gstarcad\FreePressIde.Fdcl.dll`、`D:\FreePressIDE\FreeFdclHost.{exe,dll}`。
+   中望平台工程在本机未安装 ZWCAD 时回退的 `packages\zwcad.netapi.20.20.0` 缺 `DocumentCollectionExtension`（历史遗留，非本次改动）。
+   **顺带修掉一个构建竞态**：`FreeFdclRuntime.csproj` 关掉了 `AppendTargetFrameworkToOutputPath` 后，net48 与 net8 两个目标共用 `obj\Release\`，
+   并行编译时会互相覆盖 `FreePressIde.Fdcl.dll`，偶发让 `D:\FreePressIDE\FreePressIde.Fdcl.dll` 变成 net8 版（UiPreview 随即 `FileNotFoundException`，
+   并被 MSBuild 写进错误的 `System.Windows.Forms 8.0` 绑定重定向）。现已在工程里按目标框架拆分 `IntermediateOutputPath`
+   （`obj\$(Configuration)\$(TargetFramework)\`），清掉旧 `obj` 与旧 `UiPreview.exe.config` 重建后，net48 产物引用 `mscorlib 4.0 /
+   System.Windows.Forms 4.0`、net8 产物无 `mscorlib`，两者互不干扰。
+6. **未做的取舍**：`dcl-UpdateCheck` 如实返回 `nil`（FDCL 无在线更新通道）；`dcl-SelectLineType/SelectLineWeight` 用进程内 WinForms 选择框
+   （与既有 `FdclUiState.PickFileInProcess` 同级），未走独立宿主进程；`dcl-GetDwgMouseCoords` 客户端坐标口径按 ADN 惯例用 `doc.Window.Handle`，待真机复核。

@@ -468,6 +468,12 @@ namespace FreePressIde.Cpp
             if (!string.IsNullOrEmpty(arx))
             {
                 s = s.Replace("$(ObjectArxRoot)", arx);
+                s = s.Replace("$(ArxSdkDir)", arx);
+                int arxMajor = DetectArxVersion(arx);
+                if (arxMajor > 0)
+                {
+                    s = s.Replace("$(ArxMajor)", arxMajor.ToString());
+                }
             }
             if (!string.IsNullOrEmpty(nx))
             {

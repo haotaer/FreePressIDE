@@ -23,6 +23,14 @@ namespace FreePressIde
     {
         private Process _cppBuildProcess;
         private CppProjectInfo _cppProject;
+        private bool _cppMultiBuildRunning;
+        private List<CppBuildVariant> _cppMultiBuildQueue = new List<CppBuildVariant>();
+        private int _cppMultiBuildIndex;
+        private CppProjectInfo _cppMultiBuildProject;
+        private CppProjectConfig _cppMultiBuildConfig;
+        private List<string> _cppMultiBuildOk = new List<string>();
+        private List<string> _cppMultiBuildFail = new List<string>();
+        private string _cppMultiBuildFirstError;
 
         public CppProjectInfo ActiveCppProject
         {
@@ -46,6 +54,7 @@ namespace FreePressIde
             if (miCppNewNx != null) miCppNewNx.Click += (s, e) => CppNewProject(false);
             if (miCppOpen != null) miCppOpen.Click += (s, e) => CppOpenProject();
             if (miCppBuild != null) miCppBuild.Click += (s, e) => BuildCpp();
+            if (miCppBuildAll != null) miCppBuildAll.Click += (s, e) => BuildCppAllVersions();
             if (miCppDeploy != null) miCppDeploy.Click += (s, e) => DeployCpp();
             if (miCppDebug != null) miCppDebug.Click += (s, e) => DebugCpp();
             if (miCppAttach != null) miCppAttach.Click += (s, e) => AttachCpp();
@@ -64,6 +73,7 @@ namespace FreePressIde
                 Cmd("cpp.newNx", "C++：新建 NX Open 工程", "C++", null, () => CppNewProject(false)),
                 Cmd("cpp.open", "C++：打开 .vcxproj 工程", "C++", null, CppOpenProject),
                 Cmd("cpp.build", "C++：编译当前工程", "C++", "Ctrl+F7", BuildCpp),
+                Cmd("cpp.buildAll", "C++：多版本同时编译（全部 ARX SDK × C++ 工具集）", "C++", "Ctrl+Shift+F7", BuildCppAllVersions),
                 Cmd("cpp.deploy", "C++：部署产物到 CAD", "C++", null, DeployCpp),
                 Cmd("cpp.debug", "C++：用 VS 启动调试", "C++", null, DebugCpp),
                 Cmd("cpp.attach", "C++：附加到 CAD 进程", "C++", null, AttachCpp),
@@ -153,6 +163,11 @@ namespace FreePressIde
                 SetStatus("没有 C++ 工程");
                 return;
             }
+            if (_cppMultiBuildRunning)
+            {
+                Log("C++ 多版本构建正在进行中。");
+                return;
+            }
             if (_cppBuildProcess != null && !_cppBuildProcess.HasExited)
             {
                 Log("C++ 构建正在进行中。");
@@ -184,24 +199,7 @@ namespace FreePressIde
             {
                 _cppBuildProcess = CppBuildService.Build(proj, config, line =>
                 {
-                    string language = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
-                        ? "GRX"
-                        : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
-                            ? "NXOpen"
-                            : "C++";
-                    string cadHost = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
-                        ? "GstarCAD"
-                        : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
-                            ? "NX"
-                            : "AutoCAD";
-                    FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(line, language, cadHost, "构建", proj.Path);
-                    CppBuildIssue issue = CppBuildService.ParseLine(line);
-                    SafeUi(() =>
-                    {
-                        buildOutput.Items.Add(issue != null
-                            ? (issue.IsError ? "❌ " : "⚠ ") + line
-                            : line);
-                    });
+                    ReportCppBuildLine(proj, line);
                 });
             }
             catch (Exception ex)
@@ -263,6 +261,197 @@ namespace FreePressIde
                 cfg = new CppProjectConfig { Name = cfgName, Platform = "x64" };
             }
             return cfg;
+        }
+
+        private void ReportCppBuildLine(CppProjectInfo proj, string line)
+        {
+            string language = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
+                ? "GRX"
+                : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "NXOpen"
+                    : "C++";
+            string cadHost = proj.Kind.IndexOf("GRX", StringComparison.OrdinalIgnoreCase) >= 0
+                ? "GstarCAD"
+                : proj.Kind.IndexOf("NX", StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "NX"
+                    : "AutoCAD";
+            FreePressIde.Diagnostics.DiagnosticHub.ImportBuildLine(line, language, cadHost, "构建", proj.Path);
+            CppBuildIssue issue = CppBuildService.ParseLine(line);
+            SafeUi(() =>
+            {
+                buildOutput.Items.Add(issue != null
+                    ? (issue.IsError ? "❌ " : "⚠ ") + line
+                    : line);
+            });
+        }
+
+        // ---------------- 多版本同时编译（全部 ARX SDK × C++ 工具集） ----------------
+
+        /// <summary>
+        /// 与 ARX 项目 build_arx.ps1 同一思路：一份 vcxproj，按 SDK / 工具集逐个覆盖 MSBuild 属性，
+        /// 每个变体独立 TargetName / OutDir / IntDir，顺序编译后汇总成功与失败清单。
+        /// </summary>
+        private void BuildCppAllVersions()
+        {
+            if (_cppMultiBuildRunning || (_cppBuildProcess != null && !_cppBuildProcess.HasExited))
+            {
+                Log("C++ 构建正在进行中。");
+                return;
+            }
+            CppProjectInfo proj = ActiveCppProject;
+            if (proj == null)
+            {
+                Log("当前没有可编译的 C++ 工程（.vcxproj）。请先「C++ → 新建 / 打开工程」。");
+                SetStatus("没有 C++ 工程");
+                return;
+            }
+            VsInstallInfo vs = CppBuildService.FindVs();
+            if (vs == null || !vs.IsUsable)
+            {
+                string msg = "没有找到 Visual Studio C++ 工具链（MSBuild.exe）。请安装 VS2022/2026 并勾选「使用 C++ 的桌面开发」。";
+                Log(msg);
+                MessageBox.Show(msg, "C++ 多版本编译", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            CppProjectConfig config = PickCppConfig(proj);
+            CppMultiBuildPlan plan = CppMultiBuildService.CreatePlan(proj, config);
+
+            buildOutput.Items.Clear();
+            FreePressIde.Diagnostics.DiagnosticHub.RemoveWhere(d =>
+                d.Phase == "构建" && string.Equals(d.ProjectPath, proj.Path, StringComparison.OrdinalIgnoreCase));
+            bottomTabs.SelectedIndex = 0;
+            Log("========== C++ 多版本同时编译 ==========");
+            Log("工程：" + proj.Path + "  [" + proj.Kind + "]");
+            Log("MSBuild：" + vs.MsBuild);
+            foreach (string note in plan.Notes)
+            {
+                Log("  " + note);
+            }
+            Log(plan.SummaryText());
+            if (plan.Variants.Count == 0)
+            {
+                Log("没有可执行的编译变体，请检查 SDK / 工具集安装情况。");
+                SetStatus("多版本编译未启动：缺少 SDK 或工具集");
+                return;
+            }
+            foreach (CppBuildVariant v in plan.Variants)
+            {
+                Log("  - " + v.Label + " → " + v.ExpectedOutput);
+            }
+
+            _cppMultiBuildRunning = true;
+            _cppMultiBuildQueue = plan.Variants;
+            _cppMultiBuildIndex = 0;
+            _cppMultiBuildProject = proj;
+            _cppMultiBuildConfig = config;
+            _cppMultiBuildOk = new List<string>();
+            _cppMultiBuildFail = new List<string>();
+            _cppMultiBuildFirstError = null;
+            SetStatus("多版本编译 0/" + _cppMultiBuildQueue.Count + " …");
+            StartNextCppMultiBuild();
+        }
+
+        private void StartNextCppMultiBuild()
+        {
+            if (!_cppMultiBuildRunning)
+            {
+                return;
+            }
+            CppProjectInfo proj = _cppMultiBuildProject;
+            CppProjectConfig config = _cppMultiBuildConfig;
+            if (_cppMultiBuildIndex >= _cppMultiBuildQueue.Count)
+            {
+                FinishCppMultiBuild();
+                return;
+            }
+
+            int total = _cppMultiBuildQueue.Count;
+            int index = _cppMultiBuildIndex;
+            CppBuildVariant variant = _cppMultiBuildQueue[index];
+            Log("");
+            Log("=== [" + (index + 1) + "/" + total + "] " + variant.Label + " ===");
+            Log("  参数：" + variant.ExtraArgs);
+            SetStatus("正在编译 " + (index + 1) + "/" + total + "：" + variant.Label);
+
+            Process proc;
+            try
+            {
+                proc = CppMultiBuildService.StartVariantBuild(proj, config, variant, line =>
+                {
+                    ReportCppBuildLine(proj, line);
+                    if (_cppMultiBuildFirstError == null)
+                    {
+                        CppBuildIssue issue = CppBuildService.ParseLine(line);
+                        if (issue != null && issue.IsError && issue.HasLocation)
+                        {
+                            _cppMultiBuildFirstError = issue.ToString();
+                        }
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _cppMultiBuildFail.Add(variant.Label + "（启动失败：" + ex.Message + "）");
+                Log("✘ 启动失败：" + ex.Message);
+                _cppMultiBuildIndex++;
+                StartNextCppMultiBuild();
+                return;
+            }
+
+            _cppBuildProcess = proc;
+            proc.Exited += (s, e) =>
+            {
+                int exit = 0;
+                try { exit = proc.ExitCode; } catch { }
+                SafeUi(() =>
+                {
+                    _cppBuildProcess = null;
+                    string output = exit == 0 ? CppMultiBuildService.ResolveVariantOutput(variant) : null;
+                    if (exit == 0 && output != null)
+                    {
+                        _cppMultiBuildOk.Add(variant.Label + " → " + output);
+                        Log("✔ 成功：" + variant.Label + " → " + output);
+                    }
+                    else
+                    {
+                        string reason = exit == 0 ? "未找到产物 " + variant.ExpectedOutput : "退出码 " + exit;
+                        _cppMultiBuildFail.Add(variant.Label + "（" + reason + "）");
+                        Log("✘ 失败：" + variant.Label + "（" + reason + "）");
+                    }
+                    _cppMultiBuildIndex++;
+                    StartNextCppMultiBuild();
+                });
+            };
+        }
+
+        private void FinishCppMultiBuild()
+        {
+            int ok = _cppMultiBuildOk.Count;
+            int fail = _cppMultiBuildFail.Count;
+            Log("");
+            Log("========== 多版本编译汇总 ==========");
+            Log("成功 " + ok + " 个，失败 " + fail + " 个，共 " + (ok + fail) + " 个变体");
+            foreach (string s in _cppMultiBuildOk)
+            {
+                Log("  ✔ " + s);
+            }
+            foreach (string s in _cppMultiBuildFail)
+            {
+                Log("  ✘ " + s);
+            }
+            if (!string.IsNullOrEmpty(_cppMultiBuildFirstError))
+            {
+                Log("第一个错误位置：" + _cppMultiBuildFirstError);
+            }
+            SetStatus(fail == 0
+                ? "多版本编译成功（" + ok + " 个变体）"
+                : "多版本编译完成：" + ok + " 成功，" + fail + " 失败");
+            _cppMultiBuildRunning = false;
+            _cppMultiBuildQueue = new List<CppBuildVariant>();
+            _cppMultiBuildIndex = 0;
+            _cppMultiBuildProject = null;
+            _cppMultiBuildConfig = null;
         }
 
         private string ResolveCppProjectPath()
@@ -402,6 +591,13 @@ namespace FreePressIde
             foreach (string line in CppDebugService.DiagnoseEnvironment(kind))
             {
                 Log("  " + line);
+            }
+            if (!string.Equals(kind, "NX Open", StringComparison.OrdinalIgnoreCase))
+            {
+                List<CppArxSdkInfo> sdks = CppMultiBuildService.FindObjectArxSdks();
+                Log("  多版本编译可用 SDK：" + (sdks.Count > 0
+                    ? string.Join(" / ", sdks.Select(s => s.DisplayLabel + " @ " + s.Root))
+                    : "未检测到 ObjectARX SDK"));
             }
             if (proj != null)
             {

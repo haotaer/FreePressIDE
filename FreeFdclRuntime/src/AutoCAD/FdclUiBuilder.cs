@@ -23,6 +23,16 @@ namespace FreePressIde.Fdcl.AutoCAD
     /// </summary>
     internal static class FdclUiBuilder
     {
+        /// <summary>
+        /// 构建期分阶段计时（只给 UiPreview perf 诊断用；Profiling=false 时每个阶段只多一次静态 bool 判断）。
+        /// 计数单位是 Stopwatch 时间戳，换算成毫秒乘 1000/Stopwatch.Frequency。
+        /// </summary>
+        internal static class FdclPerf
+        {
+            internal static bool Profiling;
+            internal static long TCreate, TCommon, TWire, TControls, TCanvas, TThemeApply, TReapply, TAbsRest, TAbsReal, TAbsSize, TAbsAdd;
+        }
+
         // ---------------- DCL 文本 → FdclDocument ----------------
 
         public static FdclDocument FromDclText(string dclText)
@@ -178,6 +188,7 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         public static FrameworkElement Build(FdclControl dialog, FdclFormHost host)
         {
+            long p0 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             var root = new Grid();
             root.Background = Brushes.Transparent;
 
@@ -217,12 +228,21 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
 
             // 统一上主题：字体/圆角/强调色/前景色（Classic = ODCL 原版观感，ODCL = 共享主题）
+            long p1 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try { theme.Apply(root); }
             catch { }
 
             // 主题会把前景色整体刷一遍；源文件里显式写的控件色/文字色必须在主题之后再落一次
+            long p2 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try { ReapplyExplicitColors(root); }
             catch { }
+            if (FdclPerf.Profiling)
+            {
+                long p3 = System.Diagnostics.Stopwatch.GetTimestamp();
+                FdclPerf.TCanvas += p1 - p0;
+                FdclPerf.TThemeApply += p2 - p1;
+                FdclPerf.TReapply += p3 - p2;
+            }
             _buildingTheme = null;
             return root;
         }
@@ -342,20 +362,21 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             foreach (FdclControl child in container.Children)
             {
-                if (HasValue(child, "left", "Left") || HasValue(child, "top", "Top")) return true;
+                if (HasValue(child, "left") || HasValue(child, "Left")
+                    || HasValue(child, "top") || HasValue(child, "Top")) return true;
             }
             return false;
         }
 
-        private static bool HasValue(FdclControl control, params string[] names)
+        private static bool HasValue(FdclControl control, string name)
         {
-            foreach (string name in names)
-            {
-                FdclProperty p = control.Get(name);
-                if (p != null && p.Value != null) return true;
-            }
-            return false;
+            FdclProperty p = control.Get(name);
+            return p != null && p.Value != null;
         }
+
+        /// <summary>ApplyModern 的默认值（来自 FdclDefaults 的表，进程内不变）：放到静态字段里，别每个控件都解析一遍。</summary>
+        private static readonly double DefaultCornerRadius = FdclDefaults.GetReal("corner_radius", -1);
+        private static readonly double DefaultOpacity = FdclDefaults.GetReal("opacity", 1);
 
         /// <summary>绝对定位容器：把子控件按 Left/Top 放到 Canvas，并算出内容尺寸。</summary>
         private static Canvas BuildAbsolute(FdclControl container, FdclFormHost host, string radioGroup, string groupSuffix)
@@ -364,13 +385,17 @@ namespace FreePressIde.Fdcl.AutoCAD
             double right = 0, bottom = 0;
             foreach (FdclControl child in container.Children)
             {
+                long a0 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 FrameworkElement element = BuildControl(child, host, radioGroup, groupSuffix);
+                long a1 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 if (element == null) continue;
 
                 double x = Real(child, "left", "Left", 0);
+                long a2 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 double y = Real(child, "top", "Top", 0);
                 double w = Real(child, "width", "Width", 0);
                 double h = Real(child, "height", "Height", 0);
+                long a3 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
                 // 绝对定位时以文件坐标为准：清掉控件自带的最小尺寸，否则会互相压盖
                 if (w > 0) { element.MinWidth = 0; element.Width = w; }
@@ -378,7 +403,16 @@ namespace FreePressIde.Fdcl.AutoCAD
 
                 Canvas.SetLeft(element, x);
                 Canvas.SetTop(element, y);
+                long a4 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 canvas.Children.Add(element);
+                if (FdclPerf.Profiling)
+                {
+                    long a5 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    FdclPerf.TAbsRest += a5 - a1;
+                    FdclPerf.TAbsReal += a3 - a2;
+                    FdclPerf.TAbsSize += a4 - a3;
+                    FdclPerf.TAbsAdd += a5 - a4;
+                }
 
                 double ew = w > 0 ? w : element.Width;
                 if (double.IsNaN(ew) || ew <= 0) ew = 120;
@@ -396,6 +430,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         private static FrameworkElement BuildControl(FdclControl control, FdclFormHost host,
                                                      string radioGroup, string groupSuffix)
         {
+            long t0 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             FrameworkElement element;
             string label = Text(control, "label", "Label", "text", "caption", "Title");
             string value = Text(control, "value", "Value");
@@ -1201,12 +1236,22 @@ namespace FreePressIde.Fdcl.AutoCAD
                     break;
             }
 
+            long t1 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             ApplyCommon(element, control);
+            long t2 = FdclPerf.Profiling ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
 
             if (!string.IsNullOrEmpty(control.Key))
             {
                 host.RegisterTile(control.Key, element);
                 WireEvents(element, control, host);
+            }
+            if (FdclPerf.Profiling)
+            {
+                long t3 = System.Diagnostics.Stopwatch.GetTimestamp();
+                FdclPerf.TCreate += t1 - t0;
+                FdclPerf.TCommon += t2 - t1;
+                FdclPerf.TWire += t3 - t2;
+                FdclPerf.TControls++;
             }
             return element;
         }
@@ -1283,7 +1328,9 @@ namespace FreePressIde.Fdcl.AutoCAD
             ApplyControlColors(element, control);
 
             // 绝对定位（自带 Left/Top）的控件不能再吃流式边距，否则整体偏移
-            element.Margin = HasValue(control, "left", "Left", "top", "Top") ? new Thickness(0) : new Thickness(3);
+            element.Margin = (HasValue(control, "left") || HasValue(control, "Left")
+                              || HasValue(control, "top") || HasValue(control, "Top"))
+                ? new Thickness(0) : new Thickness(3);
 
             // 现代化属性：圆角、内边距、强调色、占位提示（Fdcl 专有，DCL/ODCL 没有）
             ApplyModern(element, control);
@@ -1308,7 +1355,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// </summary>
         private static void ApplyModern(FrameworkElement element, FdclControl control)
         {
-            double radius = Real(control, "corner_radius", "CornerRadius", FdclDefaults.GetReal("corner_radius", -1));
+            double radius = Real(control, "corner_radius", "CornerRadius", DefaultCornerRadius);
             if (radius < 0) radius = BuildingTheme.Radius;   // 原版没有该参数时用主题默认（Classic=0 直角）
             if (radius >= 0)
             {
@@ -1316,7 +1363,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 if (border != null) border.CornerRadius = new CornerRadius(radius);
             }
 
-            double opacity = Real(control, "opacity", "Opacity", FdclDefaults.GetReal("opacity", 1));
+            double opacity = Real(control, "opacity", "Opacity", DefaultOpacity);
             if (opacity >= 0 && opacity < 1) element.Opacity = opacity;
 
             string padding = Text(control, "padding", "Padding");
@@ -1884,10 +1931,14 @@ namespace FreePressIde.Fdcl.AutoCAD
             string text = prop.Value as string;
             if (text != null)
             {
-                foreach (string part in text.Split('\n'))
+                // 大列表（几百项）逐项 Add 很慢：走批量灌入（BeginInit/EndInit），语义不变
+                string[] parts = text.Split('\n');
+                var items = new System.Collections.Generic.List<string>(parts.Length);
+                foreach (string part in parts)
                 {
-                    if (part.Length > 0) target.Items.Add(part);
+                    if (part.Length > 0) items.Add(part);
                 }
+                FdclFormHost.FillItemsBulk(target, items, false);
                 return;
             }
             var list = prop.Value as System.Collections.IEnumerable;

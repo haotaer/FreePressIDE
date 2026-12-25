@@ -652,6 +652,24 @@ namespace UiPreview
                 return;
             }
 
+            if (args.Length > 0 && args[0] == "perf")
+            {
+                _asm = Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "FreePressIde.Fdcl.dll"));
+                Type bench = _asm.GetType("FreePressIde.Fdcl.AutoCAD.FdclPerfBench", true);
+                try
+                {
+                    MethodInfo run = bench.GetMethod("Run", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    Console.WriteLine((string)run.Invoke(null, null));
+                }
+                catch (Exception ex)
+                {
+                    Exception inner = ex is TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
+                    Console.WriteLine("perf threw: " + inner.GetType().Name + ": " + inner.Message);
+                    Console.WriteLine(inner.StackTrace);
+                }
+                return;
+            }
+
             if (args.Length > 0 && args[0] == "selftest")
             {
                 foreach (string cadDll in new[] { "accoremgd.dll", "acdbmgd.dll", "acmgd.dll", "AdWindows.dll" })

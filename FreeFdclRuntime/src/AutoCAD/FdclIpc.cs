@@ -636,7 +636,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                             case "V":
                                 if (parts.Length > 2) form.RaiseValue(UnB64(parts[1]), UnB64(parts[2]));
                                 break;
+                            case "F":
+                                // 焦点变化（dcl-GetFocus）：只记账，不进事件队列、不触发 LISP 回调
+                                if (parts.Length > 2) FdclSession.SetFocus(UnB64(parts[1]), UnB64(parts[2]));
+                                break;
                             case "D":
+                                try { FdclSession.ClearFocus(form.FormPath); } catch { }
                                 form.RaiseClosed(parts.Length > 1 ? UnB64(parts[1]) : "close");
                                 Reap(form);
                                 break;

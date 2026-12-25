@@ -255,6 +255,13 @@ namespace FreePressIde.Fdcl.AutoCAD
         public static string WriteBootstrapFile()
         {
             string target = BootstrapPath;
+            // 整份垫片文本（基础垫片 + 自动包装 + 别名 + 注入标记）拼一次就固定了：缓存后重写只做一次文件写入
+            string body = _bootstrapBody;
+            if (body != null)
+            {
+                File.WriteAllText(target, body, new UTF8Encoding(false));
+                return target;
+            }
             Assembly assembly = typeof(FdclExtension).Assembly;
             using (Stream stream = assembly.GetManifestResourceStream(BootstrapResource))
             {
@@ -271,20 +278,45 @@ namespace FreePressIde.Fdcl.AutoCAD
                     text = text + Environment.NewLine + BuildDclShims();
                     text = text + Environment.NewLine + BuildFdclShims();
                     text = text + Environment.NewLine + BuildLoadMarker();
+                    _bootstrapBody = text;
                     File.WriteAllText(target, text, new UTF8Encoding(false));
                 }
             }
             return target;
         }
 
+        private static volatile string _bootstrapBody;
+
         /// <summary>
-        /// 为官方 dcl-* 函数表（850 个运行时名，覆盖官方 877 个 dcl-*）生成 LISP 包装：
+        /// 为官方 dcl-* 函数表（884 个运行时名，覆盖官方 877 个 dcl-*）生成 LISP 包装：
         /// 未用 [LispFunction] 手写的那部分统一转调 (fdcl:dcl "族-动作" ...)，.NET 侧由 DclCompatApi 分派。
         /// Control-Get/Set&lt;Prop&gt; 属性访问器再套一层 fdcl:_g，把 ResultBuffer 外层表拆成标量，
         /// 保证 (strcat (dcl-Control-GetBackColor ...) …) / (= (dcl-Control-GetFontSize …) 12) 可用。
         /// 双注册：dcl-Family-Action 与 dcl_Family_Action。
         /// </summary>
         public static string BuildDclShims()
+        {
+            string cached = _dclShims;
+            if (cached != null) return cached;
+            lock (ShimCacheGate)
+            {
+                if (_dclShims == null) _dclShims = BuildDclShimsCore();
+                return _dclShims;
+            }
+        }
+
+        /// <summary>
+        /// 垫片文本 / 名称表只取决于函数表 + 嵌入资源，跟调用时机无关：
+        /// 首次生成后缓存住。之前每次写垫片文件都要重新反射 + 正则 + 拼 800 多个 defun（约 6~8ms），
+        /// 而且每调一次还往 FDCL 日志里重复写一行统计。
+        /// </summary>
+        private static readonly object ShimCacheGate = new object();
+        private static volatile string _dclShims;
+        private static volatile string _fdclShims;
+        private static volatile string[] _nativeDclNames;
+        private static volatile string[] _bootstrapDclNames;
+
+        private static string BuildDclShimsCore()
         {
             const int Arity = 12;
             var implemented = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -361,7 +393,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
 
         /// <summary>
-        /// FDCL 全量别名层：官方 850 个运行时 `dcl-Family-Action` 每个再生成一个 `fdcl-Family-Action`。
+        /// FDCL 全量别名层：官方 884 个运行时 `dcl-Family-Action` 每个再生成一个 `fdcl-Family-Action`。
         ///
         /// 关键点：不能简单地 `(fdcl:dcl "Family-Action" a1 … a16)` —— 那样会绕过
         /// baseline 里 26 个手写包装（如 dcl-Control-GetText）和 29 个 .NET 手写函数
@@ -372,12 +404,23 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// </summary>
         public static string BuildFdclShims()
         {
+            string cached = _fdclShims;
+            if (cached != null) return cached;
+            lock (ShimCacheGate)
+            {
+                if (_fdclShims == null) _fdclShims = BuildFdclShimsCore();
+                return _fdclShims;
+            }
+        }
+
+        private static string BuildFdclShimsCore()
+        {
             const int Arity = 12;
             string parameters = string.Join(" ", BuildParameterNames(Arity));
             var builder = new StringBuilder();
             builder.AppendLine(";; ---- FDCL 扩展别名：dcl-* 全覆盖的 fdcl-* 版本（自动生成，勿手改）----");
             builder.AppendLine(";; 转发到同名 dcl-*，尾部 nil 自动裁掉，参数个数与原版完全一致。");
-            // 官方 850 个运行时名字（含 320 个 Control 属性访问器）+ 兼容层额外手写的 dcl-*（如 dcl-Control-SetText）
+            // 官方 884 个运行时名字（含 320 个 Control 属性访问器与 34 个顶层全局函数）+ 兼容层额外手写的 dcl-*（如 dcl-Control-SetText）
             var all = new System.Collections.Generic.SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string name in OdclFunctionTable.Names) all.Add(name);
             foreach (string name in NativeDclNames()) all.Add(name);
@@ -437,6 +480,17 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// <summary>用 [LispFunction("dcl-…")] 直接实现的官方名（去掉 dcl- 前缀）。</summary>
         public static string[] NativeDclNames()
         {
+            string[] cached = _nativeDclNames;
+            if (cached != null) return cached;
+            lock (ShimCacheGate)
+            {
+                if (_nativeDclNames == null) _nativeDclNames = ScanNativeDclNames();
+                return _nativeDclNames;
+            }
+        }
+
+        private static string[] ScanNativeDclNames()
+        {
             var names = new System.Collections.Generic.List<string>();
             foreach (Type type in typeof(FdclExtension).Assembly.GetTypes())
             {
@@ -463,6 +517,17 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         /// <summary>读出基础垫片里已经定义的 dcl-* 名称（去掉 dcl- 前缀、下划线归一成短横）。</summary>
         public static string[] BootstrapDclNames()
+        {
+            string[] cached = _bootstrapDclNames;
+            if (cached != null) return cached;
+            lock (ShimCacheGate)
+            {
+                if (_bootstrapDclNames == null) _bootstrapDclNames = ScanBootstrapDclNames();
+                return _bootstrapDclNames;
+            }
+        }
+
+        private static string[] ScanBootstrapDclNames()
         {
             var result = new System.Collections.Generic.List<string>();
             Assembly assembly = typeof(FdclExtension).Assembly;

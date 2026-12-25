@@ -752,8 +752,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 var combo = element as ComboBox;
                 if (combo != null)
                 {
-                    combo.Items.Clear();
-                    foreach (string item in items) combo.Items.Add(item);
+                    FdclFormHost.FillItemsBulk(combo, items, true);
                     if (index >= 0 && index < combo.Items.Count) combo.SelectedIndex = index;
                     form.Host.SyncValue(key);
                     return Lisp.ToT();
@@ -761,8 +760,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 var listBox = element as ListBox;
                 if (listBox != null)
                 {
-                    listBox.Items.Clear();
-                    foreach (string item in items) listBox.Items.Add(item);
+                    FdclFormHost.FillItemsBulk(listBox, items, true);
                     if (index >= 0 && index < listBox.Items.Count) listBox.SelectedIndex = index;
                     form.Host.SyncValue(key);
                     return Lisp.ToT();

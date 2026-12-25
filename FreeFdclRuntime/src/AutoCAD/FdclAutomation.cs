@@ -28,7 +28,7 @@ namespace FreePressIde.Fdcl.AutoCAD
     ///     Dim r As Object: Set r = f.Show
     ///     If r.Reason = "ok" Then MsgBox r.Value("user")
     ///
-    /// 也能调用全部 fdcl:/dcl: LISP 函数（850+ 个，反射直连 .NET 实现）：
+    /// 也能调用全部 fdcl:/dcl: LISP 函数（884+ 个，反射直连 .NET 实现）：
     ///     api.Eval "fdcl:ui-theme", Array("dark")
     ///     api.Eval "fdcl:form-show", Array("MyProj/MainForm")
     /// </summary>

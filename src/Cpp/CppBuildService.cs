@@ -221,7 +221,7 @@ namespace FreePressIde.Cpp
 
         /// <summary>启动 MSBuild 编译 .vcxproj。返回进程（调用方负责读流与退出）。</summary>
         public static Process Build(CppProjectInfo project, CppProjectConfig config, Action<string> onLine,
-            string extraArgs = null, string target = "Build")
+            string extraArgs = null, string target = "Build", string logFile = null)
         {
             if (project == null)
             {
@@ -241,7 +241,29 @@ namespace FreePressIde.Cpp
             args.Append(" /m /nologo /v:m");
             args.Append(" /p:Configuration=").Append(cfg);
             args.Append(" /p:Platform=").Append(plat);
-            args.Append(" /flp:LogFile=\"").Append(Path.Combine(project.Dir, "build.log")).Append("\";Verbosity=normal");
+            string wtpv = project.WindowsTargetPlatformVersion;
+            if (string.IsNullOrWhiteSpace(wtpv) || string.Equals(wtpv.Trim(), "10.0", StringComparison.OrdinalIgnoreCase))
+            {
+                string concreteSdk = CppProjectTemplates.DetectWindowsSdkVersion();
+                if (!string.IsNullOrEmpty(concreteSdk) && !string.Equals(concreteSdk, "10.0", StringComparison.OrdinalIgnoreCase))
+                {
+                    args.Append(" /p:WindowsTargetPlatformVersion=").Append(concreteSdk);
+                }
+            }
+            if (string.Equals(project.Kind, "ObjectARX", StringComparison.OrdinalIgnoreCase))
+            {
+                args.Append(" /p:TargetExt=.arx");
+            }
+            if (string.IsNullOrWhiteSpace(logFile))
+            {
+                logFile = Path.Combine(project.Dir, "build.log");
+            }
+            string logDir = Path.GetDirectoryName(logFile);
+            if (!string.IsNullOrEmpty(logDir))
+            {
+                Directory.CreateDirectory(logDir);
+            }
+            args.Append(" /flp:LogFile=\"").Append(logFile).Append("\";Verbosity=normal");
             if (!string.IsNullOrWhiteSpace(extraArgs))
             {
                 args.Append(' ').Append(extraArgs.Trim());
@@ -319,15 +341,22 @@ namespace FreePressIde.Cpp
             {
                 string outDir = config.OutDir;
                 candidates.Add(Path.Combine(outDir, name + ".dll"));
+                candidates.Add(Path.Combine(outDir, name + ".arx"));
                 candidates.Add(Path.Combine(outDir, name + ".exe"));
                 candidates.Add(Path.Combine(outDir, plat, cfg, name + ".dll"));
+                candidates.Add(Path.Combine(outDir, plat, cfg, name + ".arx"));
             }
             candidates.Add(Path.Combine(project.Dir, plat, cfg, name + ".dll"));
+            candidates.Add(Path.Combine(project.Dir, plat, cfg, name + ".arx"));
             candidates.Add(Path.Combine(project.Dir, plat, cfg, name + ".exe"));
             candidates.Add(Path.Combine(project.Dir, cfg, name + ".dll"));
+            candidates.Add(Path.Combine(project.Dir, cfg, name + ".arx"));
             candidates.Add(Path.Combine(project.Dir, "bin", plat, cfg, name + ".dll"));
+            candidates.Add(Path.Combine(project.Dir, "bin", plat, cfg, name + ".arx"));
             candidates.Add(Path.Combine(project.Dir, "bin", cfg, name + ".dll"));
+            candidates.Add(Path.Combine(project.Dir, "bin", cfg, name + ".arx"));
             candidates.Add(Path.Combine(project.Dir, "x64", cfg, name + ".dll"));
+            candidates.Add(Path.Combine(project.Dir, "x64", cfg, name + ".arx"));
             foreach (string c in candidates)
             {
                 if (File.Exists(c))
@@ -343,7 +372,9 @@ namespace FreePressIde.Cpp
                 string cfgSeg = "\\" + cfg.ToLowerInvariant() + "\\";
                 string platSeg = "\\" + plat.ToLowerInvariant() + cfgSeg;
                 return Directory.GetFiles(project.Dir, name + ".*", SearchOption.AllDirectories)
-                    .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    .Where(f => f.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".arx", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     .Where(f =>
                     {
                         string lf = f.ToLowerInvariant();
@@ -369,7 +400,7 @@ namespace FreePressIde.Cpp
             string cfg = config != null && !string.IsNullOrEmpty(config.Name) ? config.Name : "Debug";
             string plat = config != null && !string.IsNullOrEmpty(config.Platform) ? config.Platform : "x64";
             string outDir = config != null ? config.OutDir : null;
-            return "没找到 " + name + ".dll/.exe 的产物。当前配置 " + cfg + "|" + plat
+            return "没找到 " + name + ".dll/.arx/.exe 的产物。当前配置 " + cfg + "|" + plat
                 + (string.IsNullOrEmpty(outDir) ? "，工程里也没有可用的 OutDir。" : "，OutDir = " + outDir + "。")
                 + " 可能是编译目标没写对（Link→OutputFile）、或者产物落在了别的配置目录里——请确认后再部署。";
         }

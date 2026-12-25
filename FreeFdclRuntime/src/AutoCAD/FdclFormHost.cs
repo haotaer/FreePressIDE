@@ -37,6 +37,15 @@ namespace FreePressIde.Fdcl.AutoCAD
         public readonly Dictionary<string, FrameworkElement> Tiles =
             new Dictionary<string, FrameworkElement>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// 控件元素 → key 的反查表（焦点上报用）。
+        /// 焦点每变一次都要沿祖先链找所属控件：以前每一层都把 Tiles 全表扫一遍（控件数×树深），
+        /// 大表单上 ComboBox 内嵌编辑框 / DataGrid 单元格聚焦就会明显拖慢；
+        /// 现在每一层只查一次字典。Tiles 只在 RegisterTile 里写，这里同步维护。
+        /// </summary>
+        private readonly Dictionary<FrameworkElement, string> _tileKeys =
+            new Dictionary<FrameworkElement, string>();
+
         /// <summary>本表单的键位绑定（表单属性 + 运行期追加），命中即激活目标控件。</summary>
         internal readonly List<FdclKeyBinding.Binding> KeyBindings = new List<FdclKeyBinding.Binding>();
 
@@ -352,12 +361,66 @@ namespace FreePressIde.Fdcl.AutoCAD
                 window.ContentRendered += delegate { host.RaiseEvent("*", "#OnPaint", null); };
                 window.SizeChanged += delegate { host.RaiseEvent("*", "#OnPaint", null); };
             }
+            // 键盘焦点跟踪：dcl-GetFocus 靠它知道此刻焦点落在哪个控件（不管该控件有没有声明事件）。
+            // 用隧道/冒泡都收的 AddHandler(handledEventsToo=true)，ComboBox 内嵌编辑框也能冒到外层。
+            try
+            {
+                window.AddHandler(UIElement.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler(delegate(object sender, KeyboardFocusChangedEventArgs e)
+                {
+                    try { host.ReportFocus(e.NewFocus as DependencyObject); }
+                    catch (Exception ex) { FdclSession.Log("焦点上报失败（已拦下）：" + ex.Message); }
+                }), true);
+            }
+            catch (Exception ex) { FdclSession.Log("焦点跟踪挂载失败（已跳过）：" + ex.Message); }
+        }
+
+        // ---------------- 焦点上报（dcl-GetFocus） ----------------
+
+        private string _lastFocusKey;
+
+        /// <summary>把焦点元素折算成控件 key 并交给会话层（独立宿主转 IPC，进程内直接记）。</summary>
+        internal void ReportFocus(DependencyObject node)
+        {
+            if (node == null) return;
+            string key = FocusKeyOf(node);
+            if (string.IsNullOrEmpty(key)) return;
+            if (string.Equals(key, _lastFocusKey, StringComparison.Ordinal)) return;
+            _lastFocusKey = key;
+            FdclSession.SetFocus(FullPath, key);
+        }
+
+        /// <summary>从焦点元素向上找它所属的控件 key（ComboBox 的编辑框、DataGrid 的单元格都算外层控件）。</summary>
+        private string FocusKeyOf(DependencyObject node)
+        {
+            DependencyObject cur = node;
+            for (int guard = 0; cur != null && guard < 64; guard++)
+            {
+                var element = cur as FrameworkElement;
+                string key;
+                if (element != null && _tileKeys.TryGetValue(element, out key)) return key;
+                DependencyObject parent = null;
+                try { parent = VisualTreeHelper.GetParent(cur); }
+                catch { }
+                if (parent == null)
+                {
+                    try { parent = LogicalTreeHelper.GetParent(cur); }
+                    catch { }
+                }
+                cur = parent;
+            }
+            return null;
         }
 
         public void RegisterTile(string key, FrameworkElement element)
         {
             if (string.IsNullOrEmpty(key) || element == null) return;
+            FrameworkElement old;
+            if (Tiles.TryGetValue(key, out old) && old != null && !ReferenceEquals(old, element))
+            {
+                _tileKeys.Remove(old);
+            }
             Tiles[key] = element;
+            _tileKeys[element] = key;
         }
 
         private static T FindAncestor<T>(DependencyObject node) where T : DependencyObject
@@ -1129,8 +1192,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             var combo = element as ComboBox;
             if (combo != null)
             {
-                combo.Items.Clear();
-                if (items != null) foreach (string item in items) combo.Items.Add(item);
+                FillItemsBulk(combo, items, true);
                 if (index >= 0 && index < combo.Items.Count) combo.SelectedIndex = index;
                 else if (combo.Items.Count > 0 && combo.SelectedIndex < 0) combo.SelectedIndex = 0;
                 object value = combo.SelectedIndex;
@@ -1141,14 +1203,47 @@ namespace FreePressIde.Fdcl.AutoCAD
             var list = element as ListBox;
             if (list != null)
             {
-                list.Items.Clear();
-                if (items != null) foreach (string item in items) list.Items.Add(item);
+                FillItemsBulk(list, items, true);
                 if (index >= 0 && index < list.Items.Count) list.SelectedIndex = index;
                 else if (list.Items.Count > 0 && list.SelectedIndex < 0) list.SelectedIndex = 0;
                 Values[key] = list.SelectedIndex;
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// 批量灌下拉框/列表框项。
+        /// 逐项 Items.Add 每加一项都会让 WPF 走一遍 ItemsChanged（300 项约 1ms）；
+        /// 用 BeginInit/EndInit 包住后 WPF 会把这段推迟到 EndInit 一次处理（300 项约 0.13ms），
+        /// 之后 Items 仍是普通集合（Add/Insert/RemoveAt/IndexOf 照常可用，不锁定 ItemsSource）。
+        /// </summary>
+        public static void FillItemsBulk(ItemsControl target, IEnumerable<string> items, bool clear)
+        {
+            if (target == null) return;
+            bool inited = false;
+            try
+            {
+                target.BeginInit();
+                inited = true;
+                if (clear) target.Items.Clear();
+                if (items != null)
+                {
+                    foreach (string item in items) target.Items.Add(item ?? string.Empty);
+                }
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("批量灌入列表项失败（已拦下）：" + ex.Message);
+            }
+            finally
+            {
+                if (inited)
+                {
+                    try { target.EndInit(); }
+                    catch (Exception ex) { FdclSession.Log("列表项 EndInit 失败（已拦下）：" + ex.Message); }
+                }
+            }
         }
 
         public FrameworkElement Tile(string key)

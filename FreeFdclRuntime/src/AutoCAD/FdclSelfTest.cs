@@ -358,12 +358,12 @@ namespace FreePressIde.Fdcl.AutoCAD
                 report.AppendLine("6) FAILED " + ex.Message);
             }
 
-            // 7) 运行时 dcl-* 函数表覆盖度（850 个运行时名覆盖官方 877 个 dcl-*：
-            //    含 320 个 Control-Get/Set<Prop> 属性访问器）
+            // 7) 运行时 dcl-* 函数表覆盖度（884 个运行时名覆盖官方 877 个 dcl-*：
+            //    含 320 个 Control-Get/Set<Prop> 属性访问器 + 34 个顶层全局函数 dcl-MessageBox 等）
             report.AppendLine("7) dcl coverage:");
             try
             {
-                const int Expected = 850;
+                const int Expected = 884;
                 int total = OdclFunctionTable.Count;
                 string shims = FdclExtension.BuildDclShims();
                 var covered = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1264,18 +1264,90 @@ namespace FreePressIde.Fdcl.AutoCAD
                               && !shims.Contains("(defun dcl-Control-GetText (")
                               && !shims.Contains("(defun dcl-Control-SetText (");
 
+                // 批量灌列表（BeginInit/EndInit）之后：项数/顺序/选中都对，Items 仍能 Add/IndexOf/RemoveAt
+                var bulkCombo = new System.Windows.Controls.ComboBox();
+                FdclFormHost.FillItemsBulk(bulkCombo, new List<string> { "x0", "x1", "x2" }, true);
+                bulkCombo.SelectedIndex = 1;
+                bulkCombo.Items.Add("x3");
+                bool bulkOk = bulkCombo.Items.Count == 4
+                              && bulkCombo.Items.IndexOf("x2") == 2
+                              && bulkCombo.SelectedIndex == 1
+                              && string.Equals(Convert.ToString(bulkCombo.Items[3]), "x3");
+                bulkCombo.Items.RemoveAt(3);
+
                 bool all23 = txt23 != null && chk23 != null && cbo23 != null && btn23 != null
                              && knownOk && textOk && enabledOk && visibleOk && colorOk && fontOk
-                             && miscOk && checkOk && listOk && buttonOk && stateOk && shimOk;
+                             && miscOk && checkOk && listOk && buttonOk && stateOk && shimOk && bulkOk;
                 report.AppendLine("23) control props: " + (all23 ? "OK" : "FAILED")
                                   + " (known=" + knownOk + " text=" + textOk + " enabled=" + enabledOk
                                   + " visible=" + visibleOk + " color=" + colorOk + " font=" + fontOk
                                   + " misc=" + miscOk + " check=" + checkOk + " list=" + listOk
-                                  + " button=" + buttonOk + " state=" + stateOk + " shim=" + shimOk + ")");
+                                  + " button=" + buttonOk + " state=" + stateOk + " shim=" + shimOk
+                                  + " bulk=" + bulkOk + ")");
             }
             catch (Exception ex)
             {
                 report.AppendLine("23) control props FAILED " + ex.Message);
+            }
+
+            // 24) 官方顶层全局函数（dcl-MessageBox / dcl-GetVersion / dcl-Invoke ... 34 个）
+            report.AppendLine("24) odcl global functions:");
+            try
+            {
+                string[] globals = new string[]
+                {
+                    "MessageBox", "GetVersion", "GetVersionEx", "GetScreenSize", "GetMouseCoords", "GetDwgMouseCoords",
+                    "GetFocus", "GetOLEColorValue", "XPixelsToTwips", "XTwipsToPixels", "YPixelsToTwips", "YTwipsToPixels",
+                    "DirFiles", "SelectFiles", "SelectFolder", "SelectLineType", "SelectLineWeight", "SendString",
+                    "SetCmdBarFocus", "ForceDwgRedraw", "DelayedInvoke", "Invoke", "UpdateVarNames", "GetBlockSize",
+                    "AttachXref", "InsertBlock", "GetProjects", "GetHardDriveSize", "ActivateEmail", "NavigateToURL",
+                    "RegisterActiveXCtrl", "SetAutoUpdateCheck", "UpdateCheck", "SuppressMessages"
+                };
+                var tableSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string n in OdclFunctionTable.Names) tableSet.Add(n);
+                var nativeSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string n in FdclExtension.NativeDclNames()) nativeSet.Add(n);
+                foreach (string n in FdclExtension.BootstrapDclNames()) nativeSet.Add(n);
+                int inTable = 0, registered = 0;
+                var missTable = new List<string>();
+                var missReg = new List<string>();
+                foreach (string n in globals)
+                {
+                    if (tableSet.Contains(n)) inTable++; else missTable.Add(n);
+                    // 原生注册（[LispFunction]）或 LISP 垫片，任一即算可用
+                    if (nativeSet.Contains(n)) registered++; else missReg.Add(n);
+                }
+                double ver = FdclOdclGlobalApi.TestVersion();
+                string verEx = FdclOdclGlobalApi.TestVersionEx();
+                int tw = FdclOdclGlobalApi.TestPixelsToTwips(100, true);
+                int back = FdclOdclGlobalApi.TestTwipsToPixels(tw, true);
+                int ole;
+                bool c1 = FdclOdclGlobalApi.TestOleColor(1L, out ole) && ole == 0x000000FF;
+                int ole2;
+                bool c2 = FdclOdclGlobalApi.TestOleColor(new List<object> { 10L, 20L, 30L }, out ole2)
+                          && ole2 == (10 | (20 << 8) | (30 << 16));
+                bool focusOk;
+                FdclSession.SetFocus("P/F", "btn");
+                string ff, fk;
+                focusOk = FdclSession.TryGetFocus(out ff, out fk) && ff == "P/F" && fk == "btn";
+                FdclSession.ClearFocus("X/Y");
+                focusOk = focusOk && FdclSession.TryGetFocus(out ff, out fk);
+                FdclSession.ClearFocus("P/F");
+                focusOk = focusOk && !FdclSession.TryGetFocus(out ff, out fk);
+
+                bool all24 = inTable == globals.Length && registered == globals.Length
+                             && Math.Abs(ver - 9.2) < 0.0001 && verEx == "9.2.0.0"
+                             && tw > 0 && Math.Abs(back - 100) <= 1 && c1 && c2 && focusOk;
+                report.AppendLine("   table=" + inTable + "/" + globals.Length + " registered=" + registered + "/" + globals.Length
+                                  + " -> " + (all24 ? "OK" : "FAILED"));
+                if (missTable.Count > 0) report.AppendLine("   missing table: " + string.Join(",", missTable.ToArray()));
+                if (missReg.Count > 0) report.AppendLine("   missing reg: " + string.Join(",", missReg.ToArray()));
+                report.AppendLine("   version=" + ver.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "/" + verEx
+                                  + " twips 100px=" + tw + "->" + back + " ole(1)=" + c1 + " ole(rgb)=" + c2 + " focus=" + focusOk);
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("24) odcl global functions FAILED " + ex.Message);
             }
 
             report.AppendLine("=== done ===");

@@ -25,9 +25,18 @@
     -->
     <FdclOutDir Condition="$(FdclOutDir) == '' AND Exists('D:\FreePressIDE')">D:\FreePressIDE</FdclOutDir>
     <FdclOutDir Condition="$(FdclOutDir) == ''">$(MSBuildThisFileDirectory)bin\$(Configuration)</FdclOutDir>
-    <OutputPath Condition="$(TargetFramework) == 'net48'">$(FdclOutDir)\</OutputPath>
-    <OutputPath Condition="$(TargetFramework) == 'net8.0-windows'">$(FdclOutDir)\net8\</OutputPath>
+    <OutputPath Condition="'$(TargetFramework)' == 'net48'">$(FdclOutDir)\</OutputPath>
+    <OutputPath Condition="'$(TargetFramework)' == 'net8.0-windows'">$(FdclOutDir)\net8\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+
+    <!--
+      两个目标框架的输出目录已经分开（net48 → FdclOutDir，net8 → FdclOutDir\net8），
+      但关掉 AppendTargetFrameworkToOutputPath 后「中间目录」默认还是共用 obj\Release\：
+      多目标并行编译时两个框架会互相覆盖 obj\Release\FreePressIde.Fdcl.dll，
+      导致 D:\FreePressIDE\FreePressIde.Fdcl.dll 偶发变成 net8 版（UiPreview 一加载就 FileNotFoundException）。
+      所以中间目录也按目标框架分开。
+    -->
+    <IntermediateOutputPath Condition="'$(TargetFramework)' != ''">$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\</IntermediateOutputPath>
 
     <!--
       Platforms\ 下是中望/浩辰两份独立工程（共用本目录 src 源码）。

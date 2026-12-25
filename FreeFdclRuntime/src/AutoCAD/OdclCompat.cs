@@ -163,7 +163,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         /// 三家 CAD 的 Application.MainWindow 类型不同（甚至可能没有），走反射取 Handle，
         /// 取不到就退回进程主窗口，绝不因为找不到 owner 就吞掉错误。
         /// </summary>
-        private static IntPtr MainWindowHandle()
+        internal static IntPtr MainWindowHandle()
         {
             try
             {

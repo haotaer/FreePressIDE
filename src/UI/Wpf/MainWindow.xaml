@@ -103,6 +103,7 @@
                 <MenuItem Header="打开 C++ 工程（.vcxproj）..." x:Name="miCppOpen"/>
                 <Separator/>
                 <MenuItem Header="编译当前 C++ 工程" x:Name="miCppBuild" InputGestureText="Ctrl+F7"/>
+                <MenuItem Header="多版本同时编译（全部 ARX SDK × C++ 工具集）" x:Name="miCppBuildAll" InputGestureText="Ctrl+Shift+F7"/>
                 <MenuItem Header="部署产物到 CAD（含加载命令）" x:Name="miCppDeploy"/>
                 <MenuItem Header="用 VS 启动调试（宿主 = CAD）" x:Name="miCppDebug"/>
                 <MenuItem Header="附加到运行中的 CAD 进程" x:Name="miCppAttach"/>

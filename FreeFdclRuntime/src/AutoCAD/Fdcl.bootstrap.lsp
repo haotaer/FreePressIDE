@@ -268,6 +268,36 @@
 (defun dcl_Grid_GetCellCheckState (grid row col) (dcl-Grid-GetCellCheckState grid row col))
 
 ;;; ---------------------------------------------------------------------------
+;;; dcl-Invoke：按名字同步调用无参 AutoLISP 函数并返回它的结果
+;;;
+;;; 为什么放在 LISP 里而不是 .NET：托管侧没有「同步求值一个 LISP 符号」的公开入口，
+;;; 而这里用 eval 就能直接做；返回 ResultBuffer 的路径 (fdcl:dcl "...") 做不到这件事。
+;;; ★ 函数不存在时直接调用会抛「no function definition」，vl-catch-all-apply 拦不住，
+;;;   所以先用 atoms-family 探测一次（未定义返回 nil，安静回 nil 不炸调用方）。
+;;; ---------------------------------------------------------------------------
+(defun dcl-Invoke (name / fn r)
+  (setq name (fdcl:_v name))
+  (cond
+    ((null name) (setq fn nil))
+    ((= (type name) 'SYM) (setq fn name))
+    ((= (type name) 'STR)
+      (setq fn (vl-catch-all-apply 'read (list name)))
+      (if (vl-catch-all-error-p fn) (setq fn nil))
+    )
+    (T (setq fn nil))
+  )
+  (cond
+    ((or (null fn) (/= (type fn) 'SYM)) nil)
+    ((null (atoms-family 1 (list (vl-symbol-name fn)))) nil)
+    (T
+      (setq r (vl-catch-all-apply fn nil))
+      (if (vl-catch-all-error-p r) nil r)
+    )
+  )
+)
+(defun dcl_Invoke (name) (dcl-Invoke name))
+
+;;; ---------------------------------------------------------------------------
 ;;; fdcl:* 便捷别名
 ;;; ---------------------------------------------------------------------------
 (defun fdcl:load (file) (dcl-Project-Load file))

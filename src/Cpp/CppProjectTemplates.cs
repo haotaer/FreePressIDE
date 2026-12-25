@@ -22,6 +22,52 @@ namespace FreePressIde.Cpp
             public string SdkWarning;
         }
 
+        /// <summary>
+        /// 取本机实际安装的 Windows 10/11 SDK 具体版本（如 10.0.26100.0）。
+        /// 旧工具集（v141）无法解析占位值 "10.0"，必须给出具体版本号才能编译。
+        /// </summary>
+        public static string DetectWindowsSdkVersion()
+        {
+            var roots = new List<string>();
+            string env = Environment.GetEnvironmentVariable("WindowsSdkDir");
+            if (!string.IsNullOrWhiteSpace(env))
+            {
+                roots.Add(Path.Combine(env.Trim().Trim('"'), "Include"));
+            }
+            roots.Add(@"C:\Program Files (x86)\Windows Kits\10\Include");
+            roots.Add(@"C:\Program Files\Windows Kits\10\Include");
+            string best = null;
+            Version bestVer = null;
+            foreach (string root in roots)
+            {
+                if (!Directory.Exists(root))
+                {
+                    continue;
+                }
+                try
+                {
+                    foreach (string dir in Directory.GetDirectories(root))
+                    {
+                        string name = Path.GetFileName(dir.TrimEnd('\\'));
+                        Version v;
+                        if (!Version.TryParse(name, out v))
+                        {
+                            continue;
+                        }
+                        if (bestVer == null || v > bestVer)
+                        {
+                            bestVer = v;
+                            best = name;
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            return best ?? "10.0";
+        }
+
         // ---------------- ObjectARX ----------------
 
         public static CreateResult CreateObjectArx(string dir, string name, string toolset = null)
@@ -42,9 +88,8 @@ namespace FreePressIde.Cpp
                     result.Message = "工程已存在：" + proj;
                     return result;
                 }
-                List<string> libs = DetectArxLibs(sdk);
                 int arxVer = CppProjectInfo.DetectArxVersion(sdk);
-                string vcx = BuildArxVcxproj(name, sdk, libs, toolset ?? "v143", arxVer);
+                string vcx = BuildArxVcxproj(name, sdk, toolset ?? "v143", arxVer);
                 File.WriteAllText(proj, vcx, new UTF8Encoding(true));
                 File.WriteAllText(Path.Combine(dir, name + ".def"),
                     "EXPORTS\n    acrxEntryPoint\n", new UTF8Encoding(false));
@@ -106,10 +151,16 @@ namespace FreePressIde.Cpp
             return libs.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        private static string BuildArxVcxproj(string name, string sdkRoot, List<string> libs, string toolset, int arxVer)
+        /// <summary>
+        /// 生成可按 ObjectARX 版本 / C++ 工具集参数化构建的 .vcxproj：
+        /// 默认值来自本机 SDK 与所选工具集，多版本编译时只需在 MSBuild 命令行覆盖
+        /// ArxSdkDir / ArxMajor / PlatformToolset / TargetName / OutDir / IntDir 即可，
+        /// 同一份工程与源码可同时产出 R20.0 ~ R25.0 各版本 ARX。
+        /// </summary>
+        private static string BuildArxVcxproj(string name, string sdkRoot, string toolset, int arxVer)
         {
-            string libPaths = string.Join(";", libs);
             string def = name + ".def";
+            int defaultMajor = arxVer > 0 ? arxVer : 20;
             StringBuilder sb = new StringBuilder();
             sb.AppendLine(@"<?xml version=""1.0"" encoding=""utf-8""?>");
             sb.AppendLine(@"<Project DefaultTargets=""Build"" ToolsVersion=""Current"" xmlns=""http://schemas.microsoft.com/developer/msbuild/2003"">");
@@ -118,22 +169,33 @@ namespace FreePressIde.Cpp
             sb.AppendLine(@"    <ProjectConfiguration Include=""Release|x64""><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>");
             sb.AppendLine(@"  </ItemGroup>");
             sb.AppendLine(@"  <PropertyGroup Label=""Globals"">");
-            sb.AppendLine(@"    <ProjectGuid>{" + Guid.NewGuid().ToString("B").ToUpperInvariant() + @"}</ProjectGuid>");
+            sb.AppendLine(@"    <ProjectGuid>" + Guid.NewGuid().ToString("B").ToUpperInvariant() + @"</ProjectGuid>");
             sb.AppendLine(@"    <RootNamespace>" + name + @"</RootNamespace>");
-            sb.AppendLine(@"    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>");
-            sb.AppendLine(@"    <ObjectArxRoot>" + Xml(sdkRoot) + @"</ObjectArxRoot>");
+            sb.AppendLine(@"    <WindowsTargetPlatformVersion>" + DetectWindowsSdkVersion() + @"</WindowsTargetPlatformVersion>");
+            sb.AppendLine(@"    <ArxSdkDir Condition=""'$(ArxSdkDir)'==''"">" + Xml(sdkRoot) + @"</ArxSdkDir>");
+            sb.AppendLine(@"    <ObjectArxRoot Condition=""'$(ObjectArxRoot)'==''"">$(ArxSdkDir)</ObjectArxRoot>");
+            sb.AppendLine(@"    <ArxMajor Condition=""'$(ArxMajor)'==''"">" + defaultMajor + @"</ArxMajor>");
+            // R20（AutoCAD 2015/2016）SDK 不链接 acpal.lib / rxapi.lib，和 FreeCustomEntity 保持一致。
+            sb.AppendLine(@"    <ArxRxapiLib Condition=""'$(ArxMajor)'=='20'""></ArxRxapiLib>");
+            sb.AppendLine(@"    <ArxRxapiLib Condition=""'$(ArxMajor)'!='20'"">rxapi.lib</ArxRxapiLib>");
+            sb.AppendLine(@"    <ArxPalLib Condition=""'$(ArxMajor)'=='20'""></ArxPalLib>");
+            sb.AppendLine(@"    <ArxPalLib Condition=""'$(ArxMajor)'!='20'"">acpal.lib</ArxPalLib>");
             sb.AppendLine(@"  </PropertyGroup>");
             sb.AppendLine(@"  <Import Project=""$(VCTargetsPath)\Microsoft.Cpp.Default.props"" />");
             foreach (string cfg in new[] { "Debug", "Release" })
             {
                 sb.AppendLine(@"  <PropertyGroup Condition=""'$(Configuration)|$(Platform)'=='" + cfg + @"|x64'"" Label=""Configuration"">");
                 sb.AppendLine(@"    <ConfigurationType>DynamicLibrary</ConfigurationType>");
-                sb.AppendLine(@"    <PlatformToolset>" + toolset + @"</PlatformToolset>");
+                sb.AppendLine(@"    <PlatformToolset Condition=""'$(PlatformToolset)'==''"">" + toolset + @"</PlatformToolset>");
                 sb.AppendLine(@"    <CharacterSet>Unicode</CharacterSet>");
-                sb.AppendLine(@"    <TargetName>" + name + @"</TargetName>");
+                sb.AppendLine(@"    <TargetName Condition=""'$(TargetName)'==''"">" + name + @"</TargetName>");
                 sb.AppendLine(@"  </PropertyGroup>");
             }
             sb.AppendLine(@"  <Import Project=""$(VCTargetsPath)\Microsoft.Cpp.props"" />");
+            // TargetExt 必须写在 Microsoft.Cpp.props 之后，否则会被 .props 按 DynamicLibrary 重置成 .dll。
+            sb.AppendLine(@"  <PropertyGroup>");
+            sb.AppendLine(@"    <TargetExt>.arx</TargetExt>");
+            sb.AppendLine(@"  </PropertyGroup>");
             foreach (string cfg in new[] { "Debug", "Release" })
             {
                 sb.AppendLine(@"  <ItemDefinitionGroup Condition=""'$(Configuration)|$(Platform)'=='" + cfg + @"|x64'"">");
@@ -141,15 +203,16 @@ namespace FreePressIde.Cpp
                 sb.AppendLine(@"      <WarningLevel>Level3</WarningLevel>");
                 sb.AppendLine(@"      <SDLCheck>true</SDLCheck>");
                 sb.AppendLine(@"      <LanguageStandard>stdcpp17</LanguageStandard>");
-                sb.AppendLine(@"      <AdditionalIncludeDirectories>$(ObjectArxRoot)\inc;$(ObjectArxRoot)\inc-x64;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>");
-                sb.AppendLine(@"      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;ACRXAPP;%(PreprocessorDefinitions)</PreprocessorDefinitions>");
+                sb.AppendLine(@"      <AdditionalIncludeDirectories>$(ArxSdkDir)\inc;$(ArxSdkDir)\inc-x64;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>");
+                sb.AppendLine(@"      <PreprocessorDefinitions>WIN32;_WINDOWS;_USRDLL;ACRXAPP;FP_ARX_R_MAJOR=$(ArxMajor);%(PreprocessorDefinitions)</PreprocessorDefinitions>");
                 sb.AppendLine(@"      <RuntimeLibrary>" + (cfg == "Debug" ? "MultiThreadedDebugDLL" : "MultiThreadedDLL") + @"</RuntimeLibrary>");
                 sb.AppendLine(@"    </ClCompile>");
                 sb.AppendLine(@"    <Link>");
                 sb.AppendLine(@"      <SubSystem>Windows</SubSystem>");
                 sb.AppendLine(@"      <ModuleDefinitionFile>" + def + @"</ModuleDefinitionFile>");
-                sb.AppendLine(@"      <AdditionalLibraryDirectories>$(ObjectArxRoot)\lib-x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>");
-                sb.AppendLine(@"      <AdditionalDependencies>" + libPaths + @";%(AdditionalDependencies)</AdditionalDependencies>");
+                sb.AppendLine(@"      <AdditionalLibraryDirectories>$(ArxSdkDir)\lib-x64;$(ArxSdkDir)\lib-win-x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>");
+                // 版本相关库名全部用 $(ArxMajor) 派生：换 SDK 时无需改工程文件。
+                sb.AppendLine(@"      <AdditionalDependencies>acad.lib;accore.lib;acdb$(ArxMajor).lib;acge$(ArxMajor).lib;acgiapi.lib;ac1st$(ArxMajor).lib;acismobj$(ArxMajor).lib;acui$(ArxMajor).lib;adui$(ArxMajor).lib;$(ArxPalLib);$(ArxRxapiLib);%(AdditionalDependencies)</AdditionalDependencies>");
                 sb.AppendLine(@"      <GenerateDebugInformation>true</GenerateDebugInformation>");
                 sb.AppendLine(@"    </Link>");
                 sb.AppendLine(@"  </ItemDefinitionGroup>");
@@ -264,9 +327,9 @@ namespace FreePressIde.Cpp
             sb.AppendLine(@"    <ProjectConfiguration Include=""Release|x64""><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>");
             sb.AppendLine(@"  </ItemGroup>");
             sb.AppendLine(@"  <PropertyGroup Label=""Globals"">");
-            sb.AppendLine(@"    <ProjectGuid>{" + Guid.NewGuid().ToString("B").ToUpperInvariant() + @"}</ProjectGuid>");
+            sb.AppendLine(@"    <ProjectGuid>" + Guid.NewGuid().ToString("B").ToUpperInvariant() + @"</ProjectGuid>");
             sb.AppendLine(@"    <RootNamespace>" + name + @"</RootNamespace>");
-            sb.AppendLine(@"    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>");
+            sb.AppendLine(@"    <WindowsTargetPlatformVersion>" + DetectWindowsSdkVersion() + @"</WindowsTargetPlatformVersion>");
             sb.AppendLine(@"    <UgiBaseDir>" + Xml(nxRoot) + @"</UgiBaseDir>");
             sb.AppendLine(@"  </PropertyGroup>");
             sb.AppendLine(@"  <Import Project=""$(VCTargetsPath)\Microsoft.Cpp.Default.props"" />");

@@ -653,7 +653,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 ListBox list = List(Lisp.Text(args, 0));
                 if (list == null) return Lisp.ToNil();
                 string[] items = Lisp.StringList(args, 1);
-                foreach (string item in items) list.Items.Add(item);
+                FdclFormHost.FillItemsBulk(list, items, false);
                 return Lisp.ToInt(list.Items.Count);
             });
         }
