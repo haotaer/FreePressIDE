@@ -182,7 +182,7 @@ catch {
 $__dllVerScript = 'D:\FreePressProjects\BuildScripts\Set-DllVersion.ps1'
 if (Test-Path -LiteralPath $__dllVerScript) {
     . $__dllVerScript
-    Set-DllVersion -Path @("$TargetDir") -Name @('FreePressIDE.exe','FreeDebugger.dll','FreePressIde.Fdcl.dll','FreePress*.dll') -Recurse
+    Set-DllVersion -Path @("$TargetDir") -Name @('FreePressIDE.exe','FreeDebugger.dll','FreePressIde.Fdcl*.dll','FreeFdclHost.exe','FreePress*.dll') -Recurse
 } else {
     Write-Host ('[版本] 找不到 ' + $__dllVerScript + '，跳过版本号写入') -ForegroundColor Yellow
 }

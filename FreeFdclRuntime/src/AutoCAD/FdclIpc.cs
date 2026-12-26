@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using FreePressIde.Fdcl;
@@ -661,7 +662,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        private static readonly Queue<string[]> Pending = new Queue<string[]>();
+private static readonly Queue<string[]> Pending = new Queue<string[]>();
         private static readonly object PendingGate = new object();
 
         private static void Enqueue(string handler, string reason, string formPath)
@@ -671,7 +672,28 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 Pending.Enqueue(new[] { handler, reason ?? "", formPath ?? "" });
                 if (Pending.Count > 500) Pending.Dequeue();
+                _hasPending = true;
             }
+        }
+
+        private static volatile bool _hasPending;
+        private static IntPtr _pumpTimer;
+        private static TimerProc _pumpTimerProc;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetTimer(IntPtr hWnd, IntPtr nIDEvent, uint uElapse, TimerProc lpTimerFunc);
+
+        private delegate void TimerProc(IntPtr hWnd, uint uMsg, IntPtr nIDEvent, uint dwTime);
+
+        /// <summary>
+        /// WM_TIMER 跑在 CAD 主线程。AutoCAD 的 Idle 事件在 CAD 失去焦点时会被拖到 2 秒一次，
+        /// 光靠它，用户点了按钮要等两秒才有反应（看起来就是「点击没用」）。
+        /// 这里加一条 120ms 的主线程节拍，只用于把攒下的事件派发出去。
+        /// </summary>
+        private static void OnPumpTimer(IntPtr hWnd, uint uMsg, IntPtr id, uint time)
+        {
+            if (!_hasPending) return;
+            try { Drain(); } catch (Exception ex) { try { FdclSession.Log("节拍泵异常：" + ex.Message); } catch { } }
         }
 
         private static void HookPump()
@@ -679,15 +701,16 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (_pumpHooked) return;
             try
             {
+                // 绝不在 Document.CommandEnded/CommandCancelled/CommandFailed 里发命令：
+                // 那是 CAD 自己的命令收尾回调，在里面 SendStringToExecute 会把主线程锁死。
+                // 事件只由 Idle 和下面的 120ms 节拍泵派发。
                 AcApp.Idle += delegate { SafeDrain(); };
-                // 兜底：命令一结束就立刻把攒下的事件放出去，别等下一次 Idle。
                 try
                 {
-                    AcApp.DocumentManager.DocumentCreated += OnDocumentCreated;
-                    foreach (Document d in AcApp.DocumentManager)
-                        HookDocEvents(d);
+                    _pumpTimerProc = OnPumpTimer;
+                    _pumpTimer = SetTimer(IntPtr.Zero, IntPtr.Zero, 120, _pumpTimerProc);
                 }
-                catch (Exception ex) { FdclSession.Log("命令结束泵挂载失败：" + ex.Message); }
+                catch (Exception ex) { FdclSession.Log("节拍泵挂载失败（退化为 Idle 泵）：" + ex.Message); }
                 _pumpHooked = true;
             }
             catch (Exception ex)
@@ -696,7 +719,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        /// <summary>空闲泵/命令事件里的保留壳：任何异常只记日志，绝不逃回 CAD 消息循环。</summary>
+        /// <summary>空闲泵/节拍泵里的保留壳：任何异常只记日志，绝不逃回 CAD 消息循环。</summary>
         private static void SafeDrain()
         {
             try { Drain(); }
@@ -713,41 +736,25 @@ namespace FreePressIde.Fdcl.AutoCAD
 
         private static int _lastDrainErrorLog;
 
-        /// <summary>命令结束/取消/失败：清掉 CMDACTIVE 节流缓存后立刻排水，让点击响应零等待。</summary>
-        private static void OnCommandBoundary()
+        /// <summary>
+        /// 把一个回调请求排进队列，等 CAD 空闲时再真正发出去。
+        /// ui-show / ui-close 这些 LISP 函数是在 LISP 执行当中被调用的，
+        /// 这时候直接 SendStringToExecute 等于在 LISP 里递归发命令：
+        /// 文本会滞留进输入流、LISP 一直算「活动」、后面的点击全被挡住。
+        /// </summary>
+        public static void Post(string handler, string formPath, string closeReason)
         {
-            try
-            {
-                _flagCheckedTick = 0;
-                _lastFlagValue = 0;
-                Drain();
-            }
-            catch (Exception ex)
-            {
-                if (Environment.TickCount - _lastDrainErrorLog > 2000)
-                {
-                    _lastDrainErrorLog = Environment.TickCount;
-                    FdclSession.Log("命令结束排水异常（已拦下）：" + ex.Message);
-                }
-            }
+            if (string.IsNullOrEmpty(handler)) return;
+            Enqueue(handler, closeReason, formPath);
         }
 
-        /// <summary>每个图形都挂上“命令结束”钩子，命令一停就把攒的事件派发出去。</summary>
-        private static void HookDocEvents(Document doc)
+        /// <summary>诊断：CMDACTIVE 位、待发事件数、还活着的表单数。</summary>
+        public static string Diagnose()
         {
-            if (doc == null) return;
-            try
-            {
-                doc.CommandEnded += delegate { OnCommandBoundary(); };
-                doc.CommandCancelled += delegate { OnCommandBoundary(); };
-                doc.CommandFailed += delegate { OnCommandBoundary(); };
-            }
-            catch (Exception ex) { FdclSession.Log("图形命令泵挂载失败：" + ex.Message); }
-        }
-
-        private static void OnDocumentCreated(object sender, EventArgs e)
-        {
-            try { HookDocEvents(AcApp.DocumentManager.MdiActiveDocument); } catch { }
+            int flags = CommandFlags();
+            int pending;
+            lock (PendingGate) pending = Pending.Count;
+            return "CMDACTIVE=" + flags + "，待发事件=" + pending;
         }
 
         /// <summary>把宿主推来的事件转成 LISP 回调；只在 CAD 主线程跑。</summary>
@@ -765,62 +772,99 @@ namespace FreePressIde.Fdcl.AutoCAD
             // 否则 CAD 会报「无法重复进入 LISP」，那一次点击还会丢掉。
             // 这里先原地等着，等命令结束后的空闲再把事件发出去。
             int flags = CurrentCommandFlags();
+            bool lispOnly = flags != 0 && (flags & ~32) == 0;
             if (flags != 0)
             {
+                bool stale = false;
                 lock (PendingGate)
                 {
                     if (Pending.Count > 0)
                     {
-                        // 这个日志以前每次 Idle 都写，命令一忙就刷满磁盘并反过来拖慢界面；
-                        // 现在 2 秒最多留一条。
-                        if (Environment.TickCount - _lastDeferLog > 2000)
+                        if (_firstPendingTick == 0) _firstPendingTick = Environment.TickCount;
+                        // 只有当「LISP 活动位」赖着不走、而且我们最近没发过命令时才硬发。
+                        // 刚发过命令还带 32，几乎可以肯定那条命令正停在 entsel 之类的提示上，
+                        // 这时候再往输入流塞文本，就会把提示喂坏（*无效选择* / 无法重复进入 LISP）。
+                        bool noRecentDispatch = Environment.TickCount - _lastDispatchTick > 10000;
+                        stale = lispOnly && noRecentDispatch
+                                && Environment.TickCount - _firstPendingTick > 1500;
+                        if (!stale)
                         {
-                            _lastDeferLog = Environment.TickCount;
-                            FdclSession.Log("事件延后（CMDACTIVE=" + flags + "，待发 " + Pending.Count + " 条）");
+                            // 这个日志以前每次 Idle 都写，命令一忙就刷满磁盘并反过来拖慢界面；
+                            // 现在 2 秒最多留一条。
+                            if (Environment.TickCount - _lastDeferLog > 2000)
+                            {
+                                _lastDeferLog = Environment.TickCount;
+                                FdclSession.Log("事件延后（CMDACTIVE=" + flags + "，待发 " + Pending.Count + " 条）");
+                            }
+                            return 0;
                         }
-                        return 0;
+                        FdclSession.Log("CMDACTIVE 只剩 LISP 位（32）且已等 "
+                                        + (Environment.TickCount - _firstPendingTick) + "ms，按空闲处理");
                     }
                 }
             }
 
-            var batch = new List<string[]>();
+            // 一次空闲只发一条，而且两条之间至少隔 250ms：
+            // SendStringToExecute 只是把文本塞进输入流，命令要过一会儿才真正开跑，
+            // 这期间 CMDACTIVE 还是 0。不隔开的话，第二条文本会被第一条命令的提示吃掉
+            // （「*无效选择*」「无法重复进入 LISP」都是这么来的）。
+            int since = Environment.TickCount - _lastDispatchTick;
+            if (since >= 0 && since < 250) return 0;
+
+            string[] item = null;
             lock (PendingGate)
             {
-                while (Pending.Count > 0) batch.Add(Pending.Dequeue());
-            }
-            var handlers = new List<string>(batch.Count);
-            foreach (string[] item in batch)
-            {
-                try
+                if (Pending.Count > 0)
                 {
-                    string handler = TranslateHandler(item[0]);
-                    if (handler == null)
-                    {
-                        // 没注册过的控件/事件：静默丢掉，绝不进 LISP。但要留痕，否则
-                        // "点了没反应"没法查（多半是 ui-show 之后才 ui-on，登记表里没有）。
-                        // 通用鼠标事件会大量到达，同一条只记一次，避免日志反过来拖慢界面。
-                        if (_ignoredEvents.Count < 64 && _ignoredEvents.Add(item[0]))
-                            FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
-                        continue;
-                    }
-                    handlers.Add(handler);
+                    item = Pending.Dequeue();
+                    if (Pending.Count == 0) { _firstPendingTick = 0; _hasPending = false; }
                 }
-                catch (Exception ex) { FdclSession.Log("事件派发失败 " + item[0] + "：" + ex.Message); }
+                else _hasPending = false;
             }
-            // 合并成一条 CAD 命令：一次输入几十个 change 事件时，避免把命令队列塞满。
-            // 正常派发不再逐条写日志，日志本身也不能成为卡顿源。
-            if (handlers.Count > 0)
+            if (item == null) return 0;
+
+            string one;
+            try
             {
-                try { FdclSession.DispatchEvents(handlers); }
-                catch (Exception ex) { FdclSession.Log("派发事件异常（已拦下）：" + ex.Message); }
+                one = TranslateHandler(item[0]);
             }
-            return batch.Count;
+            catch (Exception ex)
+            {
+                FdclSession.Log("事件翻译失败 " + item[0] + "：" + ex.Message);
+                return 1;
+            }
+            if (one == null)
+            {
+                // 没注册过的控件/事件：静默丢掉，绝不进 LISP。但要留痕，否则
+                // "点了没反应"没法查（多半是 ui-show 之后才 ui-on，登记表里没有）。
+                // 通用鼠标事件会大量到达，同一条只记一次，避免日志反过来拖慢界面。
+                if (_ignoredEvents.Count < 64 && _ignoredEvents.Add(item[0]))
+                    FdclSession.Log("事件无对应回调，已忽略：" + item[0]);
+                return 1;
+            }
+
+            // 一次空闲只发一条：发出去的命令会自己占用命令状态，下一条等下一个空窗口。
+            // 这样即使用户连点，也不会有一串命令同时压在输入流里。
+            try
+            {
+                _lastDispatchTick = Environment.TickCount;
+                FdclSession.Log("派发 " + one);
+                FdclSession.DispatchEvent(one, item[2], item[1]);
+            }
+            catch (Exception ex)
+            {
+                FdclSession.Log("事件派发失败 " + item[0] + "：" + ex.Message);
+            }
+            return 1;
         }
+
+        private static int _firstPendingTick;
+        private static int _lastDispatchTick;
 
         /// <summary>
         /// CMDACTIVE 缓存：命令忙时（Pending 非空且 CMDACTIVE!=0）Idle 会很密，
         /// 没必要每个 Idle 都去问一次 CAD；25ms 内复用上一次的"忙"结论。
-        /// 空闲/命令结束会立刻失效重查，不影响派发及时性。
+        /// 空闲时立刻失效重查，不影响派发及时性。
         /// </summary>
         private static int CurrentCommandFlags()
         {
@@ -1064,11 +1108,24 @@ namespace FreePressIde.Fdcl.AutoCAD
                 if (timedOut)
                 {
                     FdclSession.Log("宿主 " + timeout + "ms 没有回执（" + cmd + "），断开这个宿主");
-                    // 拆管道：读线程里阻塞中的 ReadLine 会抛异常退出，不会一直挂着
-                    try { if (form.Req != null) form.Req.Dispose(); } catch { }
+                    // 先标记关闭，再扔到后台拆管道、杀进程。
+                    // 绝不能在 CAD 主线程上 Dispose 一个还有阻塞读挂着的管道：那个读在等宿主回话，
+                    // Dispose 会陪着一起等，CAD 就此冻住（这就是用户遇到的「卡死」）。
                     try { form.Closed = true; } catch { }
+                    var req = form.Req;
+                    form.Req = null;
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        try { if (req != null) req.Dispose(); } catch { }
+                    });
                     if (form.Warm) { try { ReleaseWarm(true); } catch { } }
-                    else { try { if (form.Process != null && !form.Process.HasExited) form.Process.Kill(); } catch { } }
+                    else
+                    {
+                        ThreadPool.QueueUserWorkItem(delegate
+                        {
+                            try { if (form.Process != null && !form.Process.HasExited) form.Process.Kill(); } catch { }
+                        });
+                    }
                     return null;
                 }
             }
@@ -1388,4 +1445,3 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
     }
 }
-

@@ -182,7 +182,7 @@ Write-Host ''
 $__dllVerScript = 'D:\FreePressProjects\BuildScripts\Set-DllVersion.ps1'
 if (Test-Path -LiteralPath $__dllVerScript) {
     . $__dllVerScript
-    Set-DllVersion -Path @("$root\bin\Release","$ideDir","$ideDir\net8","$ideDir\cad\zwcad","$ideDir\cad\gstarcad") -Name @('FreePressIde.Fdcl.dll') -Recurse
+    Set-DllVersion -Path @("$root\bin\Release","$ideDir","$ideDir\net8","$ideDir\nx","$ideDir\cad\zwcad","$ideDir\cad\gstarcad") -Name @('FreePressIde.Fdcl*.dll','FreeFdclHost.exe') -Recurse
 } else {
     Write-Host ('[版本] 找不到 ' + $__dllVerScript + '，跳过版本号写入') -ForegroundColor Yellow
 }

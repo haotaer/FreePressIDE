@@ -127,6 +127,15 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
     }
 
+        /// <summary>(fdcl:diag) —— 卡住时看一眼 CAD 的命令状态与待发事件数。</summary>
+        [LispFunction("fdcl:diag")]
+        public static ResultBuffer UiDiag(ResultBuffer args)
+        {
+            string text = FdclIpc.Diagnose();
+            Lisp.Write("\n[Fdcl] " + text);
+            return Lisp.ToStr(text);
+        }
+
         // ---------------- 建窗口 ----------------
 
         /// <summary>
@@ -1595,7 +1604,10 @@ namespace FreePressIde.Fdcl.AutoCAD
             if (string.IsNullOrEmpty(handler)) return;
             try
             {
-                FdclSession.DispatchEvent(handler, form.Key + "/" + form.Dialog.Name, null);
+                // 这里十有八九正处在 LISP 执行中（ui-show 里的 init、进程内控件的事件），
+                // 绝不能就地 SendStringToExecute：那会把命令文本塞进 LISP 的输入流，
+                // 之后 CAD 一直认为 LISP 在跑，所有点击都被挡。统一交给空闲泵。
+                FdclIpc.Post(handler, form.Key + "/" + form.Dialog.Name, null);
             }
             catch (Exception ex)
             {
