@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 #  FreePressIDE 完整编译 + 部署（net9.0-windows 通用 IDE + C# 调试）
 #  模式 1: 仅编译（Debug）
 #  模式 2: 发布 + 部署到 D:\FreePressIDE（默认；该目录在 FreePress 仓库之外）
@@ -123,7 +123,7 @@ try {
         if (Test-Path -LiteralPath $docsSrc) {
             $docsDst = Join-Path $TargetDir 'docs'
             New-Item -ItemType Directory -Force -Path $docsDst | Out-Null
-            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'ODCL-COMPAT-FUNCTIONS.md', 'OPENDCL-COMPAT.md', 'THIRD-PARTY-NOTICES.md', 'IDE-DCL-函数资料.md', 'PROJECT-MGMT-2026-12-09.md', 'PROJECT-MGMT-2.0-2026-12-09.md', 'FDCL-BINARY-2026-12-09.md')) {
+            foreach ($docName in @('USER-GUIDE.html', 'USER-GUIDE.md', 'THEMING.md', 'DEBUGGING.md', 'FLOW-CHECK.md', 'CPP-DEV-GUIDE.md', 'FDCL-GUIDE.md', 'FDCL-UI-API.md', 'FDCL-CAD-API.md', 'FDCL-MIGRATION.md', 'ODCL-COMPAT-FUNCTIONS.md', 'IDE-LISP-补全与诊断.md', 'OPENDCL-COMPAT.md', 'THIRD-PARTY-NOTICES.md', 'IDE-DCL-函数资料.md', 'PROJECT-MGMT-2026-12-09.md', 'PROJECT-MGMT-2.0-2026-12-09.md', 'FDCL-BINARY-2026-12-09.md')) {
                 $docSrc = Join-Path $docsSrc $docName
                 if (Test-Path -LiteralPath $docSrc) {
                     Copy-Item -LiteralPath $docSrc -Destination $docsDst -Force
@@ -187,4 +187,5 @@ if (Test-Path -LiteralPath $__dllVerScript) {
     Write-Host ('[版本] 找不到 ' + $__dllVerScript + '，跳过版本号写入') -ForegroundColor Yellow
 }
 Complete-Build (-not $script:FreePressBuildFail) $summary
+
 

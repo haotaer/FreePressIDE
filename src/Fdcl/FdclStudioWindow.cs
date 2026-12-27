@@ -1254,6 +1254,7 @@ namespace FreePressIde.Fdcl
                 case FdclControlType.CheckBox: return "checkbox";
                 case FdclControlType.RadioButton: return "radio";
                 case FdclControlType.Slider: return "slider";
+                case FdclControlType.ScrollBar: return "scrollbar";
                 case FdclControlType.ProgressBar: return "progress";
                 case FdclControlType.DatePicker: return "date";
                 case FdclControlType.Image: return "image";

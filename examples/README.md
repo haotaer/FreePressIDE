@@ -167,6 +167,23 @@ FDCADXREF     ; 外部参照列表；设置 FDCL_XREF_FILE 后演示附着/拆�
 `fdcl-all-controls.lsp` 用 `FDC` 一次铺出 61 类控件；`FDCB` 只构建不显示，
 用于确认运行时、主题和属性解析是否正常。控件清单与属性速查在文件头注释里。
 
+## 4.5 `FDCLEXT`（扩展能力：真实滚动条 + 图层批量状态 + 图形范围）
+
+```lisp
+(load "fdcl-extension-tour.lsp")
+FDCLEXT       ; 纵向/横向 ScrollBar（事件 scroll，实时回显取值）、
+              ; 按模式批量打开/关闭/冻结/解冻图层、读取模型空间范围
+```
+
+覆盖本轮新增能力：
+
+- `"scrollbar"` 控件（`orientation=Vertical|Horizontal`、`minimum/maximum/value/smallchange/largechange/viewportsize`，事件 `scroll`）；
+- `fdcl:cad-layer-state`：通配/逗号列表批量状态切换，返回实际变更图层数（不冻结当前层与 `"0"` 层）；
+- `fdcl:cad-extents`：返回 `(minx miny maxx maxy)`，空图返回 `nil`。
+
+从 OpenDCL 迁过来的工程可先用 `tools\fdcl-migrate.ps1` 做体检与函数名规范化，
+步骤与对照表见 `docs\FDCL-MIGRATION.md`。
+
 ## 5. 常见问题
 
 - `load_dialog` 返回负数：`.dcl` 不在支持路径，或 `findfile` 找不到。

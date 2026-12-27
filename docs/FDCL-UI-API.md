@@ -88,7 +88,7 @@
 ## 控件类型（`fdcl:ui-add` 的第二个参数）
 
 `button` `label` `textbox` `numeric` `password` `richtext` `combobox` `listbox` `checkedlist`
-`listview` `tree` `grid` `checkbox` `radio` `slider` `progress` `date` `image` `separator`
+`listview` `tree` `grid` `checkbox` `radio` `slider` `scrollbar` `progress` `date` `image` `separator`
 `group` `tab` `spacer`
 
 ### 扩展类型（大小写不敏感，可带别名）
@@ -97,6 +97,7 @@
 | --- | --- |
 | 输入 | `autocomplete`（自动补全）、`time`（时间选择）、`color`（颜色）、`file`（文件）、`folder`（文件夹）、`font`（字体） |
 | 选择 | `togglebutton` / `switch`、`rating`、`calendar`、`checkedlist`（项自带复选框） |
+| 滚动 | `scrollbar`（真实滚动条：`orientation=Vertical`\|`Horizontal`，属性 `minimum` `maximum` `value` `smallchange` `largechange` `viewportsize`，事件 `scroll`；ODCL 控件类型 11 也映射到它） |
 | 按钮 | `imagebutton`、`link` / `hyperlink`、`splitbutton` |
 | 装饰 | `textblock`、`badge`、`icon`（固定尺寸图标） |
 | 容器 | `card`、`expander`、`scrollviewer`、`canvas` |

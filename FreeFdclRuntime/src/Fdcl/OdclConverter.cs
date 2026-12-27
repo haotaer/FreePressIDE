@@ -195,6 +195,8 @@ namespace FreePressIde.Fdcl
                 case "toggle": return FdclControlType.CheckBox;
                 case "radio_button": return FdclControlType.RadioButton;
                 case "slider": return FdclControlType.Slider;
+                case "scrollbar":
+                case "scroll_bar": return FdclControlType.ScrollBar;
                 case "button": return FdclControlType.Button;
                 case "image_button": return FdclControlType.ImageButton;
                 case "text": return FdclControlType.Label;

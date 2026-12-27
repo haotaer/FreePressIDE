@@ -142,7 +142,7 @@ FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
 | 8 | OptionButton | RadioButton | 26 | ListView | ListView |
 | 9 | ComboBox | ComboBox | 27 | BlockList | ListBox |
 | 10 | ListBox | ListBox | 28 | OptionList | ListBox |
-| 11 | ScrollBar | Slider | 29 | ActiveX | Label（占位） |
+| 11 | ScrollBar | ScrollBar（真实滚动条） | 29 | ActiveX | Label（占位） |
 | 12 | Slider | Slider | 30 | DwgList | ListBox |
 | 13 | PictureBox | Image | 31 | Animation | Image |
 | 14 | TabStrip | TabControl | 32 | ImageComboBox | ComboBox |
@@ -152,7 +152,7 @@ FdclSession / FdclUiBuilder / OdclArchiveReader / OdclPictures（真正干活）
 | 18 | ProgressBar | ProgressBar | 36 | FileExplorer | FilePicker |
 
 说明：
-- ScrollBar 用 Slider 渲染（值域与事件可用，外观是滑块）；17/34 只作分隔线；
+- ScrollBar(11) 已是真实滚动条控件（横向/纵向、值域、SmallChange/LargeChange/ViewportSize、Scroll 事件）；12/21 仍映射 Slider；17/34 只作分隔线；
 - ActiveX(29) 只给占位，`dcl-AxControl-*` 系列返回 `nil`；
 - DwgPreview(25)/BlockView(22)/SlideView(23)/Hatch(35) 只显示项目图片表里的位图，不做 DWG 实时预览。
 
@@ -425,7 +425,7 @@ akz 容器格式（实测，`OdclBinary` 双向支持）：
    `DragnDropToAutoCAD` 是通知，图元写入仍由 LISP 完成；Paint 是重绘通知而非 LISP 直接绘制。
 5. **`OnCancelClose` 默认仍是通知**：`SendStringToExecute` 异步拿不到返回值；
    宿主可设置 `FdclFormHost.CloseGuard` 做同步拦截（返回 false 取消关闭）。
-6. **滚动条控件(11)** 用 Slider 近似，不支持真正滚动条语义。
+6. **滚动条控件(11)** 已升级为真实 WPF `ScrollBar`（`orientation`/`minimum`/`maximum`/`value`/`smallchange`/`largechange`/`viewportsize`，读写走通用 `RangeBase` 通路，`scroll` 事件真实派发），不再用 Slider 近似。
 7. **MetaFile/EMF 图片**（type=2/3）：能识别类型，不解析（无法安全跳过变长数据）。
 8. **项目图片表里 bitmap 之外的格式**：遇到就停止解析后续图片，并写 `PictureWarnings`。
 9. **主题**：只在 `.odcl` 没写颜色时生效；写死了颜色就按文件来（这是刻意行为）。
@@ -440,11 +440,11 @@ CAD 里执行 `(fdcl:selftest)`，或命令行：
 tools\ui-preview\bin\Release\net48\UiPreview.exe selftest
 ```
 
-会依次打印 0–24 节：启动注入、LISP 原语、DCL 解析、WPF 构建、参数语义、主题、动态 API、
+会依次打印 0–25 节：启动注入、LISP 原语、DCL 解析、WPF 构建、参数语义、主题、动态 API、
 dcl 覆盖（第 7 节：`table=884/884`、`covered=884/884`、`fdcl-* aliases=891`）、真实 odcl 解析、
 图片表与图标、项目导入导出、事件覆盖、键位绑定、自启动安装、宿主属性设置、
 动态状态层、CAD 互动（19–21）、IPC 常驻读线程（22）、Control 属性访问器（23）、
-顶层全局函数（24：`table=34/34 registered=34/34`、版本 9.2/9.2.0.0、缇换算往返、OLE 颜色、焦点记录）。
+顶层全局函数（24：`table=34/34 registered=34/34`、版本 9.2/9.2.0.0、缇换算往返、OLE 颜色、焦点记录）、扩展能力（25：真实 ScrollBar 控件属性/取值/夹紧 + `fdcl:cad-layer-state` / `fdcl:cad-extents` 参数与空文档安全）。
 
 第 13 节（自启动）依赖 CAD 宿主，在 `UiPreview.exe selftest` 下会打印 `skip：非 CAD 进程`；
 要在 CAD 里看真实值，命令行执行 `FDCLTEST` 或 `(fdcl:selftest)`。

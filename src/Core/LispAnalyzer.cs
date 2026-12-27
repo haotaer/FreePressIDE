@@ -956,6 +956,19 @@ namespace FreePress.Debugger.Core
                     return;
                 }
 
+                // FDCL 面：fdcl:* 是运行时扩展函数，给最接近的真实名字
+                if (LispFunctionDatabase.IsFdclName(head))
+                {
+                    IList<string> fdclGuesses = LispFunctionDatabase.Instance.SuggestFdcl(head, 3);
+                    string fdclSuggestion = fdclGuesses.Count > 0
+                        ? "是否想写：" + string.Join(" / ", fdclGuesses) + "？"
+                        : "FDCL 函数名形如 fdcl:ui-show、fdcl:cad-add-line；检查拼写，或确认已加载 FDCL 运行时。";
+                    result.UnknownFunctions.Add(head);
+                    AddSemantic(result, DiagnosticSeverity.Warning, "LSP107",
+                        "未知的 FDCL 函数：" + head, headNode, fdclSuggestion, head);
+                    return;
+                }
+
                 AddUnknown(result, headNode, head, false);
             }
 

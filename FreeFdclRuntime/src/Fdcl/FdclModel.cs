@@ -45,6 +45,7 @@ namespace FreePressIde.Fdcl
         SplitButton,     // 分割按钮
         // 数值
         Slider,          // 滑块（hc:Slider）
+        ScrollBar,       // 滚动条（横向/纵向，真实 ScrollBar 语义）
         ProgressBar,     // 进度条（hc:ProgressBar）
         Rating,          // 评分控件（hc:Rate）
         // 日期时间

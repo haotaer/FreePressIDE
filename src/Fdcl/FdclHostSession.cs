@@ -32,5 +32,13 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             // 设计器/预览没有 CAD 侧的表单登记表
         }
+
+        /// <summary>最近聚焦的控件（预览模式下只记录，不参与 CAD 侧 dcl-GetFocus）。</summary>
+        public static string LastFocusKey;
+
+        public static void SetFocus(string formPath, string key)
+        {
+            LastFocusKey = string.IsNullOrEmpty(key) ? null : ((formPath ?? string.Empty) + "#" + key);
+        }
     }
 }

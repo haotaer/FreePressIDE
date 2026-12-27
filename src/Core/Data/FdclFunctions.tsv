@@ -1,0 +1,183 @@
+name	signature	returnType	category	minArgs	maxArgs	description	parameters	descriptionZh	parametersZh	example	returnZh
+fdcl-Form-BindKey	(fdcl-Form-BindKey "项目/表单" "键" "目标" ["键" "目标" ...])	Value	FDCL · 表单	3	-1	Bind extra keys on an open form.		给已打开的表单追加键位：任意键盘键 / ctrl+组合 / 鼠标键			
+fdcl-Form-Keys	(fdcl-Form-Keys "项目/表单")	Value	FDCL · 其他	1	1	FDCL built-in — ("escape=cancel" "mmb=ok" …)，无绑定时 nil。		("escape=cancel" "mmb=ok" …)，无绑定时 nil。			
+fdcl-Form-SetIcon	(fdcl-Form-SetIcon "项目/表单" "C:\\logo.ico")	Value	FDCL · 其他	2	2	FDCL built-in — T/nil 运行时改标题栏图标。ODCL 的图标只能来自项目图片表（属性 135），原版没有 SetIcon， 这里给出 fdcl 专有入口；表单没打开时只记录，下次 Show 时用（写入表单的 Icon 属性）。		T/nil 运行时改标题栏图标。ODCL 的图标只能来自项目图片表（属性 135），原版没有 SetIcon， 这里给出 fdcl 专有入口；表单没打开时只记录，下次 Show 时用（写入表单的 Icon 属性）。			
+fdcl:cad-add-arc	(fdcl:cad-add-arc cx cy 半径 起始角 终止角 [图层])	Value	FDCL · CAD	5	6	FDCL built-in — 圆弧（角度为度、逆时针；跨 0° 自动展开，起止相同视为 360°），返回新句柄		圆弧（角度为度、逆时针；跨 0° 自动展开，起止相同视为 360°），返回新句柄			
+fdcl:cad-add-circle	(fdcl:cad-add-circle cx cy r)	Value	FDCL · CAD	3	3	FDCL built-in — 画圆，返回新句柄		画圆，返回新句柄			
+fdcl:cad-add-dimaligned	(fdcl:cad-add-dimaligned x1 y1 x2 y2 尺寸线x 尺寸线y [文字])	Value	FDCL · CAD	6	7	FDCL built-in — 对齐标注，返回新句柄		对齐标注，返回新句柄			
+fdcl:cad-add-dimlinear	(fdcl:cad-add-dimlinear x1 y1 x2 y2 尺寸线x 尺寸线y [旋转角度=0] [文字])	Value	FDCL · CAD	6	8	FDCL built-in — 线性（旋转）标注，返回新句柄；使用当前标注样式，`文字` 省略按样式默认		线性（旋转）标注，返回新句柄；使用当前标注样式，`文字` 省略按样式默认			
+fdcl:cad-add-dimradial	(fdcl:cad-add-dimradial cx cy 半径 角度 [引线长=半径×0.5] [文字])	Value	FDCL · CAD	4	6	FDCL built-in — 半径标注（圆心 + 角度决定圆上点），返回新句柄		半径标注（圆心 + 角度决定圆上点），返回新句柄			
+fdcl:cad-add-ellipse	(fdcl:cad-add-ellipse cx cy 长半轴 短长比 [旋转角=0] [图层])	Value	FDCL · CAD	4	6	FDCL built-in — 椭圆（短长比 = 短半轴/长半轴，取值 `(0,1]`），返回新句柄		椭圆（短长比 = 短半轴/长半轴，取值 `(0,1]`），返回新句柄			
+fdcl:cad-add-line	(fdcl:cad-add-line x1 y1 x2 y2)	Value	FDCL · CAD	4	4	FDCL built-in — 在模型空间画直线，返回新句柄		在模型空间画直线，返回新句柄			
+fdcl:cad-add-mtext	(fdcl:cad-add-mtext x y "内容" [字高=2.5] [宽度=0] [图层])	Value	FDCL · CAD	3	6	FDCL built-in — 多行文字，返回新句柄		多行文字，返回新句柄			
+fdcl:cad-add-point	(fdcl:cad-add-point x y [z | 图层] [图层])	Value	FDCL · CAD	2	5	FDCL built-in — 新点对象句柄。		新点对象句柄。			
+fdcl:cad-add-polyline	(fdcl:cad-add-polyline '("0,0" "10,0" "10,10") [闭合=T/nil] [图层])	Value	FDCL · CAD	1	3	FDCL built-in — 轻量多段线（点串也可是换行/`|` 分隔的字符串），至少 2 点，返回新句柄		轻量多段线（点串也可是换行/`|` 分隔的字符串），至少 2 点，返回新句柄			
+fdcl:cad-add-text	(fdcl:cad-add-text x y "内容" [字高] [图层])	Value	FDCL · CAD	3	5	FDCL built-in — 单行文字，字高默认 2.5，返回新句柄		单行文字，字高默认 2.5，返回新句柄			
+fdcl:cad-attrib-set	(fdcl:cad-attrib-set 块参照句柄 "TAG" "新值")	Value	FDCL · CAD	3	3	FDCL built-in — 按标记改块属性文字，返回 `T` / `nil`		按标记改块属性文字，返回 `T` / `nil`			
+fdcl:cad-attribs	(fdcl:cad-attribs 块参照句柄)	Value	FDCL · CAD	1	1	FDCL built-in — 块参照属性关联表 `(("TAG" "值") ...)` / `nil`		块参照属性关联表 `(("TAG" "值") ...)` / `nil`			
+fdcl:cad-block-create	(fdcl:cad-block-create "块名" [基点X=0] [基点Y=0])	Value	FDCL · CAD	1	3	FDCL built-in — 新建空块定义，返回 `T` / `nil`；`*` 开头的布局/匿名块名拒绝		新建空块定义，返回 `T` / `nil`；`*` 开头的布局/匿名块名拒绝			
+fdcl:cad-block-delete	(fdcl:cad-block-delete "块名")	Value	FDCL · CAD	1	1	FDCL built-in — 删除未被引用的块定义，返回 `T` / `nil`；布局块与被参照块拒绝		删除未被引用的块定义，返回 `T` / `nil`；布局块与被参照块拒绝			
+fdcl:cad-block-entities	(fdcl:cad-block-entities "块名")	Value	FDCL · CAD	1	1	FDCL built-in — 块定义内实体句柄列表；空块或块不存在返回 `nil`		块定义内实体句柄列表；空块或块不存在返回 `nil`			
+fdcl:cad-block-info	(fdcl:cad-block-info "块名")	Value	FDCL · CAD	1	1	FDCL built-in — 关联表：`name` `base`（基点）`entities`（实体数）`attribdefs`（属性定义数）`layout` `anonymous` `hasattribs` `contents`（定义内图元类型清单，逗号分隔）		关联表：`name` `base`（基点）`entities`（实体数）`attribdefs`（属性定义数）`layout` `anonymous` `hasattribs` `contents`（定义内图元类型清单，逗号分隔）			
+fdcl:cad-block-rename	(fdcl:cad-block-rename "旧名" "新名")	Value	FDCL · CAD	2	2	FDCL built-in — 重命名块定义（布局块/外部参照/`*` 开头/重名拒绝），返回 `T` / `nil`		重命名块定义（布局块/外部参照/`*` 开头/重名拒绝），返回 `T` / `nil`			
+fdcl:cad-blocks	(fdcl:cad-blocks)	Value	FDCL · CAD	0	0	FDCL built-in — 块定义名列表		块定义名列表			
+fdcl:cad-command	(fdcl:cad-command "_.LINE 0,0 100,0 ")	Value	FDCL · CAD	1	1	FDCL built-in — 把命令串送到 CAD 命令行执行		把命令串送到 CAD 命令行执行			
+fdcl:cad-copy	(fdcl:cad-copy 句柄|句柄表 dx dy [dz])	Value	FDCL · CAD	3	4	FDCL built-in — 新实体句柄列表 / nil。		新实体句柄列表 / nil。			
+fdcl:cad-dimstyles	(fdcl:cad-dimstyles)	Value	FDCL · CAD	0	0	FDCL built-in — 标注样式名列表		标注样式名列表			
+fdcl:cad-docs	(fdcl:cad-docs)	Value	FDCL · CAD	0	0	FDCL built-in — 已打开图形名列表		已打开图形名列表			
+fdcl:cad-echo	(fdcl:cad-echo "文本")	Value	FDCL · CAD	1	1	FDCL built-in — 写到命令行历史		写到命令行历史			
+fdcl:cad-entities	(fdcl:cad-entities ["过滤"])	Value	FDCL · CAD	0	1	FDCL built-in — 直接枚举模型空间实体句柄，不弹交互		直接枚举模型空间实体句柄，不弹交互			
+fdcl:cad-entity	(fdcl:cad-entity "句柄")	Value	FDCL · CAD	1	1	FDCL built-in — 实体信息关联表：`handle` `type` `layer` `color` `linetype` `visible` `extents`；按类型附带 `text` `height` `width` `position` `rotation`（度）`name` `scale` `start` `end` `length` `center` `radius`；多段线 `closed` `vertices` `length`、圆弧 `center` `radius` `startangle` `endangle` `length`、点 `position`、块属性 `tag` `text`、椭圆 `center` `ratio` `majorradius`		实体信息关联表：`handle` `type` `layer` `color` `linetype` `visible` `extents`；按类型附带 `text` `height` `width` `position` `rotation`（度）`name` `scale` `start` `end` `length` `center` `radius`；多段线 `closed` `vertices` `length`、圆弧 `center` `radius` `startangle` `endangle` `length`、点 `position`、块属性 `tag` `text`、椭圆 `center` `ratio` `majorradius`			
+fdcl:cad-entity-bounds	(fdcl:cad-entity-bounds "句柄")	Value	FDCL · CAD	1	1	FDCL built-in — 实体包围盒 `"minx,miny,maxx,maxy"`；非图形实体/无范围返回 `nil`		实体包围盒 `"minx,miny,maxx,maxy"`；非图形实体/无范围返回 `nil`			
+fdcl:cad-entity-delete	(fdcl:cad-entity-delete "句柄")	Value	FDCL · CAD	1	1	FDCL built-in — 删除单个或多个（传句柄表 `'("h1" "h2")`），返回删除个数		删除单个或多个（传句柄表 `'("h1" "h2")`），返回删除个数			
+fdcl:cad-entity-set	(fdcl:cad-entity-set "句柄" "属性" "值")	Value	FDCL · CAD	3	3	FDCL built-in — 改属性：`layer` `color`（ACI 0–256 或 `ByLayer`/`ByBlock`）`linetype` `visible` `text` `position`（`"x,y[,z]"`）`height` `rotation`（度）`radius` `start` `end` `scale`；扩展：`closed`（多段线闭合）`width`（MText 宽度）`startangle` / `endangle`（圆弧起止角，度）		改属性：`layer` `color`（ACI 0–256 或 `ByLayer`/`ByBlock`）`linetype` `visible` `text` `position`（`"x,y[,z]"`）`height` `rotation`（度）`radius` `start` `end` `scale`；扩展：`closed`（多段线闭合）`width`（MText 宽度）`startangle` / `endangle`（圆弧起止角，度）			
+fdcl:cad-explode	(fdcl:cad-explode "句柄" [删除原对象=T/nil，默认 T])	Value	FDCL · CAD	1	3	FDCL built-in — 分解实体并把子图元追加到原属主空间/块定义，返回子图元句柄列表；无用子图元时返回 `nil` 且不删除原对象		分解实体并把子图元追加到原属主空间/块定义，返回子图元句柄列表；无用子图元时返回 `nil` 且不删除原对象			
+fdcl:cad-extents	(fdcl:cad-extents)	Value	FDCL · CAD	0	0	FDCL built-in — 模型空间范围 `(minx miny maxx maxy)`；没有可量取实体时返回 `nil`		模型空间范围 `(minx miny maxx maxy)`；没有可量取实体时返回 `nil`			
+fdcl:cad-find	(fdcl:cad-find ["type=类型"] ["layer=模式"] ["text=内容"] ["color=号"] ...)	Value	FDCL · CAD	0	-1	Find entities by filters and return handle list.		按条件过滤查找实体，返回句柄列表			
+fdcl:cad-geom-angle	(fdcl:cad-geom-angle x1 y1 x2 y2)	Value	FDCL · CAD	4	4	FDCL built-in — 点1指向点2的方向角（实数，度，逆时针 0–360）；两点重合返回 `nil`		点1指向点2的方向角（实数，度，逆时针 0–360）；两点重合返回 `nil`			
+fdcl:cad-geom-dist	(fdcl:cad-geom-dist x1 y1 x2 y2)	Value	FDCL · CAD	4	4	FDCL built-in — 两点距离（实数）		两点距离（实数）			
+fdcl:cad-geom-mid	(fdcl:cad-geom-mid x1 y1 x2 y2)	Value	FDCL · CAD	4	4	FDCL built-in — 两点中点，返回 `"x,y,z"`		两点中点，返回 `"x,y,z"`			
+fdcl:cad-geom-polar	(fdcl:cad-geom-polar x y 角度 距离)	Value	FDCL · CAD	4	4	FDCL built-in — 极坐标点，返回 `"x,y,z"`（角度为度）		极坐标点，返回 `"x,y,z"`（角度为度）			
+fdcl:cad-getint	(fdcl:cad-getint "输入整数")	Value	FDCL · CAD	1	1	FDCL built-in — 返回整数；取消返回 `nil`		返回整数；取消返回 `nil`			
+fdcl:cad-getpoint	(fdcl:cad-getpoint "拾取点")	Value	FDCL · CAD	1	1	FDCL built-in — 返回 `"x,y,z"`；取消返回 `nil`		返回 `"x,y,z"`；取消返回 `nil`			
+fdcl:cad-getreal	(fdcl:cad-getreal "输入数值")	Value	FDCL · CAD	1	1	FDCL built-in — 返回实数；取消返回 `nil`		返回实数；取消返回 `nil`			
+fdcl:cad-getstring	(fdcl:cad-getstring "提示")	Value	FDCL · CAD	1	1	FDCL built-in — 用户输入字符串；取消返回 `nil`		用户输入字符串；取消返回 `nil`			
+fdcl:cad-info	(fdcl:cad-info)	Value	FDCL · CAD	0	0	FDCL built-in — 当前图档信息关联表：`name` `path` `dwgname` `dwgprefix` `version` `product` `layer` `units` `docs` `entities` `extents`（`"minx,miny,maxx,maxy"`）		当前图档信息关联表：`name` `path` `dwgname` `dwgprefix` `version` `product` `layer` `units` `docs` `entities` `extents`（`"minx,miny,maxx,maxy"`）			
+fdcl:cad-insert	(fdcl:cad-insert "块名" x y [缩放] [旋转角度])	Value	FDCL · CAD	3	5	FDCL built-in — 插入块参照，返回新句柄；块不存在返回 `nil`		插入块参照，返回新句柄；块不存在返回 `nil`			
+fdcl:cad-layer-create	(fdcl:cad-layer-create "名称" [颜色号] [线型])	Value	FDCL · CAD	1	3	FDCL built-in — 新建图层，已存在返回 `T`		新建图层，已存在返回 `T`			
+fdcl:cad-layer-current	(fdcl:cad-layer-current "名称")	Value	FDCL · CAD	1	1	FDCL built-in — 设为当前图层（`CLAYER`）		设为当前图层（`CLAYER`）			
+fdcl:cad-layer-delete	(fdcl:cad-layer-delete "名称")	Value	FDCL · CAD	1	1	FDCL built-in — 删除空图层（`"0"` 与当前图层拒绝）		删除空图层（`"0"` 与当前图层拒绝）			
+fdcl:cad-layer-info	(fdcl:cad-layer-info "图层名")	Value	FDCL · CAD	1	1	FDCL built-in — 关联表：`name` `on` `off` `frozen` `locked` `color` `linetype` `plottable`		关联表：`name` `on` `off` `frozen` `locked` `color` `linetype` `plottable`			
+fdcl:cad-layer-rename	(fdcl:cad-layer-rename "旧名" "新名")	Value	FDCL · CAD	2	2	FDCL built-in — 重命名图层（`"0"` 拒绝、非法字符/重名拒绝），返回 `T` / `nil`		重命名图层（`"0"` 拒绝、非法字符/重名拒绝），返回 `T` / `nil`			
+fdcl:cad-layer-set	(fdcl:cad-layer-set "名称" "属性" "值")	Value	FDCL · CAD	3	3	FDCL built-in — 改属性：`on`/`off` `frozen` `locked` `color` `linetype` `plottable`		改属性：`on`/`off` `frozen` `locked` `color` `linetype` `plottable`			
+fdcl:cad-layer-state	(fdcl:cad-layer-state "图层名或通配模式" "on|off|freeze|thaw|lock|unlock")	Value	FDCL · CAD	2	2	FDCL built-in — 实际变更的图层数（整数） 批量设置图层状态：支持逗号分隔与通配（如 "WALL*,DOOR*"、"*"）； 当前图层与图层 "0" 不会被冻结，图层 "0" 不会被锁定（CAD 本身不允许）；单个失败不影响其余图层。		实际变更的图层数（整数） 批量设置图层状态：支持逗号分隔与通配（如 "WALL*,DOOR*"、"*"）； 当前图层与图层 "0" 不会被冻结，图层 "0" 不会被锁定（CAD 本身不允许）；单个失败不影响其余图层。			
+fdcl:cad-layers	(fdcl:cad-layers)	Value	FDCL · CAD	0	0	FDCL built-in — 图层表：每项 `(名称 启用 frozen locked 颜色号 线型名)`（启用/冻结/锁定用 `"1"`/`"0"`）		图层表：每项 `(名称 启用 frozen locked 颜色号 线型名)`（启用/冻结/锁定用 `"1"`/`"0"`）			
+fdcl:cad-layout	(fdcl:cad-layout)	Value	FDCL · CAD	0	0	FDCL built-in — 读当前布局名（`CTAB`）		读当前布局名（`CTAB`）			
+fdcl:cad-layouts	(fdcl:cad-layouts)	Value	FDCL · CAD	0	0	FDCL built-in — 布局名列表（含 `Model`）		布局名列表（含 `Model`）			
+fdcl:cad-linetype-load	(fdcl:cad-linetype-load "线型名" "acadiso.lin 路径")	Value	FDCL · CAD	2	2	FDCL built-in — 从线型文件加载线型，返回 `T` / `nil`		从线型文件加载线型，返回 `T` / `nil`			
+fdcl:cad-linetypes	(fdcl:cad-linetypes)	Value	FDCL · CAD	0	0	FDCL built-in — 线型名列表		线型名列表			
+fdcl:cad-lisp	(fdcl:cad-lisp "(setvar \"CLAYER\" \"0\")")	Value	FDCL · CAD	1	1	FDCL built-in — 在 CAD 里求值 AutoLISP 表达式		在 CAD 里求值 AutoLISP 表达式			
+fdcl:cad-mirror	(fdcl:cad-mirror 句柄|句柄表 x1 y1 x2 y2 [是否删除原对象=T/nil，默认 nil])	Value	FDCL · CAD	5	7	FDCL built-in — 镜像生成的新句柄列表 / nil。		镜像生成的新句柄列表 / nil。			
+fdcl:cad-move	(fdcl:cad-move 句柄|句柄表 dx dy [dz])	Value	FDCL · CAD	3	4	FDCL built-in — 移动成功个数 / nil。		移动成功个数 / nil。			
+fdcl:cad-open	(fdcl:cad-open "完整路径.dwg")	Value	FDCL · CAD	1	1	FDCL built-in — 在 CAD 中打开已有图形，返回 `T` / `nil`		在 CAD 中打开已有图形，返回 `T` / `nil`			
+fdcl:cad-pick	(fdcl:cad-pick "选择对象")	Value	FDCL · CAD	1	1	FDCL built-in — 点选单个实体，返回句柄字符串；取消返回 `nil`		点选单个实体，返回句柄字符串；取消返回 `nil`			
+fdcl:cad-regen	(fdcl:cad-regen)	Value	FDCL · CAD	0	0	FDCL built-in — 执行 `REGEN`		执行 `REGEN`			
+fdcl:cad-replace-text	(fdcl:cad-replace-text "旧" "新" [类型过滤=TEXT,MTEXT] [图层过滤])	Value	FDCL · CAD	2	4	FDCL built-in — 模型空间文字批量替换（子串、区分大小写），返回替换的实体数；未命中返回 `nil`		模型空间文字批量替换（子串、区分大小写），返回替换的实体数；未命中返回 `nil`			
+fdcl:cad-rotate	(fdcl:cad-rotate 句柄|句柄表 基点X 基点Y 角度)	Value	FDCL · CAD	4	4	FDCL built-in — 旋转成功个数 / nil（角度为度，逆时针）。		旋转成功个数 / nil（角度为度，逆时针）。			
+fdcl:cad-save	(fdcl:cad-save)	Value	FDCL · CAD	0	0	FDCL built-in — 对已有文件名的图形执行 `QSAVE`；新图未保存返回 `nil`		对已有文件名的图形执行 `QSAVE`；新图未保存返回 `nil`			
+fdcl:cad-saveas	(fdcl:cad-saveas "路径.dwg")	Value	FDCL · CAD	1	1	FDCL built-in — 当前图形另存为（无扩展名补 `.dwg`，目录不存在返回 `nil`），返回 `T` / `nil`		当前图形另存为（无扩展名补 `.dwg`，目录不存在返回 `nil`），返回 `T` / `nil`			
+fdcl:cad-scale	(fdcl:cad-scale 句柄|句柄表 基点X 基点Y 比例)	Value	FDCL · CAD	4	4	FDCL built-in — 缩放成功个数 / nil（比例 &gt; 0）。		缩放成功个数 / nil（比例 &gt; 0）。			
+fdcl:cad-select	(fdcl:cad-select)	Value	FDCL · CAD	0	0	FDCL built-in — 交互选择，返回句柄列表；取消或无对象返回 `nil`		交互选择，返回句柄列表；取消或无对象返回 `nil`			
+fdcl:cad-select-polygon	(fdcl:cad-select-polygon '("0,0" "100,0" "100,100" "0,100") ["window"|"crossing"] [类型过滤])	Value	FDCL · CAD	1	3	FDCL built-in — 句柄列表 / nil（至少 3 个顶点）。		句柄列表 / nil（至少 3 个顶点）。			
+fdcl:cad-select-window	(fdcl:cad-select-window x1 y1 x2 y2 ["window"|"crossing"] [类型过滤])	Value	FDCL · CAD	4	6	FDCL built-in — 句柄列表 / nil 窗口选择（完全在框内）或窗交选择（穿过框也算）。		句柄列表 / nil 窗口选择（完全在框内）或窗交选择（穿过框也算）。			
+fdcl:cad-set-layer	(fdcl:cad-set-layer 句柄表 "图层名")	Value	FDCL · CAD	2	2	FDCL built-in — 批量改图层，返回实际改动数（未改动 nil）。		批量改图层，返回实际改动数（未改动 nil）。			
+fdcl:cad-setvar	(fdcl:cad-setvar "CLAYER" "0")	Value	FDCL · CAD	2	2	FDCL built-in — 写系统变量（能解析成数值的按数值传），返回 `T` / `nil`		写系统变量（能解析成数值的按数值传），返回 `T` / `nil`			
+fdcl:cad-switch	(fdcl:cad-switch "Drawing1.dwg")	Value	FDCL · CAD	1	1	FDCL built-in — 切换活动文档，返回 `T` / `nil`		切换活动文档，返回 `T` / `nil`			
+fdcl:cad-textstyles	(fdcl:cad-textstyles)	Value	FDCL · CAD	0	0	FDCL built-in — 文字样式名列表		文字样式名列表			
+fdcl:cad-undo	(fdcl:cad-undo "begin")	Value	FDCL · CAD	1	1	FDCL built-in — 撤销分组：`begin` / `end` / `mark` / `back`		撤销分组：`begin` / `end` / `mark` / `back`			
+fdcl:cad-var	(fdcl:cad-var "CLAYER")	Value	FDCL · CAD	1	1	FDCL built-in — 读系统变量；数字返回数值，其它返回字符串		读系统变量；数字返回数值，其它返回字符串			
+fdcl:cad-view	(fdcl:cad-view)	Value	FDCL · CAD	0	0	FDCL built-in — 当前视图关联表：`center`（`"x,y"`）`height` `width` `direction` `target` `perspective`		当前视图关联表：`center`（`"x,y"`）`height` `width` `direction` `target` `perspective`			
+fdcl:cad-view-set	(fdcl:cad-view-set 中心X 中心Y 视图高度 [视图宽度])	Value	FDCL · CAD	3	4	FDCL built-in — 设置当前视图中心与高度（不传宽度按原宽高比换算），返回 `T` / `nil`		设置当前视图中心与高度（不传宽度按原宽高比换算），返回 `T` / `nil`			
+fdcl:cad-xdata-clear	(fdcl:cad-xdata-clear 句柄 ["APPNAME"])	Value	FDCL · CAD	1	2	FDCL built-in — 清空全部或指定应用的扩展数据（幂等），返回 `T` / `nil`		清空全部或指定应用的扩展数据（幂等），返回 `T` / `nil`			
+fdcl:cad-xdata-get	(fdcl:cad-xdata-get 句柄 ["APPNAME"])	Value	FDCL · CAD	1	2	FDCL built-in — 读扩展数据，返回嵌套列表，每项 `(应用名 类型码 "值")`；不传应用名读全部，`1010` 点值序列化为 `"x,y,z"`；无数据返回 `nil`		读扩展数据，返回嵌套列表，每项 `(应用名 类型码 "值")`；不传应用名读全部，`1010` 点值序列化为 `"x,y,z"`；无数据返回 `nil`			
+fdcl:cad-xdata-set	(fdcl:cad-xdata-set 句柄 "APPNAME" 值1 [值2 ...])	Value	FDCL · CAD	2	-1	Write XData on an entity.		写扩展数据（XData），返回 T / nil			
+fdcl:cad-xref-attach	(fdcl:cad-xref-attach "dwg路径" ["块名"] x y [缩放=1] [旋转角度=0])	Value	FDCL · CAD	3	6	FDCL built-in — 附着外部参照（`块名` 省略取文件名），返回块参照句柄；文件不存在/块名已占用/`*` 开头返回 `nil`		附着外部参照（`块名` 省略取文件名），返回块参照句柄；文件不存在/块名已占用/`*` 开头返回 `nil`			
+fdcl:cad-xref-detach	(fdcl:cad-xref-detach "块名")	Value	FDCL · CAD	1	1	FDCL built-in — 拆离外部参照（要求已无块参照引用、非外部参照拒绝），返回 `T` / `nil`		拆离外部参照（要求已无块参照引用、非外部参照拒绝），返回 `T` / `nil`			
+fdcl:cad-xrefs	(fdcl:cad-xrefs)	Value	FDCL · CAD	0	0	FDCL built-in — 外部参照表：每项 `(块名 路径 叠加"1/0" 已卸载"1/0")`；没有外部参照返回 `nil`		外部参照表：每项 `(块名 路径 叠加"1/0" 已卸载"1/0")`；没有外部参照返回 `nil`			
+fdcl:cad-zoom	(fdcl:cad-zoom "extents")	Value	FDCL · CAD	1	1	FDCL built-in — 视图缩放：`extents` `all` `previous` `window x1 y1 x2 y2` `scale 2` `object 句柄`		视图缩放：`extents` `all` `previous` `window x1 y1 x2 y2` `scale 2` `object 句柄`			
+fdcl:callback-enabled	(fdcl:callback-enabled "处理函数")	Value	FDCL · 错误处理	1	1	Check whether a callback handler is still enabled.		查询回调处理函数是否仍处于启用状态			
+fdcl:clear-errors	(fdcl:clear-errors)	Value	FDCL · 错误处理	0	0	Clear recorded callback errors.		清空回调错误记录			
+fdcl:combo-addstring	(fdcl:combo-addstring "表单/控件" "文本")	Value	FDCL · 控件	1	2	Append an item to a ComboBox.		向 ComboBox 末尾追加一项，返回索引			
+fdcl:combo-clear	(fdcl:combo-clear "表单/控件")	Value	FDCL · 控件	1	1	Clear ComboBox items.		清空 ComboBox 选项			
+fdcl:combo-findstring	(fdcl:combo-findstring "表单/控件" "文本")	Value	FDCL · 控件	1	2	Find an item index in a ComboBox.		查找 ComboBox 项索引（不区分大小写），找不到返回 -1			
+fdcl:combo-getcursel	(fdcl:combo-getcursel "表单/控件")	Value	FDCL · 控件	1	1	Get selected index of a ComboBox.		读 ComboBox 当前选中索引			
+fdcl:combo-getebtext	(fdcl:combo-getebtext "表单/控件")	Value	FDCL · 控件	1	1	Get the edit-box text of a ComboBox.		读 ComboBox 编辑框文本			
+fdcl:combo-insertstring	(fdcl:combo-insertstring "表单/控件" "文本" [索引])	Value	FDCL · 控件	1	3	Insert an item into a ComboBox.		在指定位置插入一项，返回索引			
+fdcl:combo-setcursel	(fdcl:combo-setcursel "表单/控件" 索引)	Value	FDCL · 控件	1	2	Set selected index of a ComboBox.		设置 ComboBox 当前选中索引			
+fdcl:compat-info	(fdcl:compat-info)	Value	FDCL · 诊断	0	0	FDCL compatibility self-check info.		兼容层自检信息：当前错误显示设置、运行时版本等			
+fdcl:control-backcolor	(fdcl:control-backcolor "表单/控件" "颜色")	Value	FDCL · 控件	1	2	Set control background color.		设置控件背景色			
+fdcl:control-enable	(fdcl:control-enable "表单/控件" [T/nil])	Value	FDCL · 控件	1	2	Enable or disable a control.		启用/禁用控件			
+fdcl:control-enabled-p	(fdcl:control-enabled-p "表单/控件")	Value	FDCL · 控件	1	1	Whether a control is enabled.		控件是否启用			
+fdcl:control-exists-p	(fdcl:control-exists-p "表单/控件")	Value	FDCL · 控件	1	1	Whether a control exists.		控件是否存在			
+fdcl:control-focus	(fdcl:control-focus "表单/控件")	Value	FDCL · 控件	1	1	Focus a control.		把输入焦点移到控件			
+fdcl:control-gettext	(fdcl:control-gettext "表单/控件")	Value	FDCL · 控件	1	1	Get control text.		读控件文本			
+fdcl:control-getvalue	(fdcl:control-getvalue "表单/控件")	Value	FDCL · 控件	1	1	Get control value.		读控件值			
+fdcl:control-settext	(fdcl:control-settext "表单/控件" "文本")	Value	FDCL · 控件	1	2	Set control text.		写控件文本			
+fdcl:control-setvalue	(fdcl:control-setvalue "表单/控件" 值)	Value	FDCL · 控件	1	2	Set control value.		写控件值并返回写入后的值			
+fdcl:control-visible	(fdcl:control-visible "表单/控件" [T/nil])	Value	FDCL · 控件	1	2	Show or hide a control.		显示/隐藏控件			
+fdcl:control-visible-p	(fdcl:control-visible-p "表单/控件")	Value	FDCL · 控件	1	1	Whether a control is visible.		控件是否可见			
+fdcl:dcl	(fdcl:dcl "动作" ...)	Value	FDCL · 兼容层	0	-1	Dispatcher used by the dcl-* shim.		dcl-* 垫片的统一分派入口（内部用，LISP 侧请调用 dcl-*）			
+fdcl:diag	(fdcl:diag)	Value	FDCL · 其他	0	0	FDCL built-in — 卡住时看一眼 CAD 的命令状态与待发事件数。		卡住时看一眼 CAD 的命令状态与待发事件数。			
+fdcl:embed-load	(fdcl:embed-load 数据 [项目键] [表单名] [密码])	Value	FDCL · 项目	1	4	Load project/form from embedded base64 data.		从内嵌 base64 项目数据加载项目/表单			
+fdcl:error-count	(fdcl:error-count ["处理函数"])	Value	FDCL · 错误处理	0	1	Number of recorded errors.		错误次数统计（可指定处理函数）			
+fdcl:error-report	(fdcl:error-report)	Value	FDCL · 错误处理	0	0	Summary text of all callback errors.		全部回调错误汇总文本			
+fdcl:form-active	(fdcl:form-active "路径")	Value	FDCL · 表单	1	1	Whether a form is still alive.		表单是否仍存活（T / nil）			
+fdcl:form-bindkey	(fdcl:form-bindkey "项目/表单" "键" "目标" ["键" "目标" ...])	Value	FDCL · 表单	3	-1	Bind extra keys on an open form.		同 fdcl-Form-BindKey：给表单追加键位绑定			
+fdcl:form-close	(fdcl:form-close "路径" ["原因"])	Value	FDCL · 表单	1	2	Close a form.		关闭指定表单，原因透传给 #close 回调			
+fdcl:form-hide	(fdcl:form-hide "路径")	Value	FDCL · 表单	1	1	Hide a form.		隐藏表单（保留控件状态）			
+fdcl:form-keys	(fdcl-Form-Keys "项目/表单")	Value	FDCL · 其他	1	1	FDCL built-in — ("escape=cancel" "mmb=ok" …)，无绑定时 nil。		("escape=cancel" "mmb=ok" …)，无绑定时 nil。			
+fdcl:form-list	(fdcl:form-list)	Value	FDCL · 表单	0	0	List open forms.		已打开表单列表（每行 "路径/是否存活"）			
+fdcl:form-seticon	(fdcl-Form-SetIcon "项目/表单" "C:\\logo.ico")	Value	FDCL · 其他	2	2	FDCL built-in — T/nil 运行时改标题栏图标。ODCL 的图标只能来自项目图片表（属性 135），原版没有 SetIcon， 这里给出 fdcl 专有入口；表单没打开时只记录，下次 Show 时用（写入表单的 Icon 属性）。		T/nil 运行时改标题栏图标。ODCL 的图标只能来自项目图片表（属性 135），原版没有 SetIcon， 这里给出 fdcl 专有入口；表单没打开时只记录，下次 Show 时用（写入表单的 Icon 属性）。			
+fdcl:form-show	(fdcl:form-show "路径")	Value	FDCL · 表单	1	1	Show a form by project path.		按项目文件路径显示表单，返回表单句柄或 nil			
+fdcl:form-title	(fdcl:form-title "路径" ["新标题"])	Value	FDCL · 表单	1	2	Get or set a form title.		读取或设置表单窗口标题			
+fdcl:grid-addrow	(fdcl:grid-addrow "表单/控件" [行数])	Value	FDCL · 控件	1	2	Append rows to a grid.		向表格追加空行，返回最后一行索引			
+fdcl:grid-clear	(fdcl:grid-clear "表单/控件")	Value	FDCL · 控件	1	1	Clear a grid.		清空表格			
+fdcl:grid-getcell	(fdcl:grid-getcell "表单/控件" 行 列)	Value	FDCL · 控件	1	3	Get a grid cell text.		读单元格文本			
+fdcl:grid-getcheck	(fdcl:grid-getcheck "表单/控件" 行 列)	Value	FDCL · 控件	1	3	Get a grid check-box cell state.		读勾选单元格状态			
+fdcl:grid-rowcount	(fdcl:grid-rowcount "表单/控件")	Value	FDCL · 控件	1	1	Row count of a grid.		表格行数			
+fdcl:grid-setcell	(fdcl:grid-setcell "表单/控件" 行 列 "值")	Value	FDCL · 控件	1	4	Set a grid cell text.		写单元格文本			
+fdcl:grid-setcheck	(fdcl:grid-setcheck "表单/控件" 行 列 T/nil)	Value	FDCL · 控件	1	4	Set a grid check-box cell state.		写勾选单元格状态			
+fdcl:grid-setstyle	(fdcl:grid-setstyle ...)	Value	FDCL · 控件	0	-1	Reserved grid style hook.		预留：单元格样式（老代码调用不报错，直接返回 T）			
+fdcl:info	(fdcl:info)	Value	FDCL · 诊断	0	0	Runtime version/build info.		运行时版本与构建信息			
+fdcl:last-error	(fdcl:last-error)	Value	FDCL · 错误处理	0	0	Last recorded callback error, or nil.		最近一条回调错误描述；无则 nil			
+fdcl:list-add	(fdcl:list-add "表单/控件" '("A" "B"))	Value	FDCL · 控件	1	2	Add items to a ListBox.		批量向 ListBox 添加选项			
+fdcl:list-addstring	(fdcl:list-addstring "表单/控件" "文本")	Value	FDCL · 控件	1	2	Append an item to a ListBox.		向 ListBox 追加一项，返回索引			
+fdcl:list-clear	(fdcl:list-clear "表单/控件")	Value	FDCL · 控件	1	1	Clear a ListBox.		清空 ListBox			
+fdcl:list-deletestring	(fdcl:list-deletestring "表单/控件" 索引)	Value	FDCL · 控件	1	2	Delete an item from a ListBox.		删除 ListBox 指定项			
+fdcl:list-getcount	(fdcl:list-getcount "表单/控件")	Value	FDCL · 控件	1	1	Item count of a ListBox.		ListBox 选项个数			
+fdcl:list-getcursel	(fdcl:list-getcursel "表单/控件")	Value	FDCL · 控件	1	1	Get selected index of a ListBox.		读 ListBox 选中索引			
+fdcl:list-setcursel	(fdcl:list-setcursel "表单/控件" 索引)	Value	FDCL · 控件	1	2	Set selected index of a ListBox.		设置 ListBox 选中索引			
+fdcl:log	(fdcl:log "文本")	Value	FDCL · 诊断	1	1	Append to the FDCL session log.		写入 FDCL 会话日志			
+fdcl:note-callback-ok	(fdcl:note-callback-ok "处理函数")	Value	FDCL · 错误处理	1	1	Record a successful callback call.		记一次成功调用（重置连续失败计数）			
+fdcl:prewarm	(fdcl:prewarm)	Value	FDCL · UI	0	0	FDCL built-in — 预热独立界面宿主。命令一开始就调用，等 `ui-show` 时窗口 200~300ms 就出来		预热独立界面宿主。命令一开始就调用，等 `ui-show` 时窗口 200~300ms 就出来			
+fdcl:probe	(fdcl:probe ...)	Value	FDCL · 诊断	0	-1	Echo argument types (debug).		回显各参数类型（调试用）			
+fdcl:project-list	(fdcl:project-list)	Value	FDCL · 项目	0	0	List loaded projects.		已加载项目列表（每行 "键/路径/..."）			
+fdcl:project-load	(fdcl:project-load "路径" [项目键] [重载=T])	Value	FDCL · 项目	1	3	Load an FDCL/ODCL project file.		加载 .fdcl/.odcl 项目，返回项目键；失败返回 nil			
+fdcl:project-symbols	(fdcl:project-symbols "项目键")	Value	FDCL · 项目	1	1	List LISP symbols defined in a project.		项目里定义的 LISP 符号列表			
+fdcl:project-unload	(fdcl:project-unload "项目键")	Value	FDCL · 项目	1	1	Unload a project.		卸载项目，返回 T / nil			
+fdcl:report-error	(fdcl:report-error "处理函数" "消息" [表单])	Value	FDCL · 错误处理	1	3	Report a callback error and auto-disable the handler after repeated failures.		记录一次回调错误并在连续失败时自动停用处理函数，返回是否仍启用			
+fdcl:selftest	(fdcl:selftest)	Value	FDCL · 诊断	0	0	Run the built-in self test.		运行内置自检并返回报告文本			
+fdcl:ui-add	(fdcl:ui-add 表单 "类型" "键" x y w h "标签" ["k=v" ...])	Value	FDCL · UI	8	-1	FDCL built-in — 加控件；容器内的子控件同样用绝对坐标		加控件；容器内的子控件同样用绝对坐标			
+fdcl:ui-batch	(fdcl:ui-batch 表单 '(("set" "键" "属性" "值") ("value" "键" "值") ("progress" "键" 40)))	Value	FDCL · UI	2	2	FDCL built-in — 一次调用批量操作；独立宿主模式下合并成一趟 IPC，返回生效条数		一次调用批量操作；独立宿主模式下合并成一趟 IPC，返回生效条数			
+fdcl:ui-clipboard	(fdcl:ui-clipboard ["文本"])	Value	FDCL · UI	0	1	FDCL built-in — 无参读剪贴板文本（空返回 `""`）；带参写入剪贴板并返回 T		无参读剪贴板文本（空返回 `""`）；带参写入剪贴板并返回 T			
+fdcl:ui-close	(fdcl:ui-close 表单 ["原因"])	Value	FDCL · UI	1	2	FDCL built-in — 关闭，原因会传给 `#close` 回调		关闭，原因会传给 `#close` 回调			
+fdcl:ui-defaults	(fdcl:ui-defaults)	Value	FDCL · UI	0	0	FDCL built-in — 列出专有参数默认值（兼容目标没有的那些）		列出专有参数默认值（兼容目标没有的那些）			
+fdcl:ui-file	(fdcl:ui-file 表单 "open"|"save"|"folder" ["标题"] ["过滤器"] ["初始路径"])	Value	FDCL · UI	2	5	FDCL built-in — 路径或 nil 过滤器形如 "LISP 文件|*.lsp|所有文件|*.*"。 独立宿主在线时由宿主进程弹系统对话框（CAD 主线程不被模态阻塞），否则在进程内弹。		路径或 nil 过滤器形如 "LISP 文件|*.lsp|所有文件|*.*"。 独立宿主在线时由宿主进程弹系统对话框（CAD 主线程不被模态阻塞），否则在进程内弹。			
+fdcl:ui-get	(fdcl:ui-get 表单 "键" ["属性"])	Value	FDCL · UI	2	3	FDCL built-in — 取值，默认取 `value`；也支持 `enabled` `visible`		取值，默认取 `value`；也支持 `enabled` `visible`			
+fdcl:ui-grid	(fdcl:ui-grid 表单 "键" '("列A" "列B") '(("a" "b") ("c" "d")))	Value	FDCL · UI	4	4	FDCL built-in — 一次性灌表头 + 行		一次性灌表头 + 行			
+fdcl:ui-hide	(fdcl:ui-hide 表单)	Value	FDCL · UI	1	1	FDCL built-in — 只隐藏窗口，控件、已填的值、键位全部保留；`ui-show` 可原样显示回来（"拾取对象"必须先腾开窗口时用）		只隐藏窗口，控件、已填的值、键位全部保留；`ui-show` 可原样显示回来（"拾取对象"必须先腾开窗口时用）			
+fdcl:ui-input	(fdcl:ui-input "提示" ["默认值"])	Value	FDCL · UI	1	2	FDCL built-in — 单行输入框，返回字符串；取消返回 nil；独立宿主模式由宿主显示模态窗，CAD 侧等待回执		单行输入框，返回字符串；取消返回 nil；独立宿主模式由宿主显示模态窗，CAD 侧等待回执			
+fdcl:ui-isolation	(fdcl:ui-isolation)	Value	FDCL · UI	0	0	FDCL built-in — / (fdcl:ui-isolation "inline"|"process") 控制对话框是放独立进程（默认，CAD 不受界面异常影响）还是老的在 CAD 进程内显示。		/ (fdcl:ui-isolation "inline"|"process") 控制对话框是放独立进程（默认，CAD 不受界面异常影响）还是老的在 CAD 进程内显示。			
+fdcl:ui-items	(fdcl:ui-items 表单 "键" '("A" "B") [索引])	Value	FDCL · UI	3	4	FDCL built-in — 给 ComboBox / ListBox 灌选项；**独立滤镜模式下同样有效**（走宿主），索引用来默认选中		给 ComboBox / ListBox 灌选项；**独立滤镜模式下同样有效**（走宿主），索引用来默认选中			
+fdcl:ui-key	(fdcl:ui-key 表单 "键" "目标" ["键" "目标" ...])	Value	FDCL · UI	3	-1	Map keys to buttons of a form.		键位映射到按钮（可多组键/按钮对）			
+fdcl:ui-layout-restore	(fdcl:ui-layout-restore 表单 [名称或路径])	Value	FDCL · UI	1	2	FDCL built-in — 把上次记住的位置/尺寸套回窗口（自动夹到当前屏幕可见范围）		把上次记住的位置/尺寸套回窗口（自动夹到当前屏幕可见范围）			
+fdcl:ui-layout-save	(fdcl:ui-layout-save 表单 [名称或路径])	Value	FDCL · UI	1	2	FDCL built-in — 记住窗口位置/尺寸（含最大化状态），需在 `ui-show` 后调用，成功返回 T		记住窗口位置/尺寸（含最大化状态），需在 `ui-show` 后调用，成功返回 T			
+fdcl:ui-list	(fdcl:ui-list)	Value	FDCL · UI	0	0	FDCL built-in — 列出当前由 LISP 建的表单：`"句柄|标题|是否显示"`		列出当前由 LISP 建的表单：`"句柄|标题|是否显示"`			
+fdcl:ui-message	(fdcl:ui-message "内容" ["标题"])	Value	FDCL · UI	1	2	FDCL built-in — 现代风格提示框		现代风格提示框			
+fdcl:ui-new	(fdcl:ui-new "标题" 宽 高 ["k=v" ...])	Value	FDCL · UI	3	-1	FDCL built-in — 建表单，返回表单句柄（字符串，如 `"ui:1"`）。可带任意 `属性=值`		建表单，返回表单句柄（字符串，如 `"ui:1"`）。可带任意 `属性=值`			
+fdcl:ui-on	(fdcl:ui-on 表单 "键" "事件" "c:回调")	Value	FDCL · UI	4	4	FDCL built-in — 绑定 LISP 回调，键用 `*` 表示表单级事件		绑定 LISP 回调，键用 `*` 表示表单级事件			
+fdcl:ui-progress	(fdcl:ui-progress 表单 "键" 62.5)	Value	FDCL · UI	3	3	FDCL built-in — 设进度 0–100（自动夹紧；进程内与独立宿主模式均可用）		设进度 0–100（自动夹紧；进程内与独立宿主模式均可用）			
+fdcl:ui-pump	(fdcl:ui-pump)	Value	FDCL · UI	0	0	FDCL built-in — 手动把独立宿主推来的事件转成 LISP 回调（平时空闲泵自动做）。		手动把独立宿主推来的事件转成 LISP 回调（平时空闲泵自动做）。			
+fdcl:ui-restore	(fdcl:ui-restore 表单 '(("键" "值") ...))	Value	FDCL · UI	2	2	FDCL built-in — 一次性回填多个控件的值，返回生效个数		一次性回填多个控件的值，返回生效个数			
+fdcl:ui-set	(fdcl:ui-set 表单 "键" "属性" "值")	Value	FDCL · UI	4	4	FDCL built-in — 运行期改属性：`value` `text` `enabled` `visible` `focus` `background` `foreground`/`color` `fontsize`/`font_size` `tooltip` `title`；进程内与独立宿主模式均生效，控件不存在或属性不支持时返回 nil		运行期改属性：`value` `text` `enabled` `visible` `focus` `background` `foreground`/`color` `fontsize`/`font_size` `tooltip` `title`；进程内与独立宿主模式均生效，控件不存在或属性不支持时返回 nil			
+fdcl:ui-show	(fdcl:ui-show 表单)	Value	FDCL · UI	1	1	FDCL built-in — 非模态显示，返回 T		非模态显示，返回 T			
+fdcl:ui-snapshot	(fdcl:ui-snapshot 表单 ["键" ...])	Value	FDCL · UI	1	-1	FDCL built-in — 读整张表单（或指定控件）的当前值，返回关联表 `(("键" "值") ...)`；只含带值控件		读整张表单（或指定控件）的当前值，返回关联表 `(("键" "值") ...)`；只含带值控件			
+fdcl:ui-spec	(fdcl:ui-spec 表单 '((类型 键 x y w h [文本] ["k=v" ...]) ...))	Value	FDCL · UI	2	2	FDCL built-in — 声明式一次建多个控件，等价批量 `ui-add`；返回新增个数		声明式一次建多个控件，等价批量 `ui-add`；返回新增个数			
+fdcl:ui-theme	(fdcl:ui-theme "dark")	Value	FDCL · UI	1	1	FDCL built-in — 切换主题并同步已打开的宿主表单与进程内表单		切换主题并同步已打开的宿主表单与进程内表单			
+fdcl:ui-toast	(fdcl:ui-toast "已保存")	Value	FDCL · UI	1	1	FDCL built-in — 右下角自动消失提示（1.8s）；独立宿主模式下在宿主进程显示，不抢 CAD 焦点		右下角自动消失提示（1.8s）；独立宿主模式下在宿主进程显示，不抢 CAD 焦点			
+fdcl:ui-tree	(fdcl:ui-tree 表单 "键" '("根" ("子1" ("孙1")) "子2"))	Value	FDCL · UI	3	3	FDCL built-in — 递归灌树		递归灌树			
+fdcl:ui-value	(fdcl:ui-value 表单 "键")	Value	FDCL · UI	2	2	FDCL built-in — 取控件当前值（字符串），等价 `ui-get` 的 `value`		取控件当前值（字符串），等价 `ui-get` 的 `value`			
+fdcl:ui-values-load	(fdcl:ui-values-load 表单 [名称或路径])	Value	FDCL · UI	1	2	FDCL built-in — 读回上次保存的值并回填，返回生效个数；文件不存在返回 nil		读回上次保存的值并回填，返回生效个数；文件不存在返回 nil			
+fdcl:ui-values-save	(fdcl:ui-values-save 表单 [名称或路径])	Value	FDCL · UI	1	2	FDCL built-in — 把当前所有值保存到 `%AppData%\FreePress\ui-state\<名称>.values.ini`（缺省用窗口标题），返回文件路径		把当前所有值保存到 `%AppData%\FreePress\ui-state\<名称>.values.ini`（缺省用窗口标题），返回文件路径			
+fdcl:ui-wait	(fdcl:ui-wait "处理中…")	Value	FDCL · UI	1	1	FDCL built-in — 无按钮等待窗；独立宿主模式在宿主进程显示，`ui-wait-end` 经 IPC 关闭		无按钮等待窗；独立宿主模式在宿主进程显示，`ui-wait-end` 经 IPC 关闭			
+fdcl:ui-wait-end	(fdcl:ui-wait-end)	Value	FDCL · UI	0	0	FDCL built-in — 无按钮等待窗；独立宿主模式在宿主进程显示，`ui-wait-end` 经 IPC 关闭		无按钮等待窗；独立宿主模式在宿主进程显示，`ui-wait-end` 经 IPC 关闭			

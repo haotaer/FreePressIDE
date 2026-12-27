@@ -100,6 +100,9 @@ namespace FreePress.Debugger.Core
         /// <summary>OpenDCL 的 dcl-* 函数资料（含 dcl- 与 dcl_ 两种拼写）。</summary>
         public const string OpenDclResourceName = "FreePress.Debugger.Core.Data.OpenDclFunctions.tsv";
 
+        /// <summary>FDCL 运行时内置的 fdcl:* / fdcl-* 扩展函数（由 tools\gen-fdcl-functions.ps1 生成）。</summary>
+        public const string FdclResourceName = "FreePress.Debugger.Core.Data.FdclFunctions.tsv";
+
         /// <summary>
         /// AutoCAD 系统变量表。系统变量是符号不是函数，单独存放：
         /// 只参与补全和悬停说明，不进函数字典，避免把 (clayer) 当成合法调用。
@@ -148,6 +151,7 @@ namespace FreePress.Debugger.Core
                 _functions.Clear();
                 LoadEmbedded(ResourceName, "AutoLispFunctions.tsv");
                 LoadEmbedded(OpenDclResourceName, "OpenDclFunctions.tsv");
+                LoadEmbedded(FdclResourceName, "FdclFunctions.tsv");
                 LoadSystemVariables();
                 LoadUserLibrary();
                 AddMissingCoreForms();
@@ -182,6 +186,72 @@ namespace FreePress.Debugger.Core
                 || name.StartsWith("dcl_", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>名字是否属于 FDCL 扩展面（fdcl:* 或 fdcl-* 兼容拼写）。</summary>
+        public static bool IsFdclName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.Length <= 5)
+            {
+                return false;
+            }
+            return name.StartsWith("fdcl:", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("fdcl-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 给拼错的 fdcl:* 名字找几个最接近的真实函数。
+        /// 用户把冒号敲成下划线（fdcl_ui-show）时按官方冒号拼写来比。
+        /// </summary>
+        public IList<string> SuggestFdcl(string name, int max)
+        {
+            List<string> result = new List<string>();
+            if (string.IsNullOrEmpty(name) || max <= 0)
+            {
+                return result;
+            }
+
+            string probe = name;
+            if (probe.StartsWith("fdcl_", StringComparison.OrdinalIgnoreCase))
+            {
+                probe = "fdcl:" + probe.Substring(5);
+            }
+            bool preferDashAlias = name.StartsWith("fdcl-", StringComparison.OrdinalIgnoreCase);
+
+            List<KeyValuePair<int, string>> scored = new List<KeyValuePair<int, string>>();
+            foreach (LispBuiltinFunction function in _functions.Values)
+            {
+                if (!IsFdclName(function.Name))
+                {
+                    continue;
+                }
+                bool isDashAlias = function.Name.IndexOf('-') == 4;
+                if (isDashAlias != preferDashAlias)
+                {
+                    continue;
+                }
+                if (Math.Abs(function.Name.Length - probe.Length) > 4)
+                {
+                    continue;
+                }
+                int d = EditDistance(probe, function.Name, 3);
+                if (d >= 0)
+                {
+                    scored.Add(new KeyValuePair<int, string>(d, function.Name));
+                }
+            }
+
+            scored.Sort(delegate(KeyValuePair<int, string> a, KeyValuePair<int, string> b)
+            {
+                int c = a.Key.CompareTo(b.Key);
+                return c != 0 ? c : string.Compare(a.Value, b.Value, StringComparison.OrdinalIgnoreCase);
+            });
+
+            int count = Math.Min(max, scored.Count);
+            for (int i = 0; i < count; i++)
+            {
+                result.Add(scored[i].Value);
+            }
+            return result;
+        }
         /// <summary>
         /// 给拼错的 dcl-* 名字找几个最接近的真实函数。
         /// 只建议官方连字符拼写，编辑距离上限 3，距离相同按字典序。
@@ -289,8 +359,8 @@ namespace FreePress.Debugger.Core
             {
                 LispBuiltinFunction function = matches[i];
                 string detail = function.DisplayDescription;
-                // dcl-* 的补全项直接把签名排在最前，选中即可看清每个参数
-                if (IsOpenDclName(function.Name) && !string.IsNullOrEmpty(function.Signature))
+                // dcl-* / fdcl:* 的补全项直接把签名排在最前，选中即可看清每个参数
+                if ((IsOpenDclName(function.Name) || IsFdclName(function.Name)) && !string.IsNullOrEmpty(function.Signature))
                 {
                     detail = function.Signature + "   " + detail;
                 }
@@ -962,7 +1032,7 @@ namespace FreePress.Debugger.Core
                 return false;
             }
 
-            string body = text.Substring(open + 1, close - open - 1);
+            string body = CollapseSignatureLiterals(text.Substring(open + 1, close - open - 1));
             bool optional = false;
             bool unlimited = false;
             int required = 0;
@@ -1079,6 +1149,62 @@ namespace FreePress.Debugger.Core
             minArgs = required;
             maxArgs = unlimited ? -1 : required + optionalCount;
             return true;
+        }
+
+        /// <summary>
+        /// 把签名里的示例字面量折叠成单个占位符：字符串 "a b"、带转义的 "(x)"、以及
+        /// '(a b) / '((a b) (c d)) 这类带引号列表各算一个参数，避免按空格拆成多个。
+        /// </summary>
+        private static string CollapseSignatureLiterals(string body)
+        {
+            if (string.IsNullOrEmpty(body))
+            {
+                return body;
+            }
+
+            StringBuilder sb = new StringBuilder(body.Length);
+            for (int q = 0; q < body.Length; q++)
+            {
+                char ch = body[q];
+                if (ch == '\'' && q + 1 < body.Length && body[q + 1] == '(')
+                {
+                    int depth = 0;
+                    int r = q + 1;
+                    for (; r < body.Length; r++)
+                    {
+                        char rc = body[r];
+                        if (rc == '"')
+                        {
+                            r++;
+                            while (r < body.Length && body[r] != '"')
+                            {
+                                if (body[r] == '\\') r++;
+                                r++;
+                            }
+                            continue;
+                        }
+                        if (rc == '(') depth++;
+                        else if (rc == ')') { depth--; if (depth == 0) break; }
+                    }
+                    sb.Append("'x");
+                    q = r;
+                    continue;
+                }
+                if (ch == '"')
+                {
+                    int r = q + 1;
+                    while (r < body.Length && body[r] != '"')
+                    {
+                        if (body[r] == '\\') r++;
+                        r++;
+                    }
+                    sb.Append("\"x\"");
+                    q = r;
+                    continue;
+                }
+                sb.Append(ch);
+            }
+            return sb.ToString();
         }
     }
 }

@@ -310,6 +310,7 @@ namespace FreePressIde.Fdcl
                 Entry(FdclControlType.LinkButton, "链接按钮", "按钮", "超链接样式", false, null),
                 // 数值
                 Entry(FdclControlType.Slider, "滑块", "数值", "hc:Slider", false, "Slider"),
+                Entry(FdclControlType.ScrollBar, "滚动条", "数值", "横向/纵向滚动条（ScrollBar）", false, "ScrollBar"),
                 Entry(FdclControlType.ProgressBar, "进度条", "数值", "hc:ProgressBar", false, "ProgressBar"),
                 Entry(FdclControlType.Rating, "评分", "数值", "hc:Rate", false, "Rate"),
                 // 日期时间

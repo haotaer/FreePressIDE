@@ -415,7 +415,7 @@ namespace FreePressIde.Fdcl.AutoCAD
         {
             if (el is TextBox || el is PasswordBox || el is System.Windows.Controls.RichTextBox
                 || el is CheckBox || el is ToggleButton || el is RadioButton
-                || el is ComboBox || el is ListBox || el is Slider || el is ProgressBar || el is DatePicker)
+                || el is ComboBox || el is ListBox || el is Slider || el is System.Windows.Controls.Primitives.ScrollBar || el is ProgressBar || el is DatePicker)
             {
                 return host != null ? host.ReadValue(key) : null;
             }

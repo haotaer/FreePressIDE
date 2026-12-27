@@ -185,6 +185,14 @@ namespace FreePressIde.Fdcl
                 P("Value", FdclPropKind.Number, 0.0, "常用"),
                 P("TickFrequency", FdclPropKind.Number, 1.0, "范围"),
                 P("IsSnapToTick", FdclPropKind.Bool, false, "行为"));
+            Add(FdclControlType.ScrollBar,
+                P("Orientation", FdclPropKind.Enum, "Vertical", "常用", new[] { "Vertical", "Horizontal" }),
+                P("Minimum", FdclPropKind.Number, 0.0, "范围"),
+                P("Maximum", FdclPropKind.Number, 100.0, "范围"),
+                P("Value", FdclPropKind.Number, 0.0, "常用"),
+                P("SmallChange", FdclPropKind.Number, 1.0, "行为"),
+                P("LargeChange", FdclPropKind.Number, 10.0, "行为"),
+                P("ViewportSize", FdclPropKind.Number, 20.0, "行为"));
             Add(FdclControlType.ProgressBar,
                 P("Minimum", FdclPropKind.Number, 0.0, "范围"),
                 P("Maximum", FdclPropKind.Number, 100.0, "范围"),

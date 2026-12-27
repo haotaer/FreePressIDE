@@ -481,6 +481,14 @@ namespace FreePressIde.Fdcl.AutoCAD
                 }
                 case "scroll":
                 {
+                    // 滚动条：拖动/翻页触发 Scroll（滚动事件），值变化触发 ValueChanged（change 事件）
+                    var sb = element as System.Windows.Controls.Primitives.ScrollBar;
+                    if (sb != null)
+                    {
+                        sb.Scroll += delegate { SyncValue(key); fire(); };
+                        sb.ValueChanged += delegate { SyncValue(key); };
+                        return true;
+                    }
                     var slider = element as System.Windows.Controls.Primitives.RangeBase;
                     if (slider == null) return false;
                     slider.PreviewMouseLeftButtonUp += delegate { SyncValue(key); fire(); };
@@ -1071,6 +1079,9 @@ namespace FreePressIde.Fdcl.AutoCAD
             var slider = element as Slider;
             if (slider != null) return slider.Value;
 
+            var scrollBar = element as System.Windows.Controls.Primitives.ScrollBar;
+            if (scrollBar != null) return scrollBar.Value;
+
             var bar = element as ProgressBar;
             if (bar != null) return bar.Value;
 
@@ -1152,6 +1163,15 @@ namespace FreePressIde.Fdcl.AutoCAD
             {
                 double d;
                 if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) slider.Value = d;
+                return;
+            }
+
+            var scrollBar = element as System.Windows.Controls.Primitives.ScrollBar;
+            if (scrollBar != null)
+            {
+                double d;
+                if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out d))
+                    scrollBar.Value = Math.Max(scrollBar.Minimum, Math.Min(scrollBar.Maximum, d));
                 return;
             }
 
@@ -1516,6 +1536,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case FdclControlType.ListBox:
                 case FdclControlType.CheckedListBox:
                 case FdclControlType.Slider:
+                case FdclControlType.ScrollBar:
                 case FdclControlType.ProgressBar:
                 case FdclControlType.DatePicker:
                 case FdclControlType.TimePicker:

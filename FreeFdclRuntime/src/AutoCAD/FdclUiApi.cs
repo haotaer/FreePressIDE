@@ -1687,7 +1687,7 @@ namespace FreePressIde.Fdcl.AutoCAD
             }
         }
 
-        private static FdclControlType ParseType(string name)
+        internal static FdclControlType ParseType(string name)
         {
             string n = (name ?? string.Empty).Trim().ToLowerInvariant();
             switch (n)
@@ -1707,6 +1707,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "check": case "checkbox": case "toggle": return FdclControlType.CheckBox;
                 case "radio": return FdclControlType.RadioButton;
                 case "slider": return FdclControlType.Slider;
+            case "scrollbar": case "scroll_bar": case "hscrollbar": case "vscrollbar": return FdclControlType.ScrollBar;
                 case "progress": return FdclControlType.ProgressBar;
                 case "date": return FdclControlType.DatePicker;
                 case "image": return FdclControlType.Image;

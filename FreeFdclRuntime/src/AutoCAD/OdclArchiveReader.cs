@@ -660,7 +660,7 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case 8: return FdclControlType.RadioButton;
                 case 9: return FdclControlType.ComboBox;
                 case 10: return FdclControlType.ListBox;
-                case 11: return FdclControlType.Slider;
+                case 11: return FdclControlType.ScrollBar;
                 case 12: return FdclControlType.Slider;
                 case 13: return FdclControlType.Image;
                 case 14: return FdclControlType.TabControl;

@@ -33,6 +33,7 @@
 |---|---|---|---|
 | `AutoLispFunctions.tsv` | AutoLISP / Visual LISP 内置函数，12 列（签名、返回、中英说明、参数、示例） | 3030 | Autodesk 公开的 AutoLISP 函数参考（名称与签名是事实性接口信息），中文说明本项目自写 |
 | `OpenDclFunctions.tsv` | OpenDCL 的 `dcl-*` 函数，含 `dcl_` 别名 | 1754（877 个函数名） | opendcl.com 官方帮助 Reference/Method、Reference/Property |
+| `FdclFunctions.tsv` | FDCL 运行时扩展函数 `fdcl:*`（含 `fdcl-Form-*` 别名） | 182 | `tools\gen-fdcl-functions.ps1` 从运行时 `[LispFunction]` 注释 + docs 函数表 + 内置补充表生成 |
 | `SystemVariables.tsv` | AutoCAD 系统变量名 + 中文说明（常用 56 个有说明） | 1136 | 本机 AutoCAD 2025 的公开系统变量，用 accoreconsole 逐个 `getvar` 校验存在性；其中 75 条名称补自 atlispext（MIT） |
 | `DclKeys.tsv` | DCL 属性 / 取值关键字（`.dcl` 补全用） | 114 | atlispext（Gitee: atlisp）`data/alldclkeys.txt`，MIT |
 | `VlrEventIds.tsv` | 反应器事件标识 `:vlr-*`（写反应器回调时补全用） | 121 | atlispext `data/alllispkeys.txt`，MIT |
@@ -50,11 +51,12 @@
 | LSP030–LSP040 | Warning | if / while / foreach / cond / lambda / quote / function 的参数形态、嵌套定义 |
 | LSP050 | Warning | 加载即执行的危险调用：`exit`、`quit`、`startapp` |
 | LSP100 | Warning | 未知函数（当前文件与已索引文件都没有定义） |
-| LSP101 | Warning | 内置 / OpenDCL 函数参数个数不符（下限或上限） |
+| LSP101 | Warning | 内置 / OpenDCL / FDCL 函数参数个数不符（下限或上限） |
 | LSP102 / LSP103 | Warning / Info | 用户函数多传 / 少传参数 |
 | LSP104 | Warning | 未知的 `dcl-*` 函数，附编辑距离 ≤3 的候选 |
 | LSP105 | Info | `defun` 的局部变量声明后完全没出现 |
 | LSP106 | Warning | 自定义函数与内置函数同名，会遮蔽库定义 |
+| LSP107 | Warning | 未知的 `fdcl:*` 函数，附编辑距离 ≤3 的候选（`fdcl_ui-show` 按冒号拼写比对） |
 | LSP110 | Info | `defun` 形参在函数体里完全没用到（调用方却必须传值） |
 | LSP111 | Warning | `if` / `while` / `repeat` 的条件是字面常量，永远走同一条路径 |
 | LSP112 | Warning | `if` 的两个分支文本完全相同，条件不起作用 |
@@ -155,6 +157,9 @@ atlisp-lint 里**本项目还没有、且确实有价值**的规则（本轮已�
 ## 6. 更新与回归
 
 ```powershell
+# 重新生成 FDCL 扩展函数表（改了运行时 [LispFunction] 或 docs 函数表后）
+pwsh -File tools\gen-fdcl-functions.ps1
+
 # 重新生成 OpenDCL 资料（抓到官方最新帮助页后）
 cd tools\opendcl-doc
 pwsh .\build-opendcl-tsv.ps1 -Offline

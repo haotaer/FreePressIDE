@@ -21,6 +21,7 @@
 | 函数 | 说明 |
 | --- | --- |
 | `(fdcl:cad-info)` | 当前图档信息关联表：`name` `path` `dwgname` `dwgprefix` `version` `product` `layer` `units` `docs` `entities` `extents`（`"minx,miny,maxx,maxy"`） |
+| `(fdcl:cad-extents)` | 模型空间范围 `(minx miny maxx maxy)`；没有可量取实体时返回 `nil` |
 | `(fdcl:cad-var "CLAYER")` | 读系统变量；数字返回数值，其它返回字符串 |
 | `(fdcl:cad-setvar "CLAYER" "0")` | 写系统变量（能解析成数值的按数值传），返回 `T` / `nil` |
 | `(fdcl:cad-docs)` | 已打开图形名列表 |
@@ -79,6 +80,7 @@
 | `(fdcl:cad-layer-current "名称")` | 设为当前图层（`CLAYER`） |
 | `(fdcl:cad-layer-set "名称" "属性" "值")` | 改属性：`on`/`off` `frozen` `locked` `color` `linetype` `plottable` |
 | `(fdcl:cad-layer-delete "名称")` | 删除空图层（`"0"` 与当前图层拒绝） |
+| `(fdcl:cad-layer-state "图层名或通配模式" "on\|off\|freeze\|thaw\|lock\|unlock")` | 按名称/通配/逗号列表批量改状态，返回实际变更的图层数；不冻结当前图层与 `"0"` 层，不锁定 `"0"` 层 |
 | `(fdcl:cad-blocks)` | 块定义名列表 |
 
 ## 7. 条件查询与空间选择（v2）

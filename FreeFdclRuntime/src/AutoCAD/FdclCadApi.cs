@@ -1942,6 +1942,148 @@ namespace FreePressIde.Fdcl.AutoCAD
         }
     }
 
+        /// <summary>
+        /// 图层状态动作号：0=on 1=off 2=freeze 3=thaw 4=lock 5=unlock，无法识别返回 -1。
+        /// 单独抽出来供参数校验与自检复用。
+        /// </summary>
+        public static int LayerStateAction(string state)
+        {
+            switch ((state ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                case "on": case "enable": case "1": return 0;
+                case "off": case "disable": case "0": return 1;
+                case "freeze": case "frozen": return 2;
+                case "thaw": case "unfreeze": return 3;
+                case "lock": case "locked": return 4;
+                case "unlock": return 5;
+                default: return -1;
+            }
+        }
+
+        /// <summary>把 ModelExtents 的 "minx,miny,maxx,maxy" 解析成 4 个 double；格式不对返回 null。</summary>
+        public static List<double> ParseExtents(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+            string[] parts = text.Split(',');
+            if (parts.Length != 4) return null;
+            var values = new List<double>();
+            foreach (string p in parts)
+            {
+                double d;
+                if (!double.TryParse(p.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return null;
+                values.Add(d);
+            }
+            return values;
+        }
+
+        /// <summary>
+        /// (fdcl:cad-layer-state "图层名或通配模式" "on|off|freeze|thaw|lock|unlock") → 实际变更的图层数（整数）
+        /// 批量设置图层状态：支持逗号分隔与通配（如 "WALL*,DOOR*"、"*"）；
+        /// 当前图层与图层 "0" 不会被冻结，图层 "0" 不会被锁定（CAD 本身不允许）；单个失败不影响其余图层。
+        /// </summary>
+        [LispFunction("fdcl:cad-layer-state")]
+        public static ResultBuffer CadLayerState(ResultBuffer args)
+        {
+        try
+        {
+
+                Document doc = ActiveDoc();
+                if (doc == null) return NoDoc();
+                string pattern = (Lisp.Text(args, 0, null) ?? string.Empty).Trim();
+                string state = Lisp.Text(args, 1, null);
+                int action = LayerStateAction(state);
+                if (pattern.Length == 0 || action < 0) return Lisp.ToNil();
+                try
+                {
+                    Database db = doc.Database;
+                    int changed = 0;
+                    using (Transaction tr = db.TransactionManager.StartTransaction())
+                    {
+                        var lt = (CadLayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                        string current = null;
+                        try
+                        {
+                            var cur = tr.GetObject(db.Clayer, OpenMode.ForRead) as CadLayerTableRecord;
+                            if (cur != null) current = cur.Name;
+                        }
+                        catch { }
+                        var targets = new List<ObjectId>();
+                        foreach (ObjectId id in lt)
+                        {
+                            var rec = tr.GetObject(id, OpenMode.ForRead) as CadLayerTableRecord;
+                            if (rec == null) continue;
+                            string layerName = rec.Name ?? string.Empty;
+                            if (!MatchesList(layerName, pattern)) continue;
+                            if (action == 2 && (string.Equals(layerName, current, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(layerName, "0", StringComparison.OrdinalIgnoreCase))) continue;
+                            if (action == 4 && string.Equals(layerName, "0", StringComparison.OrdinalIgnoreCase)) continue;
+                            targets.Add(id);
+                        }
+                        foreach (ObjectId id in targets)
+                        {
+                            try
+                            {
+                                var rec = tr.GetObject(id, OpenMode.ForWrite) as CadLayerTableRecord;
+                                if (rec == null) continue;
+                                switch (action)
+                                {
+                                    case 0: if (rec.IsOff) { rec.IsOff = false; changed++; } break;
+                                    case 1: if (!rec.IsOff) { rec.IsOff = true; changed++; } break;
+                                    case 2: if (!rec.IsFrozen) { rec.IsFrozen = true; changed++; } break;
+                                    case 3: if (rec.IsFrozen) { rec.IsFrozen = false; changed++; } break;
+                                    case 4: if (!rec.IsLocked) { rec.IsLocked = true; changed++; } break;
+                                    case 5: if (rec.IsLocked) { rec.IsLocked = false; changed++; } break;
+                                }
+                            }
+                            catch { }
+                        }
+                        tr.Commit();
+                    }
+                    return Lisp.ToInt(changed);
+                }
+                catch (Exception ex)
+                {
+                    Lisp.Write(Tag + "批量设置图层状态失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+
+        }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:cad-layer-state", ex);
+        }
+    }
+
+        /// <summary>(fdcl:cad-extents) → (minx miny maxx maxy)；模型空间没有可量取实体时返回 nil。</summary>
+        [LispFunction("fdcl:cad-extents")]
+        public static ResultBuffer CadExtents(ResultBuffer args)
+        {
+        try
+        {
+
+                Document doc = ActiveDoc();
+                if (doc == null) return NoDoc();
+                try
+                {
+                    List<double> values = ParseExtents(ModelExtents(doc.Database));
+                    if (values == null) return Lisp.ToNil();
+                    var boxed = new List<object>(values.Count);
+                    foreach (double d in values) boxed.Add(d);
+                    return Lisp.ToNestedList(boxed);
+                }
+                catch (Exception ex)
+                {
+                    Lisp.Write(Tag + "读取图形范围失败：" + ex.Message);
+                    return Lisp.ToNil();
+                }
+
+        }
+        catch (Exception ex)
+        {
+            return FdclGuard.LispError("fdcl:cad-extents", ex);
+        }
+    }
+
         /// <summary>(fdcl:cad-blocks) → 块定义名列表。</summary>
         [LispFunction("fdcl:cad-blocks")]
         public static ResultBuffer CadBlocks(ResultBuffer args)

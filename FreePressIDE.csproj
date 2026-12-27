@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
@@ -69,6 +69,10 @@
     <!-- OpenDCL 的 dcl-* 函数资料：由官方帮助页 Reference/Method 逐条整理生成 -->
     <EmbeddedResource Include="src\Core\Data\OpenDclFunctions.tsv">
       <LogicalName>FreePress.Debugger.Core.Data.OpenDclFunctions.tsv</LogicalName>
+    </EmbeddedResource>
+    <!-- FDCL 运行时内置扩展函数表（fdcl:* / fdcl-*）：由 tools\gen-fdcl-functions.ps1 从运行时源码与 docs 生成 -->
+    <EmbeddedResource Include="src\Core\Data\FdclFunctions.tsv">
+      <LogicalName>FreePress.Debugger.Core.Data.FdclFunctions.tsv</LogicalName>
     </EmbeddedResource>
     <!-- AutoCAD 系统变量表：名字来自本机 AutoCAD 的公开系统变量（accoreconsole 逐个校验），只用于补全 -->
     <EmbeddedResource Include="src\Core\Data\SystemVariables.tsv">

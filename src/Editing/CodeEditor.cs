@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Windows.Controls;
 using System.IO;
@@ -212,10 +212,17 @@ namespace FreePressIde.Editing
                     _completionTimer.Stop();
                     _completionTimer.Start();
                 }
+                // LISP：fdcl:ui-show / dcl-Form-Show 这类带冒号、短横、下划线的名字，敲分隔符后继续弹补全
+                else if (e.Text.Length == 1 && IsLisp() && IsLispIdentPart(e.Text[0]))
+                {
+                    _completionTimer.Stop();
+                    _completionTimer.Start();
+                }
             };
             TextArea.TextEntering += (s, e) =>
             {
-                if (_completionWindow != null && (string.IsNullOrEmpty(e.Text) || e.Text.Length > 0 && !char.IsLetterOrDigit(e.Text[0])))
+                if (_completionWindow != null && (string.IsNullOrEmpty(e.Text) || e.Text.Length > 0 && !char.IsLetterOrDigit(e.Text[0]))
+                    && !(e.Text.Length == 1 && IsLisp() && IsLispIdentPart(e.Text[0])))
                 {
                     _completionWindow.Close();
                 }
@@ -895,16 +902,31 @@ namespace FreePressIde.Editing
             return list;
         }
 
+        /// <summary>LISP 标识符里会出现在中间的字符（fdcl:ui-show、dcl-Form-Show、c:xxx）。</summary>
+        private static bool IsLispIdentPart(char c)
+        {
+            return c == '-' || c == '_' || c == ':' || c == '*' || c == '!' || c == '?' || c == '&';
+        }
+
         private string GetWordBefore(int offset)
         {
             if (offset <= 0)
             {
                 return string.Empty;
             }
+            bool lisp = IsLisp();
             int start = offset;
-            while (start > 0 && char.IsLetterOrDigit(Document.GetCharAt(start - 1)))
+            while (start > 0)
             {
-                start--;
+                char c = Document.GetCharAt(start - 1);
+                if (char.IsLetterOrDigit(c) || (lisp && IsLispIdentPart(c)))
+                {
+                    start--;
+                }
+                else
+                {
+                    break;
+                }
             }
             return Document.GetText(start, offset - start);
         }

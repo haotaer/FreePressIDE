@@ -153,6 +153,10 @@ namespace FreePressIde.Fdcl.AutoCAD
                 case "toggle": return FdclControlType.CheckBox;
                 case "radio_button": return FdclControlType.RadioButton;
                 case "slider": return FdclControlType.Slider;
+                case "scrollbar":
+                case "scroll_bar":
+                case "hscrollbar":
+                case "vscrollbar": return FdclControlType.ScrollBar;
                 case "button": return FdclControlType.Button;
                 case "image_button": return FdclControlType.Button;
                 case "text": return FdclControlType.TextBlock;
@@ -649,6 +653,41 @@ namespace FreePressIde.Fdcl.AutoCAD
                         Margin = new Thickness(2, 4, 2, 4)
                     };
                     element = slider;
+                    break;
+                }
+
+                case FdclControlType.ScrollBar:
+                {
+                    // 真实滚动条语义：横向/纵向可选，Min/Max/Value/SmallChange/LargeChange/ViewportSize 全部生效，
+                    // 拖动滑块触发 Scroll，值变化触发 ValueChanged（宿主两侧都映射为 scroll / change 事件）。
+                    string orient = Text(control, "orientation", "Orientation") ?? string.Empty;
+                    bool horizontal = orient.StartsWith("h", StringComparison.OrdinalIgnoreCase)
+                        || Bool(control, false, "horizontal", "Horizontal");
+                    var scrollBar = new System.Windows.Controls.Primitives.ScrollBar
+                    {
+                        Orientation = horizontal
+                            ? System.Windows.Controls.Orientation.Horizontal
+                            : System.Windows.Controls.Orientation.Vertical,
+                        Minimum = Real(control, "min_value", "Minimum", 0),
+                        Maximum = Real(control, "max_value", "Maximum", 100),
+                        Value = Real(control, "value", "Value", 0),
+                        SmallChange = Math.Max(1, Real(control, "small_change", "SmallChange", 1)),
+                        LargeChange = Math.Max(1, Real(control, "large_change", "LargeChange", 10)),
+                        Margin = new Thickness(2)
+                    };
+                    double viewport = Real(control, "viewport_size", "ViewportSize", -1);
+                    if (viewport > 0) scrollBar.ViewportSize = viewport;
+                    if (horizontal)
+                    {
+                        scrollBar.MinWidth = 120;
+                        scrollBar.Height = 18;
+                    }
+                    else
+                    {
+                        scrollBar.MinHeight = 80;
+                        scrollBar.Width = 18;
+                    }
+                    element = scrollBar;
                     break;
                 }
 

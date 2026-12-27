@@ -706,7 +706,17 @@ namespace FreePressIde.Fdcl.AutoCAD
                                   + ", wrong password rejected=" + rejected.ToString().ToLowerInvariant());
 
                 string loadError;
-                FdclProjectInfo binInfo = FdclProjectLoader.LoadFromBytes(fdb, "FdbSelfTest", "(binary)", out loadError);
+                string oldKey = Environment.GetEnvironmentVariable(FdclBinary.PasswordEnvironmentVariable);
+                FdclProjectInfo binInfo = null;
+                Environment.SetEnvironmentVariable(FdclBinary.PasswordEnvironmentVariable, "pw");
+                try
+                {
+                    binInfo = FdclProjectLoader.LoadFromBytes(fdb, "FdbSelfTest", "(binary)", out loadError);
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(FdclBinary.PasswordEnvironmentVariable, oldKey);
+                }
                 report.AppendLine("   runtime loader: " + (binInfo != null && binInfo.Doc.Dialogs.Count == 1
                     ? "OK, form=" + binInfo.Doc.Dialogs[0].Name
                     : "FAILED " + loadError));
@@ -1348,6 +1358,77 @@ namespace FreePressIde.Fdcl.AutoCAD
             catch (Exception ex)
             {
                 report.AppendLine("24) odcl global functions FAILED " + ex.Message);
+            }
+
+            // 25) 扩展能力：真实 ScrollBar 控件 + 新 CAD API
+            try
+            {
+                var d25 = new FdclControl(FdclControlType.Dialog) { Key = "ExtTest", Name = "ExtTest" };
+                d25.Set("Title", "ExtTest");
+                d25.Set("Width", 320.0);
+                d25.Set("Height", 220.0);
+
+                var vs = new FdclControl(FdclControlType.ScrollBar) { Key = "vs", Name = "vs" };
+                vs.Set("Left", 10.0); vs.Set("Top", 10.0); vs.Set("Width", 18.0); vs.Set("Height", 120.0);
+                vs.Set("Orientation", "Vertical");
+                vs.Set("Minimum", 10.0); vs.Set("Maximum", 50.0); vs.Set("Value", 20.0);
+                vs.Set("SmallChange", 2.0); vs.Set("LargeChange", 5.0);
+                vs.Set("ViewportSize", 20.0);
+                d25.AddChild(vs);
+
+                var hs = new FdclControl(FdclControlType.ScrollBar) { Key = "hs", Name = "hs" };
+                hs.Set("Left", 10.0); hs.Set("Top", 140.0); hs.Set("Width", 160.0); hs.Set("Height", 18.0);
+                hs.Set("Orientation", "Horizontal");
+                hs.Set("Minimum", 0.0); hs.Set("Maximum", 100.0); hs.Set("Value", 0.0);
+                d25.AddChild(hs);
+
+                var h25 = new FdclFormHost { ProjectKey = "ExtTest", FormName = "ExtTest", Dialog = d25 };
+                FdclUiBuilder.Build(d25, h25);
+                var vBar = h25.Tile("vs") as System.Windows.Controls.Primitives.ScrollBar;
+                var hBar = h25.Tile("hs") as System.Windows.Controls.Primitives.ScrollBar;
+                bool barOk = vBar != null && hBar != null
+                             && vBar.Orientation == System.Windows.Controls.Orientation.Vertical
+                             && hBar.Orientation == System.Windows.Controls.Orientation.Horizontal
+                             && Math.Abs(vBar.Minimum - 10) < 1e-6 && Math.Abs(vBar.Maximum - 50) < 1e-6
+                             && Math.Abs(vBar.Value - 20) < 1e-6 && Math.Abs(vBar.LargeChange - 5) < 1e-6
+                             && Math.Abs(vBar.SmallChange - 2) < 1e-6 && Math.Abs(vBar.ViewportSize - 20) < 1e-6;
+
+                object v25;
+                bool propOk = vBar != null
+                              && FdclControlProps.TrySet(h25, "vs", vBar, "Value", "30")
+                              && FdclControlProps.TryGet(h25, "vs", vBar, "Value", out v25)
+                              && Math.Abs(Convert.ToDouble(v25, System.Globalization.CultureInfo.InvariantCulture) - 30) < 1e-6
+                              && FdclControlProps.TryGet(h25, "vs", vBar, "MaxValue", out v25) && Convert.ToInt32(v25) == 50
+                              && FdclControlProps.TrySet(h25, "vs", vBar, "Value", "999")
+                              && FdclControlProps.TryGet(h25, "vs", vBar, "Value", out v25)
+                              && Math.Abs(Convert.ToDouble(v25, System.Globalization.CultureInfo.InvariantCulture) - 50) < 1e-6;
+                h25.WriteValue("vs", 25);
+                bool writeOk = vBar != null && Math.Abs(vBar.Value - 25) < 1e-6;
+
+                bool kindOk = FdclUiApi.ParseType("scrollbar") == FdclControlType.ScrollBar
+                              && FdclUiApi.ParseType("hscrollbar") == FdclControlType.ScrollBar
+                              && FdclUiApi.ParseType("vscrollbar") == FdclControlType.ScrollBar
+                              && FdclControlCatalog.All.Exists(delegate(FdclControlCatalog.CatalogEntry e)
+                              { return e.Type == FdclControlType.ScrollBar; });
+
+                bool cadArgOk = FdclCadApi.LayerStateAction("freeze") == 2
+                                && FdclCadApi.LayerStateAction("THAW") == 3
+                                && FdclCadApi.LayerStateAction("unlock") == 5
+                                && FdclCadApi.LayerStateAction("bogus") == -1;
+                var ext = FdclCadApi.ParseExtents("1.5,-2,30.25,40");
+                bool extOk = ext != null && ext.Count == 4 && Math.Abs(ext[0] - 1.5) < 1e-9 && Math.Abs(ext[3] - 40) < 1e-9
+                             && FdclCadApi.ParseExtents("bad") == null && FdclCadApi.ParseExtents("") == null;
+                bool cadSafeOk = FdclCadApi.CadLayerState(null) == null && FdclCadApi.CadExtents(null) == null;
+
+                bool all25 = barOk && propOk && writeOk && kindOk && cadArgOk && extOk && cadSafeOk;
+                report.AppendLine("25) fdcl extensions: " + (all25 ? "OK" : "FAILED")
+                                  + " (scrollbar=" + barOk + " props=" + propOk + " write=" + writeOk
+                                  + " kind=" + kindOk + " cadArgs=" + cadArgOk + " extents=" + extOk
+                                  + " cadSafe=" + cadSafeOk + ")");
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("25) fdcl extensions FAILED " + ex.Message);
             }
 
             report.AppendLine("=== done ===");

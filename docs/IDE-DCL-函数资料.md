@@ -72,3 +72,32 @@ dotnet run -c Release
 
 输出函数库总数、DCL 条目数、几个代表函数的签名、补全命中数、LSP104/LSP101 触发情况，
 末行 `RESULT: PASS` 即全部正常。改了 TSV 或检查逻辑后跑一遍再发布。
+
+## FDCL 扩展函数资料（`fdcl:*` / `fdcl-*`）
+
+除了 OpenDCL 的 `dcl-*` 兼容面，IDE 还内嵌了 FDCL 运行时自带的扩展函数表
+`src\Core\Data\FdclFunctions.tsv`（182 条，列格式与 OpenDclFunctions.tsv 相同），
+由 `tools\gen-fdcl-functions.ps1` 生成，数据来自三处：
+
+1. `docs\FDCL-CAD-API.md` 与 `docs\FDCL-UI-API.md` 的函数表（签名 + 中文说明）；
+2. `FreeFdclRuntime\src` 里 `[LispFunction("fdcl...")]` 方法上方的 XML 注释
+   （以 `(fdcl:xxx ...)` 签名开头的那些）；
+3. 生成脚本内置的补充表（`control-*` / `combo-*` / `list-*` / `grid-*` / `form-*` / 错误处理等无注释函数）。
+
+编辑器里的表现：
+
+- 输入 `fdcl:`、`fdcl-`、`fdcl_` 都会弹出候选（LISP 标识符字符集已包含 `:` `-` `_`），补全项描述前置完整签名；
+- 悬停 / 调用提示直接显示签名、中文说明；
+- 参数个数检查（LSP101）按签名推导（脚本先把 `"a b"`、`'((a b) (c d))` 这类示例字面量折叠成单个参数再计算，`...` 视为可变参数）；
+- 拼错的 `fdcl:*` 会报 **LSP107** 并给出编辑距离 ≤ 3 的候选；`fdcl_ui-show` 这类下划线写法按官方冒号拼写比对。
+
+更新流程：改完运行时源码或 docs 的 API 表后执行
+
+```powershell
+pwsh -File tools\gen-fdcl-functions.ps1
+dotnet build FreePressIDE.csproj -c Release
+cd tools\odcl-ide-check; dotnet run -c Release   # 含 FDCL 段落，末行 RESULT: PASS
+```
+
+`tools\odcl-ide-check` 会断言 FDCL 条目数 182、代表函数存在、补全命中、调用提示、拼写建议、
+`fdcl:ui-show` / `fdcl:ui-add` / `fdcl:ui-grid` / `fdcl:ui-spec` 等参数个数，以及 LSP107 / LSP101 诊断。

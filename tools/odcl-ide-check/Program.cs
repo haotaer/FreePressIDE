@@ -194,6 +194,52 @@ namespace OdclIdeCheck
             Check(broken.Diagnostics.Count > 0, "缺括号产生了诊断");
             ExpectArity("缺括号能定位到括号（LSP003）", "(defun f (a) (princ a)", "LSP003");
 
+            Console.WriteLine();
+            Console.WriteLine("=== FDCL 扩展函数表（fdcl:* / fdcl-*）===");
+            int fdcl = 0;
+            foreach (LispBuiltinFunction f in db.All)
+            {
+                if (LispFunctionDatabase.IsFdclName(f.Name)) fdcl++;
+            }
+            Console.WriteLine("其中 FDCL 条目: " + fdcl);
+            Check(fdcl == 182, "FDCL 函数表 182 条已装入");
+            Check(db.Find("fdcl:cad-info") != null, "fdcl:cad-info 已入库");
+            Check(db.Find("fdcl:ui-show") != null, "fdcl:ui-show 已入库");
+            Check(db.Find("fdcl:cad-layer-state") != null, "fdcl:cad-layer-state 已入库");
+            Check(db.Find("fdcl:cad-extents") != null, "fdcl:cad-extents 已入库");
+            Check(db.Find("fdcl-Form-BindKey") != null, "fdcl-Form-BindKey 已入库");
+            Check(db.GetCompletionItems("fdcl:ui-", 100).Count >= 30, "补全 fdcl:ui- 命中 >=30");
+            Check(db.GetCompletionItems("fdcl:cad-", 200).Count >= 80, "补全 fdcl:cad- 命中 >=80");
+            string fdclTip = db.GetCallTip("fdcl:cad-add-line");
+            Check(fdclTip.Contains("fdcl:cad-add-line"), "调用提示带 fdcl 签名");
+            Check(db.SuggestFdcl("fdcl:ui-shw", 3).Contains("fdcl:ui-show"), "拼写建议 fdcl:ui-shw → fdcl:ui-show");
+            Check(db.SuggestFdcl("fdcl_ui_show", 3).Contains("fdcl:ui-show"), "拼写建议 fdcl_ui_show → fdcl:ui-show");
+            CheckArity("fdcl:ui-show", 1, 1);
+            CheckArity("fdcl:ui-add", 8, -1);
+            CheckArity("fdcl:ui-grid", 4, 4);
+            CheckArity("fdcl:ui-spec", 2, 2);
+            CheckArity("fdcl:ui-batch", 2, 2);
+            CheckArity("fdcl:ui-tree", 3, 3);
+            CheckArity("fdcl:ui-key", 3, -1);
+            CheckArity("fdcl:control-setvalue", 1, 2);
+            CheckArity("fdcl:cad-layer-state", 2, 2);
+            CheckArity("fdcl:cad-extents", 0, 0);
+            CheckArity("fdcl:cad-find", 0, -1);
+            LispAnalysisResult fdclUnknown = LispAnalyzer.Analyze("(defun f () (fdcl:ui-shw \"x\"))", null, true);
+            bool hasLsp107 = false;
+            foreach (LispDiagnostic d in fdclUnknown.Diagnostics)
+            {
+                if (d.Code == "LSP107" && (d.Suggestion ?? string.Empty).Contains("fdcl:ui-show")) hasLsp107 = true;
+            }
+            Check(hasLsp107, "未知 fdcl 函数报 LSP107 并给出 fdcl:ui-show 建议");
+            ExpectArity("(fdcl:ui-show) 少传", "(defun f () (fdcl:ui-show))", "LSP101");
+            ExpectNoArity("(fdcl:ui-grid dlg \"g\" cols rows) 合法",
+                "(defun f (dlg cols rows) (fdcl:ui-grid dlg \"g\" cols rows))");
+            ExpectNoArity("(fdcl:cad-add-line 0 0 10 10) 合法",
+                "(defun f () (fdcl:cad-add-line 0 0 10 10))");
+            ExpectNoArity("(fdcl:ui-add dlg \"button\" \"ok\" 1 2 3 4 \"OK\" \"k=v\") 合法",
+                "(defun f (dlg) (fdcl:ui-add dlg \"button\" \"ok\" 1 2 3 4 \"OK\" \"k=v\"))");
+
             bool ok = okName && okArity && _failed == 0;
             Console.WriteLine();
             Console.WriteLine(ok ? "RESULT: PASS" : ("RESULT: FAIL（" + _failed + " 项）"));
